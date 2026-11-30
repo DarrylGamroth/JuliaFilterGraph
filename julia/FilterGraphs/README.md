@@ -177,10 +177,14 @@ Two bounded temporal owners cover the concrete controller arrivals observed so
 far. `prepare_latest_hold` retains one slower input for an admitted integer
 number of faster primary cycles. `prepare_synchronized_inputs` instead owns one
 slot per equal-rate input and processes only after every Port supplies the same
-sample sequence; it never reuses an older contributor. Set `match=:acquisition`
-to require identical acquisition domain, generation, sequence, and present
-publication timestamps (Header PTS). A newer generation resets Graph state
-once and permits a sequence restart; stale generations cannot reopen it. A
+sample sequence. In plain sequence mode a discontinuity flag is propagated on
+an accepted exposure. A flagged replay of a closed exposure is dropped. When
+the producer restarts its counter, drain old arrivals and call `reset!` on the
+synchronized owner before admitting the new stream.
+
+Set `match=:acquisition` to match the acquisition domain, generation, and
+physical exposure sequence. Publication sequences and Header timestamps can
+differ. A newer generation resets Graph state once and permits a sequence restart. A
 producer-domain change closes admission permanently and requires reconstruction
 of the owner. `reset!` preserves that domain pin, generation, and sequence watermark.
 `incoherent_arrivals` and `domain_changes` expose rejected metadata and domain

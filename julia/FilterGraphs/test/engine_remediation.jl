@@ -82,6 +82,7 @@ join_arrival_bytes(y, join, name, x, metadata) = @allocated process!(y, join, na
     @test all(m -> m.discontinuity, values(FilterGraphs.output_metadata(graph)))
     @test FilterGraphs.synchronized_input_counters(join).duplicate_arrivals == 1
     # Explicit sequence reset and a corrupted late input keep publication atomic.
+    reset!(join)
     before = deepcopy(outputs)
     process!(outputs, join, :a, inputs.a, SampleMetadata(0; discontinuity=true))
     process!(outputs, join, :b, inputs.b, SampleMetadata(0; corrupted=true))

@@ -23,6 +23,7 @@ const TEST_FILES = (
         "chopped_pixel_controller.jl",
         "cred2_fits_replay.jl",
         "external_aliases.jl",
+        "multirate_exposure.jl",
         "physical_offset_reference.jl",
         "stateful_example.jl",
     ),
