@@ -10,6 +10,7 @@ const TEST_FILES = (
         "interface.jl",
         "preparation_validation.jl",
         "ka_cpu.jl",
+        "exposure_mean.jl",
         "leaky_integrator_properties.jl",
         "lowpass_design.jl",
         "pixel_validity.jl",

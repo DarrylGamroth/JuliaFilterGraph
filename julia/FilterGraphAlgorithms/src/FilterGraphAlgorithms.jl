@@ -55,6 +55,7 @@ include("algorithms/control/modal_lqg.jl")
 include("algorithms/vector/vector_linear_combination.jl")
 include("lowpass_design.jl")
 include("algorithms/control/frame_delay.jl")
+include("algorithms/vector/exposure_mean.jl")
 include("algorithms/statistics/array_statistics.jl")
 include("algorithms/control/closed_loop_correction.jl")
 include("algorithms/control/closed_loop_integrator.jl")
@@ -142,6 +143,7 @@ algorithms() = (
     PhysicalOffsetReferenceF32,
     CorrectorAllocationF32,
     FrameDelayF32,
+    ExposureMeanF32,
     ArrayStatisticsF32,
     DocrimeExcitationF32,
     DocrimeBinaryExcitationF32,
@@ -452,6 +454,9 @@ export DenseVectorReconstructorF32
 export DenseVectorReconstructorF32Configuration
 export FrameDelayF32
 export FrameDelayF32Configuration
+export ExposureMeanF32, ExposureMeanF32Configuration
+export ExposureMeanFailure, ExposureMeanMetadataMissing, ExposureMeanNonzeroOffset
+export ExposureMeanOutOfOrder, ExposureMeanNonFiniteInput
 export FrameDelayFailure
 export FrameDelayNonFiniteInput
 export FrameDelayPlan

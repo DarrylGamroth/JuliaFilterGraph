@@ -380,6 +380,7 @@ end
         PhysicalOffsetReferenceF32,
         CorrectorAllocationF32,
         FrameDelayF32,
+        ExposureMeanF32,
         ArrayStatisticsF32,
         DocrimeExcitationF32,
         DocrimeBinaryExcitationF32,

@@ -139,3 +139,15 @@ source = "examples/stateful-algorithm/run.jl"
 path = "examples/stateful-algorithm/run.jl"
 sha256 = "3ac3c8227ba0b1a7b8ebab7191a067acc835cdf85449a1446d7318f95b1db14a"
 generated_header_lines = 2
+
+[[snapshot]]
+source = "examples/multirate-exposure/applied.conf"
+path = "examples/multirate-exposure/applied.conf"
+sha256 = "2b743d2f78ad3ba169536454d1f57e925b7cc0c08598a973a50ace9314eea159"
+generated_header_lines = 2
+
+[[snapshot]]
+source = "examples/multirate-exposure/controller.conf"
+path = "examples/multirate-exposure/controller.conf"
+sha256 = "eaefbad79e9ef5c364f0ca0855ca407d9611e9b74393b5da5f16274712569e1a"
+generated_header_lines = 2
