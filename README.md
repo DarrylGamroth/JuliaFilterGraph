@@ -33,6 +33,9 @@ for the native host interface.
 The [ML LLOWFS example](examples/ml-llowfs/README.md) fits a synthetic model
 and runs it through a prepared Algorithm.
 
+The [multi-rate example](examples/multirate-exposure/README.md) pairs a slow
+sensor measurement with the mean applied command during its exposure.
+
 Package tests keep copies of shared numerical and graph fixtures so they can
 run from installed package trees. When editing a shared fixture, regenerate
 the copies and update their hash receipts.

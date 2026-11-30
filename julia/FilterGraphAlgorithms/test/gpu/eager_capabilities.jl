@@ -3,7 +3,7 @@ function run_eager_capability_tests(device; additional=())
     @testset "explicit CUDA/AMDGPU capture capability surface" begin
         # Each of these declarations has an eager prepared path and device
         # replay tests that exercise its packet metadata or publication state.
-        eager = (PixelCalibrationRowU16F32, PixelCalibrationReadoutU16F32,
+        eager = (ExposureMeanF32, PixelCalibrationRowU16F32, PixelCalibrationReadoutU16F32,
             DetectorFrameAssemblerF32, ChoppedDetectorDifferenceF32, SccCorrectionF32,
             ShackHartmannMeasurementBlockF32, ShackHartmannReadoutMeasurementBlockF32,
             ShackHartmannWeightedMeasurementBlockF32, ShackHartmannRowReconstructorF32,

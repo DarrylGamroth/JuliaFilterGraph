@@ -25,6 +25,8 @@ include("structured_projection_common.jl")
 include("amdgpu_alias_capture.jl")
 include("frame_delay_alias.jl")
 run_frame_delay_alias_tests(TEST_DEVICE, AMDGPU.ROCArray, AMDGPU.zeros, AMDGPU.synchronize)
+include("exposure_mean.jl")
+run_exposure_mean_device_tests(TEST_DEVICE, AMDGPU.ROCArray)
 run_structured_projection_tests(TEST_DEVICE,
     Base.get_extension(FilterGraphAlgorithms, :FilterGraphAlgorithmsAMDGPUExt),
     AMDGPU.ROCArray, AMDGPU.zeros, AMDGPU.synchronize)
