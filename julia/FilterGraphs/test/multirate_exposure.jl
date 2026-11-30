@@ -1,5 +1,5 @@
 @testset "fast applied commands and an independently arriving slow measurement" begin
-    directory = joinpath(@__DIR__, "..", "..", "..", "examples", "multirate-exposure")
+    directory = joinpath(@__DIR__, "data", "examples", "multirate-exposure")
     exposure = prepare_graph(joinpath(directory, "applied.conf"); algorithms=algorithms())
     law = prepare_graph(joinpath(directory, "controller.conf"); algorithms=algorithms())
     synchronized = FilterGraphs.prepare_synchronized_inputs(law; match=:sequence)
