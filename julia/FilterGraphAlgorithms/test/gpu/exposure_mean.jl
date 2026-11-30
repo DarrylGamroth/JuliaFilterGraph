@@ -12,17 +12,25 @@ function run_exposure_mean_device_tests(device, device_array)
         second = device_array(fill(3f0, extent))
         invalid = fill(3f0, extent)
         invalid[end] = NaN
+        domain = ntuple(_ -> UInt8(1), 16)
+        first_identity = SampleAcquisitionIdentity(domain, 7, 0)
+        second_identity = SampleAcquisitionIdentity(domain, 8, 0)
 
         @test !process!(output, prepared, first, (input=SampleMetadata(0),)).complete
         @test process!(output, prepared, device_array(invalid), (input=SampleMetadata(1),)) ===
             ExposureMeanNonFiniteInput
         @test Array(output) == fill(-1f0, extent)
-        @test process!(output, prepared, second, (input=SampleMetadata(1),)).metadata ==
-            SampleMetadata(0; terminal=true)
+        first_mean = process!(output, prepared, second, (input=SampleMetadata(1),)).metadata
+        @test first_mean == SampleMetadata(0; terminal=true)
+        @test exposure_mean_metadata(first_mean, 0, first_identity) ==
+            SampleMetadata(first_mean; acquisition_identity=first_identity)
         @test Array(output) == fill(1.8f0, extent)
         @test !process!(output, prepared, second, (input=SampleMetadata(2),)).complete
-        @test process!(output, prepared, first, (input=SampleMetadata(3),)).metadata ==
-            SampleMetadata(1; terminal=true)
+        second_mean = process!(output, prepared, first, (input=SampleMetadata(3),)).metadata
+        @test second_mean == SampleMetadata(1; terminal=true)
+        @test exposure_mean_metadata(second_mean, 0, first_identity) === nothing
+        @test exposure_mean_metadata(second_mean, 1, second_identity) ==
+            SampleMetadata(second_mean; acquisition_identity=second_identity)
         @test Array(output) == fill(2.6f0, extent)
         reset!(prepared)
         @test !process!(output, prepared, first, (input=SampleMetadata(0),)).complete

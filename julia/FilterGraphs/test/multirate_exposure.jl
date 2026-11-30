@@ -56,6 +56,64 @@ import FilterGraphAlgorithms: process!, reset!
     @test published == 4
 end
 
+@testset "camera acquisition matching across generations and a shared fast tick" begin
+    directory = joinpath(@__DIR__, "data", "examples", "multirate-exposure")
+    exposure = prepare_graph(joinpath(directory, "applied.conf"); algorithms=algorithms())
+    law = prepare_graph(joinpath(directory, "controller.conf"); algorithms=algorithms())
+    owner = FilterGraphs.prepare_synchronized_inputs(law; match=:acquisition)
+
+    camera = ntuple(_ -> UInt8(1), 16)
+    fast = ntuple(_ -> UInt8(2), 16)
+    first = SampleAcquisitionIdentity(camera, 7, 0)
+    restarted = SampleAcquisitionIdentity(camera, 8, 0)
+    shutter_records = Dict(UInt64(0) => first, UInt64(1) => restarted)
+    means = (mean=Float32[-99],)
+    commands = (command=Float32[-99],)
+    function tick(n)
+        command_identity = SampleAcquisitionIdentity(fast, 1, 1000+n)
+        return process!(means, exposure, (input=Float32[4n],),
+            (input=SampleMetadata(n; acquisition_identity=command_identity),))
+    end
+
+    @test process!(commands, owner, :residual, Float32[7],
+        SampleMetadata(100; acquisition_identity=first)) == (command=false,)
+    @test process!(commands, owner, :valid, [true],
+        SampleMetadata(200; acquisition_identity=first)) == (command=false,)
+    @test tick(0) == (mean=false,)
+    @test tick(1) == (mean=false,)
+    @test tick(2) == (mean=true,) # contributes to both camera generations
+    first_mean = FilterGraphs.output_metadata(exposure).mean
+    @test first_mean == SampleMetadata(0; terminal=true)
+    first_applied = exposure_mean_metadata(first_mean, 0, shutter_records[0])
+    @test sample_acquisition_identity(first_applied) == first
+    @test only(means.mean) == 3f0
+    @test process!(commands, owner, :applied, means.mean, first_applied) == (command=true,)
+    @test only(commands.command) == -2f0
+
+    @test tick(3) == (mean=false,)
+    @test tick(4) == (mean=true,)
+    second_mean = FilterGraphs.output_metadata(exposure).mean
+    @test second_mean == SampleMetadata(1; terminal=true)
+    @test exposure_mean_metadata(second_mean, 0, shutter_records[0]) === nothing
+    second_applied = exposure_mean_metadata(second_mean, 1, shutter_records[1])
+    @test sample_acquisition_identity(second_applied) == restarted
+    @test only(means.mean) == 13f0
+    @test process!(commands, owner, :applied, means.mean, second_applied) == (command=false,)
+    @test process!(commands, owner, :residual, Float32[999],
+        SampleMetadata(101; acquisition_identity=first)) == (command=false,)
+    @test process!(commands, owner, :valid, [true],
+        SampleMetadata(201; acquisition_identity=restarted)) == (command=false,)
+    @test only(commands.command) == -2f0
+    @test process!(commands, owner, :residual, Float32[19],
+        SampleMetadata(102; acquisition_identity=restarted)) == (command=true,)
+    @test only(commands.command) == -3f0
+    @test FilterGraphs.output_metadata(law).command ==
+        SampleMetadata(102; acquisition_identity=restarted, discontinuity=true)
+    counters = FilterGraphs.synchronized_input_counters(owner)
+    @test counters.completed_windows == 2
+    @test counters.stale_arrivals == 1
+end
+
 @testset "a retired exposure can step the controller again only after reset" begin
     path = joinpath(@__DIR__, "data", "examples", "multirate-exposure", "controller.conf")
     law = prepare_graph(path; algorithms=algorithms())

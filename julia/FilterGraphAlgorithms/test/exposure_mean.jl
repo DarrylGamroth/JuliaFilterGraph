@@ -44,6 +44,21 @@ Base.getindex(::UnreadableExposureTick, ::Int) = error("tick payload was read")
     @test_throws ArgumentError process!(output, prepared, zeros(Float64, 2))
 end
 
+@testset "Exposure mean camera metadata" begin
+    domain = ntuple(_ -> UInt8(1), 16)
+    first = SampleAcquisitionIdentity(domain, 7, 0)
+    restarted = SampleAcquisitionIdentity(domain, 8, 0)
+    mean = SampleMetadata(42; terminal=true, discontinuity=true, timestamp_nanoseconds=30)
+    tagged = exposure_mean_metadata(mean, 42, first)
+    @test tagged == SampleMetadata(mean; acquisition_identity=first)
+    @test exposure_mean_metadata(tagged, 42, first) === tagged
+    @test exposure_mean_metadata(tagged, 42, restarted) === nothing
+    @test exposure_mean_metadata(mean, 43, first) === nothing
+    @test exposure_mean_metadata(SampleMetadata(mean; terminal=false), 42, first) === nothing
+    @test exposure_mean_metadata(SampleMetadata(mean; corrupted=true), 42, first) === nothing
+    @test exposure_mean_metadata(SampleMetadata(mean; offset=1), 42, first) === nothing
+end
+
 @testset "Exposure mean split ticks and transactional rejection" begin
     prepared = prepare_exposure_mean(3, 5, 5)
     output = fill(-10f0, 2)

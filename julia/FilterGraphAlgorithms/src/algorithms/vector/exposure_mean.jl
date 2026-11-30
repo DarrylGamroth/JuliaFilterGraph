@@ -152,6 +152,30 @@ function _process_exposure_mean!(mean, workspace, plan, input, sample)
 end
 
 """
+    exposure_mean_metadata(mean_metadata, exposure_window, camera_identity)
+
+Attach the camera's physical acquisition identity to a completed exposure mean.
+The host supplies `exposure_window`, the planned shutter-window ordinal of the
+camera acquisition on the same schedule as [`ExposureMeanF32`](@ref). The
+camera's domain, generation and acquisition sequence come from its shutter
+record. The mean retains its publication sequence and all other metadata.
+
+Return `nothing` unless the mean is terminal, uncorrupted, starts at offset zero,
+and has publication sequence `exposure_window`. A conflicting identity already
+on the mean also returns `nothing`.
+"""
+@inline function exposure_mean_metadata(mean_metadata::SampleMetadata,
+        exposure_window::Integer, camera_identity::SampleAcquisitionIdentity)
+    mean_metadata.terminal && !mean_metadata.corrupted && iszero(mean_metadata.offset) &&
+        mean_metadata.sequence == exposure_window || return nothing
+    identity = sample_acquisition_identity(mean_metadata)
+    if identity !== nothing
+        return identity == camera_identity ? mean_metadata : nothing
+    end
+    return SampleMetadata(mean_metadata; acquisition_identity=camera_identity)
+end
+
+"""
     ExposureMeanF32
 
 Compute the mean of a held Float32 vector over each fully covered exposure
@@ -166,8 +190,9 @@ input discontinuity discards any pending prefix and marks the next publication.
 Missing metadata, nonzero offsets, duplicate or regressing ticks, and nonfinite
 vectors on uncorrupted overlapping ticks reject the call before changing state
 or output. `reset!` clears sequence and exposure history. Output metadata carries
-the slow sequence, the terminal flag, and a discontinuity flag for gaps between
-publications or accepted input discontinuities.
+the planned slow window as its publication sequence, the terminal flag, and a
+discontinuity flag for gaps between publications or accepted input discontinuities.
+The host can attach a shutter record's identity using [`exposure_mean_metadata`](@ref).
 
 Eager CUDA and AMDGPU preparation keeps the vectors on the selected device.
 The host reads a scalar finite-validation status before adopting the tick.
