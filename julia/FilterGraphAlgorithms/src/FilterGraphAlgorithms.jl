@@ -457,6 +457,7 @@ export FrameDelayF32Configuration
 export ExposureMeanF32, ExposureMeanF32Configuration
 export ExposureMeanFailure, ExposureMeanMetadataMissing, ExposureMeanNonzeroOffset
 export ExposureMeanOutOfOrder, ExposureMeanNonFiniteInput
+export exposure_mean_metadata
 export FrameDelayFailure
 export FrameDelayNonFiniteInput
 export FrameDelayPlan
