@@ -89,6 +89,13 @@ include("control_algorithms.jl")
 run_control_algorithm_tests(TEST_DEVICE, AMDGPU.ROCArray, AMDGPU.zeros, AMDGPU.synchronize;
     record=f -> AMDGPU.HIP.instantiate(AMDGPU.HIP.capture(f)), replay=AMDGPU.HIP.launch)
 
+include("modal_lqg.jl")
+run_modal_lqg_device_tests(TEST_DEVICE, AMDGPU.ROCArray, AMDGPU.zeros, AMDGPU.synchronize,
+    f -> begin
+        executable = AMDGPU.HIP.instantiate(AMDGPU.HIP.capture(f))
+        () -> AMDGPU.HIP.launch(executable, AMDGPU.stream())
+    end)
+
 include(joinpath(@__DIR__, "device_detector_measurements.jl"))
 include(joinpath(@__DIR__, "resident_statistics_llowfs_chop.jl"))
 function record_resident_test(f)

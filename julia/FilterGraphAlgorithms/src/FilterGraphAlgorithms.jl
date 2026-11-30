@@ -51,6 +51,7 @@ include("algorithms/image/pixel_validity.jl")
 include("algorithms/image/region_extraction.jl")
 include("algorithms/control/leaky_integrator.jl")
 include("algorithms/control/biquad_cascade.jl")
+include("algorithms/control/modal_lqg.jl")
 include("algorithms/vector/vector_linear_combination.jl")
 include("lowpass_design.jl")
 include("algorithms/control/frame_delay.jl")
@@ -135,6 +136,7 @@ complete FGN migration target.
 algorithms() = (
     LeakyIntegratorF32,
     BiquadCascadeF32,
+    ModalLqgF32,
     VectorLinearCombinationF32,
     VectorOffsetF32,
     PhysicalOffsetReferenceF32,
@@ -241,6 +243,10 @@ export ArrayStatisticsNonFiniteOutput, ArrayStatisticsSampleCountOverflow
 
 export AbstractAlgorithmPlan
 export BIQUAD_COEFFICIENTS_V1
+export APPLIED_MODAL_COMMAND_V1, MODAL_LQG_COEFFICIENTS_V1, MODAL_MEASUREMENT_VALID_V1
+export ModalLqgF32, ModalLqgF32Configuration
+export ModalLqgPlan, ModalLqgWorkspace, modal_lqg_state
+export ModalLqgFailure, ModalLqgNonFiniteInput, ModalLqgNonFiniteOutput
 export BiquadCascadeF32
 export BiquadCascadeF32Configuration
 export VectorLinearCombinationF32, VectorLinearCombinationF32Configuration

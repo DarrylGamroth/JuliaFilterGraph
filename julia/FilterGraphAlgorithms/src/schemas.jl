@@ -10,6 +10,24 @@ finite and each section has poles strictly inside the unit circle.
 """
 const BIQUAD_COEFFICIENTS_V1 = "pipewireao/biquad-coefficients-f32/1"
 
+"""
+F32 coefficient bank of shape (mode, 11) for independent two-state modal LQG updates.
+Columns are a11, a12, a21, a22, h1, h2, k1, k2, l1, l2, g. All coefficients are finite.
+"""
+const MODAL_LQG_COEFFICIENTS_V1 = "pipewireao/modal-lqg-coefficients-f32/1"
+
+"""
+F32 signed applied command in mode order, associated with the exposure of the corresponding
+residual measurement.
+"""
+const APPLIED_MODAL_COMMAND_V1 = "pipewireao/applied-modal-command-f32/1"
+
+"""
+Single Boolean validity flag for an entire modal residual and associated applied command.
+True enables the measurement update; false advances the predictor alone.
+"""
+const MODAL_MEASUREMENT_VALID_V1 = "pipewireao/modal-measurement-valid-bool/1"
+
 """F32 reconstructed residual error in controller-coordinate order."""
 const CONTROLLER_RESIDUAL_ERROR_V1 = "pipewireao/controller-residual-error-f32/1"
 
@@ -711,6 +729,9 @@ const TIP_TILT_TO_ACTUATORS_V1 = "pipewireao/tip-tilt-to-actuators-f32/1"
 
 const _SCHEMA_ELEMENT_TYPES = Dict{String,DataType}(
     BIQUAD_COEFFICIENTS_V1 => Float32,
+    MODAL_LQG_COEFFICIENTS_V1 => Float32,
+    APPLIED_MODAL_COMMAND_V1 => Float32,
+    MODAL_MEASUREMENT_VALID_V1 => Bool,
     CONTROLLER_RESIDUAL_ERROR_V1 => Float32,
     PSEUDO_OPEN_LOOP_INTERACTION_MATRIX_V1 => Float32,
     PSEUDO_OPEN_LOOP_RECONSTRUCTOR_V1 => Float32,

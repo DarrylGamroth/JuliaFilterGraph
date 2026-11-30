@@ -17,6 +17,11 @@ The option applies to `dense-vector-reconstructor-f32` and
 `scc-reconstructor-f32` on CPU and in CUDA and AMDGPU captures, and to
 `incremental-dense-reconstructor-f32` in the CPU algorithm.
 
+## Modal LQG control
+
+Use [the modal LQG controller](docs/modal-lqg.md) to apply a calibrated bank
+of independent modal estimators to exposure-associated measurements.
+
 ## Find an implementation
 
 Start with `src/algorithms/<domain>/<algorithm>.jl`. Each file keeps the scientific
@@ -48,7 +53,7 @@ separate path.
 
 ## Process device-resident buffers
 
-All 84 built-in Algorithm declarations have a numerical execution path for
+All 85 built-in Algorithm declarations have a numerical execution path for
 `CUDA.CuArray` and `AMDGPU.ROCArray`. Load KernelAbstractions and the selected
 GPU package. The input and output buffers, working arrays and scientific
 history used during processing reside on the selected device. Configuration
@@ -57,7 +62,7 @@ and completion status can also live on the host.
 
 | Execution path | Declarations | When to use it |
 | --- | ---: | --- |
-| Fixed-address capture | 68 | Bind the input, output and status arrays once with `prepare_capture(CompleteTransition(), ...)`. The graph owner records the transition and publishes on success. |
+| Fixed-address capture | 69 | Bind the input, output and status arrays once with `prepare_capture(CompleteTransition(), ...)`. The graph owner records the transition and publishes on success. |
 | Checked device execution | 16 | Use `prepare_algorithm(declaration, configuration, device)` and call `process!` with device arrays and the declaration's sample metadata. Packet assembly, conditional publication and per-exposure decisions retain their ordinary semantics. |
 
 `capture_support(D, device)` selects between these paths for the built-in

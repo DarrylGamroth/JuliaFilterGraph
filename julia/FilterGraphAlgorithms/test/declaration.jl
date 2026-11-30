@@ -374,6 +374,7 @@ end
     @test declarations == (
         LeakyIntegratorF32,
         BiquadCascadeF32,
+        ModalLqgF32,
         VectorLinearCombinationF32,
         VectorOffsetF32,
         PhysicalOffsetReferenceF32,
