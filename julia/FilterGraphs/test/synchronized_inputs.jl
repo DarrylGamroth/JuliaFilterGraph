@@ -130,10 +130,12 @@ end
         synchronized,
         :a,
         a,
-        SampleMetadata(1; discontinuity=true),
+        SampleMetadata(13; discontinuity=true),
     ) == (sum=false,)
-    @test process!(outputs, synchronized, :b, b, SampleMetadata(1)) == (sum=false,)
+    @test process!(outputs, synchronized, :b, b, SampleMetadata(13)) == (sum=false,)
     @test FilterGraphs.expire!(synchronized)
+    @test process!(outputs, synchronized, :c, c, SampleMetadata(13; discontinuity=true)) ==
+          (sum=false,)
     @test !FilterGraphs.expire!(synchronized)
 
     fill!(output, -2.0f0)
@@ -142,30 +144,35 @@ end
         synchronized,
         :a,
         a,
-        SampleMetadata(2; corrupted=true),
+        SampleMetadata(14; corrupted=true),
     ) == (sum=false,)
-    @test process!(outputs, synchronized, :b, b, SampleMetadata(2)) == (sum=false,)
-    @test process!(outputs, synchronized, :c, c, SampleMetadata(2)) == (sum=false,)
+    @test process!(outputs, synchronized, :b, b, SampleMetadata(14)) == (sum=false,)
+    @test process!(outputs, synchronized, :c, c, SampleMetadata(14)) == (sum=false,)
     @test output == fill(-2.0f0, 2)
+    @test process!(outputs, synchronized, :a, a, SampleMetadata(14; discontinuity=true)) ==
+          (sum=false,)
+    @test !FilterGraphs.expire!(synchronized)
 
-    @test process_synchronized_window!(outputs, synchronized, 3, a, b, c) == (sum=true,)
+    @test process_synchronized_window!(outputs, synchronized, 15, a, b, c) == (sum=true,)
     @test output == Float32[113, 224]
 
-    restart = SampleMetadata(4; discontinuity=true)
-    @test process!(outputs, synchronized, :a, a, restart) == (sum=false,)
-    @test process!(outputs, synchronized, :b, b, restart) == (sum=false,)
-    @test process!(outputs, synchronized, :c, c, restart) == (sum=true,)
+    current = SampleMetadata(16)
+    @test process!(outputs, synchronized, :a, a, current) == (sum=false,)
+    @test process!(outputs, synchronized, :a, Float32[90, 90],
+        SampleMetadata(16; discontinuity=true)) == (sum=false,)
+    @test process!(outputs, synchronized, :b, b, current) == (sum=false,)
+    @test process!(outputs, synchronized, :c, c, current) == (sum=true,)
     @test output == Float32[113, 224]
     @test FilterGraphs.output_metadata(graph).sum.discontinuity
     @test FilterGraphs.synchronized_input_counters(synchronized) == (
-        arrivals=21,
+        arrivals=24,
         completed_windows=4,
         expired_windows=2,
         corrupted_windows=1,
         rejected_windows=0,
         aborted_windows=0,
-        stale_arrivals=2,
-        duplicate_arrivals=1,
+        stale_arrivals=4,
+        duplicate_arrivals=2,
         discontinuities=3,
         incoherent_arrivals=0,
         domain_changes=0,

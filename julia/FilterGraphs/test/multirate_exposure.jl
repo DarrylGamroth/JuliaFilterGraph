@@ -1,3 +1,6 @@
+using FilterGraphAlgorithms, FilterGraphs, Test
+import FilterGraphAlgorithms: process!, reset!
+
 @testset "fast applied commands and an independently arriving slow measurement" begin
     directory = joinpath(@__DIR__, "data", "examples", "multirate-exposure")
     exposure = prepare_graph(joinpath(directory, "applied.conf"); algorithms=algorithms())
@@ -51,4 +54,37 @@
         end
     end
     @test published == 4
+end
+
+@testset "a retired exposure can step the controller again only after reset" begin
+    path = joinpath(@__DIR__, "data", "examples", "multirate-exposure", "controller.conf")
+    law = prepare_graph(path; algorithms=algorithms())
+    owner = FilterGraphs.prepare_synchronized_inputs(law; match=:sequence)
+    outputs = (command=zeros(Float32, 1),)
+    applied = SampleMetadata(42; discontinuity=true)
+    sensor = SampleMetadata(42)
+    function submit42()
+        @test process!(outputs, owner, :applied, Float32[3], applied) == (command=false,)
+        @test process!(outputs, owner, :valid, [true], sensor) == (command=false,)
+        return process!(outputs, owner, :residual, Float32[7], sensor)
+    end
+
+    @test submit42() == (command=true,)
+    @test only(outputs.command) == -2f0
+    @test FilterGraphs.output_metadata(law).command.discontinuity
+    @test submit42() == (command=false,)
+    @test only(outputs.command) == -2f0
+
+    next = SampleMetadata(43)
+    @test process!(outputs, owner, :valid, [true], next) == (command=false,)
+    @test submit42() == (command=false,)  # late replay while 43 is incomplete
+    @test process!(outputs, owner, :applied, Float32[3], next) == (command=false,)
+    @test process!(outputs, owner, :residual, Float32[7], next) == (command=true,)
+    @test only(outputs.command) == -2.5f0
+    @test FilterGraphs.output_metadata(law).command == next
+
+    reset!(owner)
+    @test submit42() == (command=true,)
+    @test only(outputs.command) == -2f0
+    @test FilterGraphs.synchronized_input_counters(owner).completed_windows == 3
 end

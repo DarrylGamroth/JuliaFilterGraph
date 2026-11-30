@@ -103,7 +103,12 @@ two external data inputs. The returned owner copies each arrival into bounded
 storage and performs no waiting. A host timer may abandon an incomplete window
 with [`expire!`](@ref).
 
-`match=:sequence` associates arrivals by sample sequence. `match=:acquisition`
+`match=:sequence` associates arrivals by sample sequence. A discontinuity marks
+an admitted window. Replays of closed sequences and arrivals older than the
+pending window are dropped, including flagged arrivals. Drain the previous
+stream and call `reset!(synchronized)` before reusing sequence numbers.
+
+`match=:acquisition`
 matches the full source domain, generation and physical acquisition sequence.
 Publication sequences and Header PTS may differ between contributors. The first valid identity pins the
 source domain for this owner's lifetime. A different domain permanently closes
@@ -202,55 +207,42 @@ end
 
 @inline function _admit_synchronized_sequence!(
     synchronized::PreparedSynchronizedInputs,
-    metadata::FilterGraphAlgorithms.SampleMetadata,
+    sequence::UInt64,
+    discontinuity::Bool,
 )
     state = synchronized.state
     counters = synchronized.counters
-    sequence = metadata.sequence
 
-    if metadata.discontinuity
-        if state.active && sequence == state.sequence
-            if !state.discontinuity
+    if state.active
+        if sequence < state.sequence
+            counters.stale_arrivals += UInt64(1)
+            return false
+        elseif sequence == state.sequence
+            if discontinuity && !state.discontinuity
                 counters.discontinuities += UInt64(1)
                 state.discontinuity = true
             end
             return true
         end
-        if state.active
-            counters.expired_windows += UInt64(1)
-            _close_synchronized_window!(synchronized)
+
+        counters.expired_windows += UInt64(1)
+        _close_synchronized_window!(synchronized)
+        discontinuity = true
+    elseif state.has_last_sequence
+        if sequence <= state.last_sequence
+            counters.stale_arrivals += UInt64(1)
+            return false
         end
-        counters.discontinuities += UInt64(1)
-        _open_synchronized_window!(synchronized, sequence, true)
-        return true
+        discontinuity |= sequence - state.last_sequence != UInt64(1)
     end
 
-    if state.active
-        sequence < state.sequence && (counters.stale_arrivals += UInt64(1); return false)
-        if sequence > state.sequence
-            counters.expired_windows += UInt64(1)
-            counters.discontinuities += UInt64(1)
-            _close_synchronized_window!(synchronized)
-            _open_synchronized_window!(synchronized, sequence, true)
-        end
-        return true
-    end
-
-    if state.has_last_sequence
-        sequence <= state.last_sequence &&
-            (counters.stale_arrivals += UInt64(1); return false)
-        contiguous = sequence - state.last_sequence == UInt64(1)
-        !contiguous && (counters.discontinuities += UInt64(1))
-        _open_synchronized_window!(synchronized, sequence, !contiguous)
-        return true
-    end
-
-    _open_synchronized_window!(synchronized, sequence, false)
+    discontinuity && (counters.discontinuities += UInt64(1))
+    _open_synchronized_window!(synchronized, sequence, discontinuity)
     return true
 end
 
 @inline _admit_synchronized_match!(synchronized, metadata, ::Val{:sequence}) =
-    _admit_synchronized_sequence!(synchronized, metadata)
+    _admit_synchronized_sequence!(synchronized, metadata.sequence, metadata.discontinuity)
 
 @inline function _reject_incoherent_arrival!(synchronized)
     synchronized.counters.incoherent_arrivals += UInt64(1)
@@ -313,16 +305,7 @@ end
         return true
     end
 
-    # A discontinuity flag cannot authorize a rewind inside an acquisition
-    # generation. Only a strictly newer generation permits a sequence reset.
-    sequence_metadata = FilterGraphAlgorithms.SampleMetadata(metadata;
-        sequence=identity.sequence, discontinuity=false)
-    _admit_synchronized_sequence!(synchronized, sequence_metadata) || return false
-    if metadata.discontinuity && !state.discontinuity
-        synchronized.counters.discontinuities += UInt64(1)
-        state.discontinuity = true
-    end
-    return true
+    return _admit_synchronized_sequence!(synchronized, identity.sequence, metadata.discontinuity)
 end
 
 @inline function _synchronized_metadata(synchronized::PreparedSynchronizedInputs)
