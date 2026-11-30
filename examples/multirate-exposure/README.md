@@ -46,8 +46,13 @@ before resuming. Each calibrated controller tick represents exactly one of its
 own sampling intervals.
 
 Clock synchronization, exposure identification, readout delays and maximum
-arrival skew belong to the deployment. The Julia join has one bounded pending
-set, so it can discard an unresolved older set when a newer exposure arrives.
+arrival skew belong to the deployment. The Julia join defaults to one pending
+exposure. Set `buffer_depth` above one with `match=:acquisition` when one Port
+can deliver several exposures before another Port catches up. Size the depth
+from delivered arrival skew and the storage required for every input. Each Port
+must deliver acquisitions in physical sequence order. The join expires a
+window when one of its missing Ports advances past it and evicts the oldest
+window when it needs space for a new one.
 Independently clocked hardware must establish an epoch and measured alignment
 to associate a shutter record with a planned window. Keep planned window
 ordinals increasing across camera restarts and record the camera's new

@@ -176,6 +176,7 @@ end
         discontinuities=3,
         incoherent_arrivals=0,
         domain_changes=0,
+        overflow_windows=0,
     )
 
     @test_throws ArgumentError process!(
@@ -297,6 +298,13 @@ end
 end
 
 @testset "synchronized input preparation rejects unsupported Graphs" begin
+    graph = prepare_synchronized_sum_graph()
+    @test_throws ArgumentError FilterGraphs.prepare_synchronized_inputs(graph; buffer_depth=2)
+    @test_throws ArgumentError FilterGraphs.prepare_synchronized_inputs(graph;
+        match=:acquisition, buffer_depth=0)
+    @test_throws ArgumentError FilterGraphs.prepare_synchronized_inputs(graph;
+        match=:acquisition, buffer_depth=typemax(Int))
+
     one_input = prepare_graph(
         GRAPH_FIXTURE;
         algorithms=(LeakyIntegratorF32, TestGateF32),
@@ -510,9 +518,9 @@ end
     @test FilterGraphs.synchronized_input_counters(synchronized).domain_changes == 1
 end
 
-function acquisition_synchronization_allocations()
+function acquisition_synchronization_allocations(depth=1)
     owner = FilterGraphs.prepare_synchronized_inputs(
-        prepare_synchronized_sum_graph(); match=:acquisition)
+        prepare_synchronized_sum_graph(); match=:acquisition, buffer_depth=depth)
     outputs = (sum=zeros(Float32, 2),)
     input = ones(Float32, 2)
     first = synchronized_acquisition_metadata(1)
@@ -549,6 +557,107 @@ function acquisition_synchronization_allocations()
 end
 
 @testset "acquisition synchronization allocates no steady-state memory" begin
-    acquisition_synchronization_allocations()
-    @test all(iszero, values(acquisition_synchronization_allocations()))
+    for depth in (1, 3)
+        acquisition_synchronization_allocations(depth)
+        @test all(iszero, values(acquisition_synchronization_allocations(depth)))
+    end
+end
+
+@testset "a skipped Port retires only windows missing that Port" begin
+    graph = prepare_synchronized_sum_graph()
+    owner = FilterGraphs.prepare_synchronized_inputs(graph; match=:acquisition, buffer_depth=3)
+    outputs = (sum=fill(-1f0, 2),)
+    input = zeros(Float32, 2)
+    function arrival(port, sequence, value; flags...)
+        fill!(input, value)
+        metadata = synchronized_acquisition_metadata(sequence; flags...)
+        return process!(outputs, owner, port, input, metadata)
+    end
+    for (port, sequence, value) in ((:a, 1, 1), (:a, 2, 2), (:a, 3, 3), (:b, 1, 10), (:b, 3, 30))
+        @test arrival(port, sequence, value) == (sum=false,)
+    end
+    @test arrival(:b, 2, 20; discontinuity=true) == (sum=false,)
+    @test arrival(:c, 1, 100) == (sum=true,)
+    @test outputs.sum == fill(111f0, 2)
+    @test !FilterGraphs.output_metadata(graph).sum.discontinuity
+    @test arrival(:c, 2, 200; discontinuity=true) == (sum=false,)
+    @test arrival(:c, 3, 300) == (sum=true,)
+    @test outputs.sum == fill(333f0, 2)
+    @test FilterGraphs.output_metadata(graph).sum.discontinuity
+    counters = FilterGraphs.synchronized_input_counters(owner)
+    @test counters.completed_windows == 2
+    @test counters.expired_windows == 1
+    @test counters.overflow_windows == 0
+    @test counters.stale_arrivals == 2
+end
+
+@testset "synchronized acquisition capacity retires oldest feasible windows" begin
+    for depth in (1, 2, 3)
+        graph = prepare_synchronized_sum_graph()
+        owner = FilterGraphs.prepare_synchronized_inputs(graph; match=:acquisition, buffer_depth=depth)
+        outputs = (sum=fill(-1f0, 2),)
+        one = ones(Float32, 2)
+        for sequence in 1:(depth + 1)
+            @test process!(outputs, owner, :a, one,
+                synchronized_acquisition_metadata(sequence)) == (sum=false,)
+        end
+        @test process!(outputs, owner, :c, one,
+            synchronized_acquisition_metadata(0; discontinuity=true)) == (sum=false,)
+        @test process!(outputs, owner, :b, one,
+            synchronized_acquisition_metadata(1; discontinuity=true)) == (sum=false,)
+        for sequence in 2:(depth + 1)
+            metadata = synchronized_acquisition_metadata(sequence)
+            @test process!(outputs, owner, :b, one, metadata) == (sum=false,)
+            @test process!(outputs, owner, :c, one, metadata) == (sum=true,)
+            @test outputs.sum == fill(3f0, 2)
+            @test FilterGraphs.output_metadata(graph).sum.discontinuity == (sequence == 2)
+        end
+        counters = FilterGraphs.synchronized_input_counters(owner)
+        @test counters.completed_windows == depth
+        @test counters.expired_windows == counters.overflow_windows == 1
+        @test counters.stale_arrivals == 2
+    end
+end
+
+@testset "buffered acquisition expiry, generation and scientific state" begin
+    graph = prepare_graph_text(SYNCHRONIZED_TRANSACTION_GRAPH;
+        algorithms=(SynchronizedSumF32, LeakyIntegratorF32, TestGateF32))
+    owner = FilterGraphs.prepare_synchronized_inputs(graph; match=:acquisition, buffer_depth=2)
+    outputs = (output=zeros(Float32, 2),)
+    one, zero = ones(Float32, 2), zeros(Float32, 2)
+    workspace = graph.nodes[2].prepared.workspace
+    first, second = synchronized_acquisition_metadata.(1:2)
+    @test process!(outputs, owner, :a, one, first) == (output=false,)
+    @test process!(outputs, owner, :a, one, second) == (output=false,)
+    @test FilterGraphs.expire!(owner)
+    @test process!(outputs, owner, :c, zero, first) == (output=false,)
+    @test process!(outputs, owner, :b, zero, second) == (output=false,)
+    @test process!(outputs, owner, :c, zero, second) == (output=true,)
+    @test leaky_integrator_state(workspace) == one
+    @test FilterGraphs.output_metadata(graph).output.discontinuity
+
+    for sequence in 3:4
+        @test process!(outputs, owner, :a, one,
+            synchronized_acquisition_metadata(sequence)) == (output=false,)
+    end
+    corrupt_restart = synchronized_acquisition_metadata(0; generation=2, corrupted=true)
+    @test process!(outputs, owner, :b, zero, corrupt_restart) == (output=false,)
+    @test leaky_integrator_state(workspace) == one
+    @test !FilterGraphs.expire!(owner)
+    next = synchronized_acquisition_metadata(0; generation=2)
+    @test process!(outputs, owner, :a, one, next) == (output=false,)
+    @test leaky_integrator_state(workspace) == zero
+    @test process!(outputs, owner, :b, zero,
+        synchronized_acquisition_metadata(4; discontinuity=true)) == (output=false,)
+    @test process!(outputs, owner, :b, zero, next) == (output=false,)
+    @test process!(outputs, owner, :c, zero, next) == (output=true,)
+    @test leaky_integrator_state(workspace) == one
+    @test FilterGraphs.output_metadata(graph).output.discontinuity
+
+    pending = synchronized_acquisition_metadata(1; generation=2)
+    @test process!(outputs, owner, :a, one, pending) == (output=false,)
+    reset!(owner)
+    @test process_acquisition_window!(outputs, owner, pending, one, zero, zero) == (output=false,)
+    @test leaky_integrator_state(workspace) == zero
+    @test FilterGraphs.synchronized_input_counters(owner).overflow_windows == 0
 end

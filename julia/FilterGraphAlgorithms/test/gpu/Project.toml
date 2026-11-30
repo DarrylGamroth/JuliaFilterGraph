@@ -14,5 +14,5 @@ FilterGraphs = {path = "../../../FilterGraphs"}
 FilterGraphAlgorithms = "0.13"
 AMDGPU = "2"
 KernelAbstractions = "0.10"
-FilterGraphs = "0.9, 0.10"
+FilterGraphs = "0.9, 0.10, 0.11"
 julia = "1.13"
