@@ -388,13 +388,13 @@ function native_callback_buffer(data::Vector;
         acquisition_sequence::Union{Nothing,UInt64}=nothing,properties_available::Bool=true,
         trigger_state::Union{Nothing,AcquisitionTriggerState}=nothing,
         optical_classification::Union{Nothing,OpticalClassification}=nothing,
-        extra_property::Union{Nothing,Int64}=nothing,
+        extra_property::Union{Nothing,Int64}=nothing,extra_property_size::Int=8,
         exposure_duration_nanoseconds::Union{Nothing,UInt64}=nothing,
         exposure_start::Union{Nothing,ExposureTiming}=nothing,present::Bool=true)
     native=PipeWireAO.LibPipeWire
     requirements=((header!==nothing || header_available ? (MetadataRequirement(SPA.META_HEADER),) : ())...,MetadataRequirement(SPA.META_ACQUISITION_IDENTITY),
         MetadataRequirement(SPA.META_EXPOSURE_TIMING),MetadataRequirement(SPA.META_REFERENCE_TIMESTAMP),
-        MetadataRequirement(SPA.META_OPTICAL_CHOPPING),MetadataRequirement(SPA.META_ELECTRICAL_TRIGGER),MetadataRequirement(0x900,8))
+        MetadataRequirement(SPA.META_OPTICAL_CHOPPING),MetadataRequirement(SPA.META_ELECTRICAL_TRIGGER),MetadataRequirement(0x900,extra_property_size))
     snapshot=MetadataSnapshot(requirements)
     writable=writable_metadata_records(snapshot)
     header===nothing || set_buffer_header!(writable,header)
@@ -1523,6 +1523,7 @@ end
         discontinuities=0,
         incoherent_arrivals=0,
         domain_changes=0,
+        overflow_windows=0,
     )
 
     carrier = PipeWireNode(prepared_leaky_graph(); connect=false)
@@ -1755,6 +1756,8 @@ end
     @test counters.completed_windows == 2
     @test counters.expired_windows == 0
 end
+
+include("synchronized_acquisition.jl")
 
 @testset "Graph callback projects FGN metadata and conditional availability" begin
     graph = prepared_conditional_graph()

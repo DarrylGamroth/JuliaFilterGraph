@@ -114,6 +114,44 @@ end
     @test counters.stale_arrivals == 1
 end
 
+@testset "two exposure means arrive before camera readout (depth $depth)" for depth in (1, 2)
+    directory = joinpath(@__DIR__, "data", "examples", "multirate-exposure")
+    exposure = prepare_graph(joinpath(directory, "applied.conf"); algorithms=algorithms())
+    law = prepare_graph(joinpath(directory, "controller.conf"); algorithms=algorithms())
+    owner = FilterGraphs.prepare_synchronized_inputs(law; match=:acquisition, buffer_depth=depth)
+    means = (mean=zeros(Float32, 1),)
+    commands = (command=zeros(Float32, 1),)
+    camera_domain = ntuple(_ -> UInt8(1), 16)
+    shutter = ntuple(i -> SampleAcquisitionIdentity(camera_domain, 1, 70 + i), 2)
+
+    # Reuse the source buffer for both means before either camera frame arrives.
+    for tick in 0:4
+        result = process!(means, exposure, (input=Float32[4tick],), (input=SampleMetadata(tick),))
+        result.mean || continue
+        sample = FilterGraphs.output_metadata(exposure).mean
+        window = Int(sample.sequence)
+        tagged = exposure_mean_metadata(sample, window, shutter[window + 1])
+        @test only(means.mean) == (3f0, 13f0)[window + 1]
+        @test process!(commands, owner, :applied, means.mean, tagged) == (command=false,)
+    end
+    for (i, residual) in enumerate((7f0, 19f0))
+        frame = SampleMetadata(100 + i; acquisition_identity=shutter[i])
+        @test process!(commands, owner, :valid, [true], frame) == (command=false,)
+        result = process!(commands, owner, :residual, [residual], frame)
+        @test result.command == (depth == 2 || i == 2)
+        if result.command
+            @test sample_acquisition_identity(FilterGraphs.output_metadata(law).command) == shutter[i]
+        end
+        expected = depth == 1 ? (0f0, -3f0) : (-2f0, -3.5f0)
+        @test only(commands.command) == expected[i]
+    end
+
+    counters = FilterGraphs.synchronized_input_counters(owner)
+    @test counters.completed_windows == depth
+    @test counters.overflow_windows == 2 - depth
+    @test counters.stale_arrivals == 2 * (2 - depth)  # validity and residual per late frame
+end
+
 @testset "a retired exposure can step the controller again only after reset" begin
     path = joinpath(@__DIR__, "data", "examples", "multirate-exposure", "controller.conf")
     law = prepare_graph(path; algorithms=algorithms())

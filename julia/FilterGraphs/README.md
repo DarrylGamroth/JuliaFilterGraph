@@ -173,11 +173,10 @@ Parameter Port replacement, recovery without mixed generations, and warmed
 allocation. `FilterGraphPipeWire` exercises the fixture through its borrowed
 buffer callback.
 
-Two bounded temporal owners cover the concrete controller arrivals observed so
-far. `prepare_latest_hold` retains one slower input for an admitted integer
-number of faster primary cycles. `prepare_synchronized_inputs` instead owns one
-slot per equal-rate input and processes only after every Port supplies the same
-sample sequence. In plain sequence mode a discontinuity flag is propagated on
+`prepare_latest_hold` retains one slower input for an admitted integer number of
+faster primary cycles. `prepare_synchronized_inputs` processes only after every
+equal-rate Port supplies a matching sample. The default sequence mode owns one
+pending window and matches by publication sequence. A discontinuity flag is propagated on
 an accepted exposure. A flagged replay of a closed exposure is dropped. When
 the producer restarts its counter, drain old arrivals and call `reset!` on the
 synchronized owner before admitting the new stream.
@@ -188,12 +187,21 @@ differ. A newer generation resets Graph state once and permits a sequence restar
 producer-domain change closes admission permanently and requires reconstruction
 of the owner. `reset!` preserves that domain pin, generation, and sequence watermark.
 `incoherent_arrivals` and `domain_changes` expose rejected metadata and domain
-replacement. Both owners expose explicit
-expiry and counters without adding scheduling concepts to Algorithm
-declarations. The synchronized owner is checked at the Julia Graph boundary;
-its connected PipeWire proof drives three independently arriving inputs, checks sequence
-expiry, duplicate and corruption handling, and verifies numerical output and
-Header lineage across recovery.
+replacement.
+
+Set `buffer_depth` above one in acquisition mode to retain more than one pending
+physical exposure. Supply increasing acquisition sequences on each Port. When a
+Port advances, an older window expires if it still needs that Port. Opening a
+feasible window at capacity evicts the oldest window. `expire!` abandons the
+oldest pending window, and `synchronized_input_counters` reports capacity
+evictions as `overflow_windows`, also included in `expired_windows`. A late or
+retired acquisition counts as a `stale_arrivals` event. Preparation allocates
+payload and metadata storage for every configured Port at every depth slot.
+
+`FilterGraphPipeWire.PipeWireNode(synchronized; fifo_inputs=true)` also enables
+FIFO dequeue in the PipeWire transport. The join's depth applies after delivery
+to the callback. An acquisition callback orders its arrivals by generation and
+physical sequence, and each retained exposure carries its own metadata records.
 
 ### Independent graph composition
 
