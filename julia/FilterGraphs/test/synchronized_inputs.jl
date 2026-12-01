@@ -372,6 +372,8 @@ end
 @testset "acquisition synchronization requires coherent owned metadata" begin
     graph = prepare_synchronized_sum_graph()
     synchronized = FilterGraphs.prepare_synchronized_inputs(graph; match=:acquisition)
+    @test FilterGraphs.required_input_sample_metadata(synchronized) ==
+          FilterGraphs.required_input_sample_metadata(graph)
     @test_throws ArgumentError FilterGraphs.prepare_synchronized_inputs(graph; match=:unknown)
     a, b, c = Float32[1, 2], Float32[10, 20], Float32[100, 200]
     outputs = (sum=fill(-1.0f0, 2),)

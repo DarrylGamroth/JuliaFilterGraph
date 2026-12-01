@@ -183,7 +183,8 @@ synchronized owner before admitting the new stream.
 
 Set `match=:acquisition` to match the acquisition domain, generation, and
 physical exposure sequence. Publication sequences and Header timestamps can
-differ. A newer generation resets Graph state once and permits a sequence restart. A
+differ. A delivered sample without an identity retires pending exposures. A
+newer generation resets Graph state once and permits a sequence restart. A
 producer-domain change closes admission permanently and requires reconstruction
 of the owner. `reset!` preserves that domain pin, generation, and sequence watermark.
 `incoherent_arrivals` and `domain_changes` expose rejected metadata and domain
@@ -202,6 +203,28 @@ payload and metadata storage for every configured Port at every depth slot.
 FIFO dequeue in the PipeWire transport. The join's depth applies after delivery
 to the callback. An acquisition callback orders its arrivals by generation and
 physical sequence, and each retained exposure carries its own metadata records.
+
+Use `prepare_scheduled_inputs` for a host-owned shutter schedule. Register a
+logical acquisition with `schedule!`, including the expected physical identity
+of every required Port and the shutter-close and deadline times. The Port
+identities can belong to different camera domains. `accept!` copies arrivals
+without stepping the Graph. The host calls `poll!` with the current monotonic
+time on arrivals and when an exposure is due, including during input silence.
+`next_poll_ns` gives the next due time for the oldest pending exposure. In a
+live deployment, use a PipeWire driver cycle if it can service that time within
+the control budget. Otherwise the host can arrange a one-shot wake. A simulation
+can advance its model clock directly. A complete set can run from shutter close
+up to the exclusive deadline. At or after the deadline the owner retires that exposure,
+even if all inputs were staged. The default holds the last command without
+changing Graph state. For a Graph whose sole output is a single terminal
+`ModalLqgF32` command, `:predict_only` runs just that controller on expiry.
+The full measurement front end runs for complete sets. The decision reports
+`:predict_only` whenever that controller steps with validity false. A trusted
+schedule in a newer logical
+generation cancels pending older exposures and resets the Graph once. An
+explicit `reset!` also cancels pending exposures and resets the Graph, retaining
+its logical and clock fences. Configure one owner per independently timed
+group. See the serialized host calls in the [multi-rate example](../../examples/multirate-exposure/README.md).
 
 ### Independent graph composition
 

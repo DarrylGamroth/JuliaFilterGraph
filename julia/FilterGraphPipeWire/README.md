@@ -37,6 +37,15 @@ site-owned connection options to publish the node. A site-managed core owns the
 surrounding device nodes and links. PipeWire schedules the exposed node;
 FilterGraphs executes its internal graph.
 
+For acquisition matching, the adapter requests optional identity storage on
+each input. An unidentified sample that passes input validation reaches the
+matcher and retires pending exposures. Algorithms can require a valid identity,
+and deployments can require it during transport validation. On a default output
+that inherits its input's metadata, every matched publication carries the
+identity. The downstream port must accept storage for that record. If an
+Algorithm deliberately replaces the source metadata, declare
+`propagation=:replace` on that output. Use `:drop` to discard inherited records.
+
 Scientific algorithms remain in FilterGraphAlgorithms. The native SDK requires
 PipeWireAO 0.9.7 / PipeWireAO_jll 4.0.2+0 or newer within the supported majors.
 Owner-loop command endpoints additionally require a native SDK exporting

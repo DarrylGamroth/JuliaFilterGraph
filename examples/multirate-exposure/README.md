@@ -60,3 +60,79 @@ generation for each subsequent acquisition. If the shared schedule itself
 restarts and reuses ordinals, drain in-flight records and means, clear the host's
 window associations, and reset the mean and join before processing the new
 schedule.
+
+## Shutter deadlines
+
+Use `prepare_scheduled_inputs` when a host owns the shutter schedule and needs
+to make a decision even if no data arrives. Register each logical exposure
+with its physical identity on every required Port. The residual can come from
+one camera and the applied mean from another publisher with its own identity.
+The match uses the registered physical identity, independent of Header sequence
+numbers. The command carries the logical exposure identity.
+
+```julia
+using FilterGraphAlgorithms, FilterGraphs
+using FilterGraphs: prepare_scheduled_inputs, schedule!, accept!, poll!, next_poll_ns, output_metadata
+
+controller = prepare_graph("controller.conf"; algorithms=algorithms())
+owner = prepare_scheduled_inputs(controller; buffer_depth=4)
+commands = (command=zeros(Float32, 1),)
+expected = (residual=residual_identity, applied=mean_identity, valid=validity_identity)
+registration = schedule!(owner, logical, expected, close_ns, deadline_ns, clock_ns())
+
+# From the host's serialized arrival handler for this logical exposure.
+accept!(owner, :applied, logical, mean, mean_metadata, clock_ns())
+
+# Call from the same serialized host after registration, arrivals and driver wakes.
+function on_host_wake!(commands, owner, clock_ns, can_apply, publish_command)
+    latest = nothing
+    while (decision = poll!(commands, owner, clock_ns())) !== nothing
+        latest = decision
+    end
+    if latest !== nothing && latest.availability.command && can_apply(latest, clock_ns())
+        publish_command(commands.command, output_metadata(owner).command)
+    end
+    return next_poll_ns(owner)
+end
+```
+
+`next_poll_ns` gives the oldest pending exposure's shutter close if it is
+complete, or its deadline if it is incomplete. The host supplies `clock_ns`
+in the same monotonic time domain as shutter close and deadline. In a simulation,
+use model time. On a live PipeWire system, service due exposures from the
+existing driver cycle if it continues through input silence and meets the
+control budget. If it cannot, the host can arm one wake for the returned time
+and update it when arrivals change that time. Pass the actual time to `poll!`
+even when the host wakes late.
+
+A `:full` registration leaves the pending exposures intact. Retry the same
+registration before its deadline if a slot opens. A complete exposure can step
+the controller from shutter close up to the exclusive deadline. At or after
+the deadline, the default `:hold_last` result retains the last command and leaves
+the controller state unchanged, even if all data had arrived. `poll!` decides one
+scheduled exposure at a time. A coalesced wake drains due decisions and considers
+just the latest one for publication. `can_apply(decision, now_ns)` checks the
+actuator's remaining application budget at send time. The input deadline bounds
+measurement assimilation, while the actuator's latest application time determines
+whether a measured or predicted command can still be applied. The ordinary
+`PipeWireNode` input callback runs on arrivals. Connecting this scheduled
+owner to live driver wakes and actuator publication requires a host adapter.
+
+Exposure decisions follow logical order even when shutter schedules overlap.
+For example, if exposure 10 lacks an input until its deadline at 8 ms, a complete
+exposure 11 with a deadline at 7 ms waits behind it and expires in turn. Give
+independent controller groups with different cadences separate owners.
+
+Select `deadline_policy=:predict_only` if the model requires one prediction per
+scheduled sample and the graph's sole output is the command from its single
+terminal `ModalLqgF32` controller. A calibrated measurement front end can combine
+any number of sensors for complete sets. At a deadline the owner steps just the
+controller with `measurement-valid=false`. A timely complete set whose validity
+is false also reports `:predict_only`, with `decision_ns` before `deadline_ns`.
+The next valid sample uses the controller's reacquisition behavior. A delayed
+poll can encounter several expired exposures. Process scheduled predictions for
+model state where needed and apply commands according to current actuator timing.
+
+The four-sensor regression uses unit weights for its synthetic calibration and
+checks both deadline policies, including a restart of one individual sensor.
+[Scheduled input tests](../../julia/FilterGraphs/test/scheduled_inputs.jl)

@@ -236,6 +236,7 @@ include("frame_delay.jl")
 include("array_statistics.jl")
 include("biquad_cascade.jl")
 include("synchronized_inputs.jl")
+include("scheduled_inputs.jl")
 include("multirate_exposure.jl")
 include("leaky_controller.jl")
 include("cpu_projection.jl")
@@ -411,6 +412,12 @@ ControllerGraphTests.run_controller_tests()
         :prepare_composition,
         :composition_observation,
         :PreparedSynchronizedInputs,
+        :PreparedScheduledInputs,
+        :prepare_scheduled_inputs,
+        :schedule!,
+        :accept!,
+        :poll!,
+        :next_poll_ns,
         :expire!,
         :captured_graph_fault,
         :captured_graph_state,

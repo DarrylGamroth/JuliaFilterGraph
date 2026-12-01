@@ -6,6 +6,115 @@ function run_synchronized_callback!(node, input_storage, output_storage)
     end
 end
 
+@testset "acquisition synchronization merges native Port metadata declarations" begin
+    graph = prepared_synchronized_graph()
+    owner = FilterGraphs.prepare_synchronized_inputs(graph; match=:acquisition)
+    identity = MetadataRequirement(SPA.META_ACQUISITION_IDENTITY)
+    required_identity = MetadataRequirement(identity.type; required=true)
+    custom = MetadataRequirement(0x900, 8; required=true)
+    inputs = (a=(metadata=(custom, identity), propagation=:preserve),
+        b=(metadata=(required_identity,),), c=(metadata=(custom,),))
+    outputs = (sum=(metadata=(custom, identity),),)
+    ports = FilterGraphPipeWire._metadata_ports(FilterGraphPipeWire._graph_ports(graph, nothing),
+        inputs, outputs; acquisition_sources=FilterGraphPipeWire._synchronized_acquisition_sources(owner.match, graph))
+    requirements(port) = Tuple(MetadataRequirement(record.type, record.size; required=!iszero(record.flags))
+        for record in port.metadata)
+    a, b, c, output = ports
+    @test requirements(a) == (custom, identity)
+    @test requirements(b) == (required_identity,)
+    @test requirements(c) == (custom, identity)
+    @test requirements(output) == (custom, required_identity)
+    @test a.propagation == UInt32(1)
+
+    node = PipeWireNode(owner; connect=false, input_metadata=inputs, output_metadata=outputs)
+    try
+        @test node.owner.output_records.sum.requirements == [custom, required_identity]
+    finally
+        close(node)
+    end
+
+    for propagation in (:drop, :replace)
+        node = PipeWireNode(owner; connect=false, output_metadata=(sum=(; propagation),))
+        try
+            @test node.filter.metadata_enabled
+            @test isempty(node.owner.output_records.sum.requirements)
+        finally
+            close(node)
+        end
+    end
+
+    sequence = PipeWireNode(FilterGraphs.prepare_synchronized_inputs(graph); connect=false)
+    try
+        @test !sequence.filter.metadata_enabled
+    finally
+        close(sequence)
+    end
+end
+
+@testset "explicit preserve reserves identity on outputs without an input metadata source" begin
+    graph = prepare_graph_text("""
+    filter.graph = {
+        nodes = [
+            { type = ndarray name = left label = adapter-failure-f32 config = { extent = 2 } }
+            { type = ndarray name = right label = adapter-failure-f32 config = { extent = 2 } }
+        ]
+        inputs = [ { name = a endpoint = "left:input" } { name = b endpoint = "right:input" } ]
+        outputs = [ { name = first endpoint = "left:output" } { name = second endpoint = "right:output" } ]
+    }
+    """; algorithms=(AdapterFailureF32,))
+    @test FilterGraphs.output_metadata_source_inputs(graph) == (0, 0)
+    owner = FilterGraphs.prepare_synchronized_inputs(graph; match=:acquisition)
+    default = PipeWireNode(owner; connect=false)
+    try
+        @test isempty(default.owner.output_records.first.requirements)
+    finally
+        close(default)
+    end
+
+    preserved = PipeWireNode(owner; connect=false, output_metadata=(first=(propagation=:preserve,),))
+    try
+        @test preserved.owner.output_records.first.requirements ==
+              [MetadataRequirement(SPA.META_ACQUISITION_IDENTITY)]
+        @test isempty(preserved.owner.output_records.second.requirements)
+    finally
+        close(preserved)
+    end
+end
+
+@testset "unidentified native arrival expires the pending acquisition" begin
+    owner = FilterGraphs.prepare_synchronized_inputs(prepared_synchronized_graph();
+        match=:acquisition, buffer_depth=2)
+    node = PipeWireNode(owner; connect=false)
+    try
+        node.filter.callbacks.on_prepare(node.filter)
+        input = Float32[1, 2]
+        output = fill(-1f0, 2)
+        absent = native_callback_buffer(input; present=false)
+        target = native_callback_buffer(output)
+        header = BufferHeader(0, 0, 1000, 0, 100)
+        unidentified = native_callback_buffer(input; header)
+        first = native_callback_buffer(input; header, acquisition_sequence=UInt64(1))
+        next = native_callback_buffer(input; header, acquisition_sequence=UInt64(2))
+        GC.@preserve input output begin
+            run_synchronized_callback!(node, vcat(first, absent, absent), target)
+            @test run_synchronized_callback!(node, vcat(absent, unidentified, absent), target) === nothing
+            counters = FilterGraphs.synchronized_input_counters(owner)
+            @test counters.incoherent_arrivals == counters.expired_windows == 1
+            run_synchronized_callback!(node, vcat(absent, first, first), target)
+            @test native_callback_flags(target) ==
+                  PipeWireAO.LibPipeWire.PW_NDARRAY_FILTER_BUFFER_FLAG_OUTPUT_UNAVAILABLE
+            @test output == fill(-1f0, 2)
+
+            run_synchronized_callback!(node, vcat(next, next, next), target)
+            @test native_callback_flags(target) == UInt32(0)
+            @test output == 3 .* input
+            @test native_callback_acquisition(target).identity.sequence == 2
+        end
+    finally
+        close(node)
+    end
+end
+
 @testset "acquisition callback orders batches and validates the selected window" begin
     graph = prepare_graph_text("""
     filter.graph = {
@@ -25,6 +134,11 @@ end
     owner = FilterGraphs.prepare_synchronized_inputs(graph; match=:acquisition, buffer_depth=2)
     node = PipeWireNode(owner; connect=false, fifo_inputs=true)
     try
+        @test node.filter.metadata_enabled
+        @test node.owner.output_records.output.requirements ==
+              [MetadataRequirement(SPA.META_ACQUISITION_IDENTITY; required=true)]
+        header_only = MetadataSnapshot((MetadataRequirement(SPA.META_HEADER),))
+        @test !metadata_fits(header_only, node.owner.output_records.output.requirements)
         node.filter.callbacks.on_prepare(node.filter)
         workspace = graph.nodes[2].prepared.workspace
         output = fill(-1f0, 2)
