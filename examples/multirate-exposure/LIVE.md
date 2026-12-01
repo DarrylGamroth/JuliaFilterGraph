@@ -6,6 +6,8 @@ measurements that become available with only 50 µs left. Keep servicing the
 scheduled owner on fast wakes for silence and on serialized input arrivals
 for prompt measurement updates. A second periodic clock was unnecessary for
 the simulated receiver's 100 ms command-age limit.
+The [independent sensor-port experiment](INGRESS.md) measures arrival-triggered
+updates on four native links.
 
 ## Measured CAL2 replay
 
