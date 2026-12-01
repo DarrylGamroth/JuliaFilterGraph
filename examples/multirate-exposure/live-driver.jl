@@ -153,6 +153,18 @@ function with_endpoints(f, remote, extent, send, receive)
             source = endpoint(:output, "controller", send)
             sink = endpoint(:input, "actuator", receive)
         end
+        # The port array erases its concrete type. Compile the transport calls
+        # and process callbacks while the filters are inactive.
+        precompile(send, (typeof(source), FilterPosition))
+        precompile(receive, (typeof(sink), FilterPosition))
+        for filter in (source, sink)
+            precompile(PipeWireAO._invoke_filter_callback,
+                (typeof(filter), Val{:on_process}, FilterPosition))
+        end
+        precompile(send_command!, (typeof(only(source.ports)), Vector{Float32},
+            UInt64, UInt64, UInt64, Base.RefValue{UInt64}, Base.RefValue{UInt64}))
+        precompile(record_command!, (typeof(only(sink.ports)), FilterBuffer,
+            Vector{UInt64}, Vector{UInt64}, Vector{UInt64}, Matrix{Float32}, Int))
         output_port, input_port = endpoint_ports(loop, registry, source, sink)
         with_thread_loop_lock(loop) do _
             link = create_object(core, "link-factory", Link; properties=(
@@ -162,8 +174,6 @@ function with_endpoints(f, remote, extent, send, receive)
                 "link.input.port" => string(input_port),
                 "object.linger" => "false",
             ))
-            set_active!(sink)
-            set_active!(source)
         end
         drivers = find_globals(registry; interface="PipeWire:Interface:Node",
             properties=("node.name" => DRIVER_NAME,))
@@ -204,7 +214,7 @@ function record_command!(port, buffer, receipt_ids, receipt_ns, receipt_deadline
         header = buffer_header(buffer)
         header === nothing && error("missing PipeWire command identity")
         copyto!(view(receipt_commands, :, index), reinterpret(Float32, payload))
-        header.sequence == 0 && return false  # a transport warmup frame
+        header.sequence != 0 || error("missing live PipeWire command identity")
         cutoff = metadata_record(buffer, COMMAND_CUTOFF.type)
         cutoff === nothing && error("missing PipeWire command cutoff")
         cutoff_bytes = metadata_bytes(cutoff)
@@ -219,35 +229,38 @@ function record_command!(port, buffer, receipt_ids, receipt_ns, receipt_deadline
 end
 
 """
-    run_live_driver(on_cycle, cycles; extent, warmup_cycles=200, timeout_seconds=30,
+    run_live_driver(on_cycle, command, cycles; timeout_seconds=30,
                     drain_timeout_seconds=0.25)
 
-Call `on_cycle(cycle, wake_ns, command)` once for each captured PipeWire process
+Call `on_cycle(cycle, wake_ns)` once for each captured PipeWire process
 callback driven by a private core's native 2 kHz timer. `command` is a reusable
-FP32 vector. Return `nothing` or fill it and return `(; identity, valid_until_ns)`
+FP32 vector shared with the callback. The callback returns `nothing` or fills
+the vector and returns `(; identity, valid_until_ns)`
 with a strictly increasing nonzero UInt64 identity and an exclusive absolute
 CLOCK_MONOTONIC deadline in UInt64 nanoseconds. A separate linked
 PipeWire input port records command identity, payload and receipt time and
 accepts only fresh commands newer than all previously received commands.
-Warmup cycles exercise only the transport. Publication and suppression arrays
-are indexed by controller callback. Receipt and application arrays are indexed
-by receipt. `published_ns` samples the exclusive cutoff check just before
+Publication and suppression arrays are indexed by controller callback.
+Receipt and application arrays are indexed by receipt. `published_ns` samples
+the exclusive cutoff check just before
 queueing. `published_returned_ns` records when the queue call returned.
 A zero ID denotes the absence of an event in an array position. The receiver
 continues until all queued frames arrive or its bounded drain window ends.
 The drain window extends through the latest queued cutoff, with at least
 5 ms for in-flight frames and a ceiling of `drain_timeout_seconds`.
 """
-function run_live_driver(on_cycle, cycles::Integer; extent::Integer,
-                         warmup_cycles::Integer=200, timeout_seconds::Real=30,
+function run_live_driver(on_cycle, command::Vector{Float32}, cycles::Integer;
+                         timeout_seconds::Real=30,
                          drain_timeout_seconds::Real=0.25)
+    extent = length(command)
     cycles > 0 || throw(ArgumentError("cycles must be positive"))
     extent > 0 || throw(ArgumentError("extent must be positive"))
-    warmup_cycles >= 0 || throw(ArgumentError("warmup_cycles must be nonnegative"))
     isfinite(drain_timeout_seconds) && drain_timeout_seconds > 0 ||
         throw(ArgumentError("drain_timeout_seconds must be positive and finite"))
     max_drain_ns = round(UInt64, drain_timeout_seconds * 1_000_000_000)
+    precompile(on_cycle, (Int, UInt64))
     wakes_ns = zeros(UInt64, cycles)
+    sender_done_ns = zeros(UInt64, cycles)
     scheduled_ns = zeros(UInt64, cycles)
     driver_cycles = zeros(UInt32, cycles)
     driver_xruns = zeros(UInt64, cycles)
@@ -255,7 +268,7 @@ function run_live_driver(on_cycle, cycles::Integer; extent::Integer,
     published_ids = zeros(UInt64, cycles)
     published_ns = zeros(UInt64, cycles)
     published_returned_ns = zeros(UInt64, cycles)
-    latest_cutoff_ns = Ref(UInt64(0))
+    published_cutoffs = zeros(UInt64, cycles)
     suppressed_ids = zeros(UInt64, cycles)
     suppressed_ns = zeros(UInt64, cycles)
     suppression_reasons = fill(:none, cycles)
@@ -269,12 +282,14 @@ function run_live_driver(on_cycle, cycles::Integer; extent::Integer,
     last_seen = Ref(UInt64(0))
     active_receipt = Ref(0)
     receipt_commands = zeros(Float32, extent, cycles)
-    command = zeros(Float32, extent)
     input_buffer = FilterBuffer()
     cutoff, handoff = Ref(UInt64(0)), Ref(UInt64(0))
     waking = Threads.Atomic{Int}(0)
     received = Threads.Atomic{Int}(0)
-    faulted = Ref(false)  # Both callbacks run on the same ThreadLoop.
+    faulted = Threads.Atomic{Bool}(false)
+    sender_ready = Threads.Atomic{Bool}(false)
+    receiver_ready = Threads.Atomic{Bool}(false)
+    running = Threads.Atomic{Bool}(false)
 
     function guarded(callback)
         return function (filter, position)
@@ -290,46 +305,50 @@ function run_live_driver(on_cycle, cycles::Integer; extent::Integer,
 
     function send(filter, position)
         wake_ns = filter_nsec(filter)
-        tick = waking[] + 1
-        cycle = tick - warmup_cycles
+        cycle = waking[] + 1
         cycle > cycles && return nothing
         position === nothing && error("PipeWire process callback lacks a driver clock")
         clock = position_snapshot(position).clock
         clock.rate.num == 1 && clock.rate.denom == RATE && clock.duration == 1 ||
             error("PipeWire did not negotiate a one-frame 2 kHz graph clock ($(clock.rate), quantum $(clock.duration))")
-        if cycle <= 0
-            send_command!(only(filter.ports), command, UInt64(0), wake_ns, typemax(UInt64), cutoff, handoff)
-        else
-            wakes_ns[cycle] = wake_ns
-            scheduled_ns[cycle] = clock.nsec
-            driver_cycles[cycle] = clock.cycle
-            driver_xruns[cycle] = clock.xrun
-            driver_ids[cycle] = clock.id
-            candidate = on_cycle(cycle, wake_ns, command)
-            if candidate !== nothing
-                identity = UInt64(candidate.identity)
-                identity != 0 || throw(ArgumentError("command identity must be nonzero"))
-                valid_until_ns = UInt64(candidate.valid_until_ns)
-                handoff_ns, returned_ns, status = send_command!(
-                    only(filter.ports), command, identity, wake_ns, valid_until_ns, cutoff, handoff,
-                )
-                if status == :queued
-                    published_ids[cycle] = identity
-                    published_ns[cycle] = handoff_ns
-                    published_returned_ns[cycle] = returned_ns
-                    latest_cutoff_ns[] = max(latest_cutoff_ns[], valid_until_ns)
-                else
-                    suppressed_ids[cycle] = identity
-                    suppressed_ns[cycle] = handoff_ns
-                    suppression_reasons[cycle] = status
-                end
+        if !running[]
+            sender_ready[] = true
+            return nothing
+        end
+        wakes_ns[cycle] = wake_ns
+        scheduled_ns[cycle] = clock.nsec
+        driver_cycles[cycle] = clock.cycle
+        driver_xruns[cycle] = clock.xrun
+        driver_ids[cycle] = clock.id
+        candidate = on_cycle(cycle, wake_ns)
+        if candidate !== nothing
+            identity = UInt64(candidate.identity)
+            identity != 0 || throw(ArgumentError("command identity must be nonzero"))
+            valid_until_ns = UInt64(candidate.valid_until_ns)
+            handoff_ns, returned_ns, status = send_command!(
+                only(filter.ports), command, identity, wake_ns, valid_until_ns, cutoff, handoff,
+            )
+            if status == :queued
+                published_ids[cycle] = identity
+                published_ns[cycle] = handoff_ns
+                published_returned_ns[cycle] = returned_ns
+                published_cutoffs[cycle] = valid_until_ns
+            else
+                suppressed_ids[cycle] = identity
+                suppressed_ns[cycle] = handoff_ns
+                suppression_reasons[cycle] = status
             end
         end
-        waking[] = tick
+        sender_done_ns[cycle] = time_ns()
+        waking[] = cycle
         return nothing
     end
 
     function receive(filter, _position)
+        if !running[]
+            receiver_ready[] = true
+            return nothing
+        end
         index = received[] + 1
         record_command!(
             only(filter.ports), input_buffer, receipt_ids, receipt_ns, receipt_deadlines_ns,
@@ -365,22 +384,37 @@ function run_live_driver(on_cycle, cycles::Integer; extent::Integer,
                     filter_state(sink)
                 end
             end
-            status = timedwait(timeout_seconds; pollint=0.01) do
-                check_endpoints()
-                waking[] == warmup_cycles + cycles
+            check_endpoints()
+            with_thread_loop_lock(loop) do _
+                set_active!(sink)
+                set_active!(source)
             end
-            status == :ok || error("PipeWire process deadline expired after $(waking[]) callbacks")
+            ready = timedwait(timeout_seconds; pollint=0.01) do
+                (sender_ready[] && receiver_ready[]) || faulted[]
+            end
+            check_endpoints()
+            ready == :ok && sender_ready[] && receiver_ready[] ||
+                error("the source and sink did not enter the PipeWire driver cycle")
+
+            complete() = waking[] == cycles || faulted[]
+            wait_options = (; pollint=0.01)
+            precompile(Core.kwcall, (typeof(wait_options), typeof(timedwait),
+                typeof(complete), typeof(timeout_seconds)))
+            running[] = true
+            status = timedwait(complete, timeout_seconds; wait_options...)
+            check_endpoints()
+            status == :ok && waking[] == cycles ||
+                error("PipeWire processing stopped after $(waking[]) callbacks")
             expected_receipts = count(!iszero, published_ids)
             drain_start_ns = time_ns()
             drain_ns = clamp(
-                max(drain_start_ns, latest_cutoff_ns[]) - drain_start_ns,
+                max(drain_start_ns, maximum(published_cutoffs)) - drain_start_ns,
                 min(UInt64(5_000_000), max_drain_ns), max_drain_ns,
             )
             drain_deadline_ns = Base.Checked.checked_add(drain_start_ns, drain_ns)
             if received[] < expected_receipts
                 timedwait(drain_ns / 1_000_000_000; pollint=0.001) do
-                    check_endpoints()
-                    received[] >= expected_receipts || time_ns() >= drain_deadline_ns
+                    received[] >= expected_receipts || faulted[] || time_ns() >= drain_deadline_ns
                 end
             end
             check_endpoints()
@@ -393,7 +427,7 @@ function run_live_driver(on_cycle, cycles::Integer; extent::Integer,
     drain = (; expected_receipts, received_receipts, outstanding, timed_out=outstanding > 0,
         deadline_ns=drain_deadline_ns)
     receipts = 1:received_receipts
-    return (; wakes_ns, scheduled_ns, driver_cycles, driver_xruns, driver_id, drain,
+    return (; wakes_ns, sender_done_ns, scheduled_ns, driver_cycles, driver_xruns, driver_id, drain,
         published_ids, published_ns, published_returned_ns, suppressed_ids, suppressed_ns,
         suppression_reasons,
         receipt_ids=receipt_ids[receipts], receipt_ns=receipt_ns[receipts],

@@ -81,6 +81,31 @@ duplicate command was applied in the deliberate fault controls. A confirmed
 application here is the simulated endpoint's acceptance time. Physical mirror
 response would need a hardware timestamp.
 
+## First command on a cold replay
+
+A fresh Julia process with synthetic startup frames and the probe replay
+removed reproduced compilation inside the first sender callback. Thread CPU
+and Julia compilation counters attributed 1.81 ms of its 1.82 ms after
+queueing to compilation of a receipt-bookkeeping assignment. A later trace
+isolated another 4.6 ms of first-use compilation in the scheduled output
+availability check before queueing the first measured command.
+
+The example compiles the concrete graph and transport callbacks before
+starting the replay. The source and receiver first enter idle PipeWire cycles
+to establish readiness. The recorded exposures start on the next driver wake
+after admission. The simulated receiver verifies commands with the loop open.
+The model takes its applied-command input from the recorded CAL2 data.
+
+Three fresh Julia 1.13.4 processes ran the 1,024-exposure CAL2 replay on
+private 2 kHz cores with the standard Julia sysimage and no synthetic warmup.
+Every first command came from a measurement and reached the receiver with
+the expected payload. The sender reached its completion marker 49.3–51.5 µs
+after the scheduled wake. The first receipt followed the sender's queue
+return by 470.1–472.8 µs. Across all three runs, the receiver applied 3,062 of
+3,063 queued commands and applied none after expiry. The sole miss was
+command 557 in one run. Its sender finished 121.4 µs into its slot, and the
+next scheduled driver callback was absent from the trace.
+
 ## Reproduce
 
 From the repository root, prepare the public package test environment in a
@@ -102,9 +127,11 @@ A sample row contains the modal residuals followed by the realized mean
 commands, in the same mode order and units as the bank. Set the policy to
 `predict_only` to advance the calibrated model on missing samples. Use a new
 output directory for each run. The checker fails on any missing receipt by
-default. Its `--allow-unreceived` option reports each unobserved handoff while
-continuing to check every observed application.
+default. Add `--require-first-receipt` to also require an on-time sender and a
+receipt for the first exposure's measured command. The `--allow-unreceived`
+option reports each unobserved handoff while
+checking every observed application.
 
-The raw traces, all three series, calibration inputs and verification scripts
+The earlier phase sweep traces, calibration inputs and verification scripts
 are in the separate evidence archive `scheduled-pipewire-driver-20261201.tar.gz`
 (SHA-256 `e7c5c0522d3a68149abb8e268fc53abda09dd7edf32ff9d14971dd5f760593a2`).
