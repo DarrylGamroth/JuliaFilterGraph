@@ -72,7 +72,8 @@ numbers. The command carries the logical exposure identity.
 
 ```julia
 using FilterGraphAlgorithms, FilterGraphs
-using FilterGraphs: prepare_scheduled_inputs, schedule!, accept!, poll!, next_poll_ns, output_metadata
+using FilterGraphs: prepare_scheduled_inputs, schedule!, accept!, next_poll_ns
+using FilterGraphPipeWire: service_scheduled_inputs!
 
 controller = prepare_graph("controller.conf"; algorithms=algorithms())
 owner = prepare_scheduled_inputs(controller; buffer_depth=4)
@@ -83,15 +84,10 @@ registration = schedule!(owner, logical, expected, close_ns, deadline_ns, clock_
 # From the host's serialized arrival handler for this logical exposure.
 accept!(owner, :applied, logical, mean, mean_metadata, clock_ns())
 
-# Call from the same serialized host after registration, arrivals and driver wakes.
-function on_host_wake!(commands, owner, clock_ns, can_apply, publish_command)
-    latest = nothing
-    while (decision = poll!(commands, owner, clock_ns())) !== nothing
-        latest = decision
-    end
-    if latest !== nothing && latest.availability.command && can_apply(latest, clock_ns())
-        publish_command(commands.command, output_metadata(owner).command)
-    end
+# The host calls this after input arrivals and from its existing driver callback.
+# publish! consumes or copies available outputs before returning true.
+function on_host_wake!(commands, owner, clock_ns, can_apply, publish!)
+    service_scheduled_inputs!(commands, owner, clock_ns, publish!; can_apply)
     return next_poll_ns(owner)
 end
 ```
@@ -114,9 +110,11 @@ scheduled exposure at a time. A coalesced wake drains due decisions and consider
 just the latest one for publication. `can_apply(decision, now_ns)` checks the
 actuator's remaining application budget at send time. The input deadline bounds
 measurement assimilation, while the actuator's latest application time determines
-whether a measured or predicted command can still be applied. The ordinary
-`PipeWireNode` input callback runs on arrivals. Connecting this scheduled
-owner to live driver wakes and actuator publication requires a host adapter.
+whether a measured or predicted command can still be applied. Use a fresh age check at the receiver too. The transport can delay or lose a
+queued command. Keep the last applied command in receiver-owned storage.
+
+The [live PipeWire example and measurements](LIVE.md) exercise the host adapter
+through a 2 kHz driver, including when every slow input is silent.
 
 Exposure decisions follow logical order even when shutter schedules overlap.
 For example, if exposure 10 lacks an input until its deadline at 8 ms, a complete

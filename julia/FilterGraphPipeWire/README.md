@@ -25,6 +25,16 @@ Preparation accepts owned initial Parameter arrays or a callback receiving
 parameter formats. Row-block execution and GPU capture are explicit keyword
 selections. Validation and parameter adoption precede capture and publication.
 
+## Scheduled exposures
+
+Call `service_scheduled_inputs!` on the host that serializes registrations,
+sensor arrivals, and driver wakes. It drains due exposures in order, offers
+available outputs from the final decision to a synchronous publisher,
+and checks the site's actuation policy immediately before that handoff. The
+receiver checks the age again when applying the command. PipeWire supplies the
+driver clock. The [multi-rate example](../../examples/multirate-exposure/README.md#shutter-deadlines)
+shows how to connect the graph and the host.
+
 ## Standalone process
 
 ```sh

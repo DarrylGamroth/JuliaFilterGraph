@@ -6,10 +6,11 @@ in `FilterGraphAlgorithms`; they do not handle PipeWire callbacks, C pointers,
 buffer ownership, errno values, or generated bindings. The current vertical
 slice hosts a prepared Julia Filter Graph with conditional outputs, sample
 metadata, expected failure, transactional Workspaces, sparse Parameter Ports,
-and bounded latest/hold and all-required synchronized-input boundaries. It
-also hosts parameter-free captured Graphs with prelaunch publication
-reservation and synchronous capacity-one replay. It remains a JIT development
-runtime and is not admitted for hard-real-time use.
+and bounded latest/hold and all-required synchronized-input boundaries. It also
+supports scheduled inputs serviced by a PipeWire driver callback and
+parameter-free captured Graphs with prelaunch publication reservation and
+synchronous capacity-one replay. It remains a JIT development runtime and is
+not admitted for hard-real-time use.
 """
 module FilterGraphPipeWire
 
@@ -521,6 +522,7 @@ include("source_channels.jl")
 include("frame_observer.jl")
 include("metadata_records.jl")
 include("graph_node.jl")
+include("scheduled_inputs.jl")
 include("gpu_readout_node.jl")
 include("metadata_requirements.jl")
 export required_input_metadata
@@ -551,6 +553,7 @@ export quit!
 export replace_graph!
 export replace_parameters!
 export run!
+export service_scheduled_inputs!
 
 # Standalone application definitions are inert until main/run_service is called.
 include("application/cli.jl")
