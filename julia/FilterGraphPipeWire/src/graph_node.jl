@@ -230,9 +230,8 @@ function _graph_ports(
     return ports
 end
 
-# Independent records are an explicit cold Port contract. Header is mandatory;
-# other capabilities and preservation policy are declared by the caller.
-function _metadata_ports(ports, inputs::NamedTuple, outputs::NamedTuple)
+# Header is mandatory. Other layouts and propagation policies are set at preparation.
+function _metadata_ports(ports, inputs::NamedTuple, outputs::NamedTuple; acquisition_sources=nothing)
     for (direction, declarations) in ((PipeWireAO.DIRECTION_INPUT, inputs),
             (PipeWireAO.DIRECTION_OUTPUT, outputs))
         names = Set(Symbol(port.name) for port in ports if port.direction == direction && !port.parameter)
@@ -242,11 +241,12 @@ function _metadata_ports(ports, inputs::NamedTuple, outputs::NamedTuple)
     return map(ports) do port
         declarations = port.direction == PipeWireAO.DIRECTION_INPUT ? inputs : outputs
         name = Symbol(port.name)
-        haskey(declarations,name) || return port
-        settings = getproperty(declarations,name)
+        settings = get(declarations, name, NamedTuple())
         settings isa NamedTuple || throw(ArgumentError("metadata Port settings must be a NamedTuple"))
         all(name -> name in (:metadata, :propagation), keys(settings)) ||
             throw(ArgumentError("unknown metadata Port setting"))
+        settings = _acquisition_port_settings(settings, port, acquisition_sources)
+        isempty(settings) && return port
         return NdArrayFilterPort(port.name, port.direction, port.format;
             schema=port.schema, parameter=port.parameter,
             settings...)
@@ -3600,6 +3600,11 @@ synchronization policy and the Graph has completed successfully.
 `fifo_inputs=true` asks PipeWire to dequeue input buffers in arrival order.
 The prepared join's `buffer_depth` controls how many acquisitions it retains
 after delivery to the callback.
+Acquisition matching requests optional identity storage on data inputs, so an
+unidentified arrival that passes input validation can expire pending windows.
+A default output with a metadata source requires identity storage for matched
+publications. An explicit `:preserve` output reserves the layout through the
+native propagation policy.
 `boundary_layout` overrides the external Port layout and borrowed array bindings,
 including row-major matrix inputs, while the Graph owns column-major storage.
 """
@@ -3620,10 +3625,13 @@ function PipeWireNode(
     output_metadata::NamedTuple=NamedTuple(),
     reference_clock::PipeWireAO.MetadataClock=PipeWireAO.METADATA_CLOCK_REALTIME,
 )
+    acquisition_sources = _synchronized_acquisition_sources(synchronized.match, synchronized.graph)
+    ports = _metadata_ports(_graph_ports(synchronized.graph, rate; boundary_layout),
+        input_metadata, output_metadata; acquisition_sources)
     return _pipewire_graph_node(
         PreparedGraphOwner(synchronized, boundary_layout),
         synchronized.graph;
-        ports=_metadata_ports(_graph_ports(synchronized.graph, rate; boundary_layout),input_metadata,output_metadata),
+        ports,
         name,
         remote,
         connect,

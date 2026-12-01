@@ -25,6 +25,41 @@ function required_input_metadata(graph;produced::NamedTuple=NamedTuple())
         Tuple(PipeWireAO.MetadataRequirement(_fact_type(fact);required=true) for fact in required if !(fact in supplied))
     end |> result -> NamedTuple{keys(facts)}(result)
 end
+
+_synchronized_acquisition_sources(::Val{:sequence}, graph) = nothing
+function _synchronized_acquisition_sources(::FilterGraphs.SynchronizedAcquisitionMatch, graph)
+    return NamedTuple{keys(FilterGraphs.output_formats(graph))}(FilterGraphs.output_metadata_source_inputs(graph))
+end
+
+_acquisition_port_settings(settings, port, ::Nothing) = settings
+_is_acquisition_record(record::PipeWireAO.MetadataRequirement) = record.type == PipeWireAO.SPA.META_ACQUISITION_IDENTITY
+_is_acquisition_record(record) = false
+
+function _acquisition_port_settings(settings, port, sources::NamedTuple)
+    port.parameter && return settings
+    # Optional input identity lets the join retire windows on unidentified arrivals.
+    required = false
+    if port.direction == PipeWireAO.DIRECTION_OUTPUT
+        propagation = get(settings, :propagation, :produce)
+        # Native :preserve reserves all input layouts. A sourced :produce
+        # output also preserves in Julia, so explicitly require identity storage.
+        required = propagation === :produce && !iszero(getproperty(sources, Symbol(port.name)))
+        (propagation === :preserve || required) || return settings
+    end
+
+    metadata = Tuple(get(settings, :metadata, ()))
+    if !any(_is_acquisition_record, metadata)
+        identity = PipeWireAO.MetadataRequirement(PipeWireAO.SPA.META_ACQUISITION_IDENTITY; required)
+        metadata = (metadata..., identity)
+    elseif required
+        metadata = map(metadata) do record
+            _is_acquisition_record(record) && !record.required || return record
+            return PipeWireAO.MetadataRequirement(record.type, record.size; required=true)
+        end
+    end
+    return merge(settings, (; metadata))
+end
+
 _prepare_required_facts!(owner)=nothing
 function _prepare_required_facts!(owner::Union{PreparedGraphOwner,PreparedCapturedGraphOwner})
     facts=FilterGraphs.required_input_sample_metadata(owner.graph)

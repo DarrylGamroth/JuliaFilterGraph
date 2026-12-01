@@ -34,7 +34,8 @@ mutable struct PreparedScheduledInputs{G,W,V,P}
     discontinuity_pending::Bool
 end
 
-_is_scheduled_lqg(node) = node isa PreparedNode{FilterGraphAlgorithms.ModalLqgF32}
+_is_scheduled_lqg(::PreparedNode) = false
+_is_scheduled_lqg(::PreparedNode{FilterGraphAlgorithms.ModalLqgF32}) = true
 _uses_scheduled_node(route, ::Val) = false
 _uses_scheduled_node(::NodeOutput{I}, ::Val{I}) where {I} = true
 
@@ -43,7 +44,7 @@ function _scheduled_controller(graph, ::NodeOutput{I,1}) where {I}
     _is_scheduled_lqg(node) && count(_is_scheduled_lqg, graph.nodes) == 1 || return nothing
     any(routes -> any(route -> _uses_scheduled_node(route, Val(I)), routes), graph.input_routes) &&
         return nothing
-    validity = findfirst(==(Symbol("measurement-valid")), node.input_names)
+    validity = findfirst(f -> f.schema == FilterGraphAlgorithms.MODAL_MEASUREMENT_VALID_V1, node.input_formats)
     return (; index=I, validity, validity_route=graph.input_routes[I][validity])
 end
 

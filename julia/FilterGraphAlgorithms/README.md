@@ -1,9 +1,11 @@
 # FilterGraphAlgorithms
 
-Scientists define an Algorithm's equations, ports, calibration, properties and
-state here. FilterGraphs connects those Algorithms and owns scheduling,
-transport buffers, publication and CUDA Graph replay. An Algorithm may use
-several GPU kernels without becoming several scientific graph nodes.
+Scientists define an Algorithm's equations, ports, calibration inputs, properties
+and state here. FilterGraphs connects the Algorithms, runs the graph and reports
+which outputs are ready. It also handles CUDA Graph replay. For a live PipeWire
+node, FilterGraphPipeWire reads and publishes transport buffers, and the PipeWire
+driver starts each processing cycle. An Algorithm may use several GPU kernels
+without becoming several scientific graph nodes.
 
 ## Reconstructor coefficient storage
 

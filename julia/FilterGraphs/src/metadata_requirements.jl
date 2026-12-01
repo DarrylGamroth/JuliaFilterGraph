@@ -4,6 +4,8 @@
 Resolve mandatory Algorithm sample facts through declared metadata sources to
 public Graph inputs. Facts use transport-neutral SampleMetadata field names.
 Captured owners retain this cold contract from their checked source Graph.
+Acquisition synchronization handles an unidentified arrival by expiring pending
+windows. Its matching identity is separate from this pre-admission contract.
 """
 function required_input_sample_metadata end
 

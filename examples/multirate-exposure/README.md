@@ -78,36 +78,34 @@ controller = prepare_graph("controller.conf"; algorithms=algorithms())
 owner = prepare_scheduled_inputs(controller; buffer_depth=4)
 commands = (command=zeros(Float32, 1),)
 expected = (residual=residual_identity, applied=mean_identity, valid=validity_identity)
-registration = schedule!(owner, logical, expected, close_ns, deadline_ns, time_ns())
+registration = schedule!(owner, logical, expected, close_ns, deadline_ns, clock_ns())
 
 # From the host's serialized arrival handler for this logical exposure.
-accept!(owner, :applied, logical, mean, mean_metadata, time_ns())
+accept!(owner, :applied, logical, mean, mean_metadata, clock_ns())
 
-# Call from the same serialized host after registration, arrivals and timer wakes.
-# `wake_host!` only signals that host. Retain the returned timer until the next call.
-function drain_and_arm!(commands, owner, timer, wake_host!, can_apply, publish_command)
+# Call from the same serialized host after registration, arrivals and driver wakes.
+function on_host_wake!(commands, owner, clock_ns, can_apply, publish_command)
     latest = nothing
-    while (decision = poll!(commands, owner, time_ns())) !== nothing
+    while (decision = poll!(commands, owner, clock_ns())) !== nothing
         latest = decision
     end
-    if latest !== nothing && latest.availability.command && can_apply(latest, time_ns())
+    if latest !== nothing && latest.availability.command && can_apply(latest, clock_ns())
         publish_command(commands.command, output_metadata(owner).command)
     end
-
-    timer === nothing || close(timer)
-    wake_ns = next_poll_ns(owner)
-    wake_ns === nothing && return nothing
-    now_ns = time_ns()
-    delay_seconds = wake_ns > now_ns ? Float64(wake_ns - now_ns) * 1e-9 : 0.0
-    return Timer(_ -> wake_host!(), delay_seconds)
+    return next_poll_ns(owner)
 end
 ```
 
 `next_poll_ns` gives the oldest pending exposure's shutter close if it is
-complete, or its deadline if it is incomplete. Pass the actual clock reading
-when the serialized host handles each event, and keep the timer active when all
-data Ports are silent. A `:full` registration leaves the pending exposures
-intact. Retry the same
+complete, or its deadline if it is incomplete. The host supplies `clock_ns`
+in the same monotonic time domain as shutter close and deadline. In a simulation,
+use model time. On a live PipeWire system, service due exposures from the
+existing driver cycle if it continues through input silence and meets the
+control budget. If it cannot, the host can arm one wake for the returned time
+and update it when arrivals change that time. Pass the actual time to `poll!`
+even when the host wakes late.
+
+A `:full` registration leaves the pending exposures intact. Retry the same
 registration before its deadline if a slot opens. A complete exposure can step
 the controller from shutter close up to the exclusive deadline. At or after
 the deadline, the default `:hold_last` result retains the last command and leaves
@@ -116,9 +114,9 @@ scheduled exposure at a time. A coalesced wake drains due decisions and consider
 just the latest one for publication. `can_apply(decision, now_ns)` checks the
 actuator's remaining application budget at send time. The input deadline bounds
 measurement assimilation, while the actuator's latest application time determines
-whether a measured or predicted command can still be applied. An ordinary
-`PipeWireNode` input callback runs on arrivals, so the host supplies the timer
-and publication boundary for this owner.
+whether a measured or predicted command can still be applied. The ordinary
+`PipeWireNode` input callback runs on arrivals. Connecting this scheduled
+owner to live driver wakes and actuator publication requires a host adapter.
 
 Exposure decisions follow logical order even when shutter schedules overlap.
 For example, if exposure 10 lacks an input until its deadline at 8 ms, a complete
