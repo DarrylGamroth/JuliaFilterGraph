@@ -89,3 +89,41 @@ To replace a bank in a captured PipeWire node, prepare a fresh captured owner
 with the new coefficients and use the normal Graph replacement path. Checked
 device execution synchronizes a scalar disposition for each call. [Device
 execution](../README.md#process-device-resident-buffers) · [PipeWire integration](../../FilterGraphPipeWire/README.md)
+
+## Experimental application-time projection
+
+For a controller whose calibrated transition is a damped rotation in the
+estimator's two state coordinates, construct a
+`FilterGraphAlgorithms.ModalLqgPrediction(plan; model_period_ns, max_horizon_ns)`.
+For each mode, `a` and `b` from `A = [a -b; b a]` give the decay per sample
+`ρ = hypot(a, b)` and the signed rotation per sample `θ = atan(b, a)` in
+radians. Given `h = (application_ns - posterior_ns) / model_period_ns`, the
+projection scales the posterior by `ρ^h`, rotates it by `hθ`, and uses the
+existing signed gain `L`. The principal angle assumes the sampled oscillator
+is below the model's Nyquist frequency. A generic AR(2) companion matrix
+requires a coordinate transformation before use with this helper. Keep
+the posterior coordinates, its mode axis, and the signed gains aligned with
+the calibration.
+
+Use gains calibrated for the unforecast posterior. If a gain already embeds
+a nominal prediction, remove that lead before using these timestamps. A
+design that retains a forecast in its gain should project only the intended
+incremental lead. When the posterior, handoff, and expected application share
+one timestamp, the zero-horizon command uses the controller's ordinary
+command arithmetic.
+
+For midpoint-referenced calibration, use the exposure midpoint as the
+posterior's timestamp. For close-referenced calibration, use the shutter
+close. Account for the exposure average when qualifying either convention.
+A fixed-period predict-only step already advances the posterior to the
+current sample reference. Pass the committed posterior, the current handoff
+time, and an expected application timestamp in the same monotonic clock to
+`FilterGraphAlgorithms.predict_modal_lqg_command!`. The helper writes to a
+separate command buffer and leaves the estimator state and reacquisition
+decision unchanged. Use the result only when it returns `:projected`. A
+caller should retain its last command when a projection is declined. Its
+transport still owns the final check at application time.
+
+Rebuild the experimental prediction when replacing its calibrated bank or
+sample interval. The existing Graph declaration keeps its ordinary command
+and deadline behavior.
