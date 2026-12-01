@@ -183,36 +183,12 @@ function with_endpoints(f, remote, extent, send, receive)
     end
 end
 
-function send_command!(port, buffer, command, identity, presentation_ns, valid_until_ns)
-    if !dequeue_buffer!(buffer, port)
-        return filter_nsec(port.filter), UInt64(0), :no_buffer
-    end
-    data = buffer_data(buffer)
-    local handoff_ns, expired
-    try
-        count = sizeof(Float32) * length(command)
-        memory = buffer_memory(data, count)
-        copyto!(memory, reinterpret(UInt8, command))
-        set_buffer_header!(buffer, BufferHeader(0, 0, Int64(presentation_ns), 0, identity))
-        # The private link's cutoff record is one little-endian UInt64.
-        cutoff_bytes = ntuple(i -> UInt8((valid_until_ns >> (8 * (i - 1))) & 0xff), 8)
-        set_metadata_bytes!(writable_metadata_records(buffer), COMMAND_CUTOFF.type, cutoff_bytes)
-        set_chunk!(data; size=count, stride=sizeof(Float32))
-        handoff_ns = filter_nsec(port.filter)
-        expired = handoff_ns >= valid_until_ns
-        expired && set_chunk!(data; size=0, stride=sizeof(Float32))
-    catch
-        try
-            set_chunk!(data; size=0, stride=sizeof(Float32))
-            queue_buffer!(buffer, port)
-        catch
-            # Preserve the preparation error. Teardown releases the pool
-            # if its buffer could not be returned safely.
-        end
-        rethrow()
-    end
-    queue_buffer!(buffer, port)
-    return handoff_ns, filter_nsec(port.filter), expired ? :expired : :published
+function send_command!(port, command, identity, presentation_ns, valid_until_ns, cutoff, handoff)
+    cutoff[] = htol(valid_until_ns)
+    header = BufferHeader(0, 0, Int64(presentation_ns), 0, identity)
+    status = PipeWireAO.queue_ndarray!(port, command, header, valid_until_ns, handoff;
+        metadata=COMMAND_CUTOFF.type => cutoff)
+    return handoff[], filter_nsec(port.filter), status
 end
 
 function record_command!(port, buffer, receipt_ids, receipt_ns, receipt_deadlines_ns, receipt_commands, index)
@@ -235,7 +211,7 @@ function record_command!(port, buffer, receipt_ids, receipt_ns, receipt_deadline
         length(cutoff_bytes) == sizeof(UInt64) || error("invalid PipeWire command cutoff size")
         receipt_ids[index] = header.sequence
         receipt_ns[index] = received_ns
-        receipt_deadlines_ns[index] = sum(UInt64(byte) << (8 * (i - 1)) for (i, byte) in enumerate(cutoff_bytes))
+        receipt_deadlines_ns[index] = ltoh(only(reinterpret(UInt64, cutoff_bytes)))
         return true
     finally
         queue_buffer!(buffer, port)
@@ -294,7 +270,8 @@ function run_live_driver(on_cycle, cycles::Integer; extent::Integer,
     active_receipt = Ref(0)
     receipt_commands = zeros(Float32, extent, cycles)
     command = zeros(Float32, extent)
-    output_buffer, input_buffer = FilterBuffer(), FilterBuffer()
+    input_buffer = FilterBuffer()
+    cutoff, handoff = Ref(UInt64(0)), Ref(UInt64(0))
     waking = Threads.Atomic{Int}(0)
     received = Threads.Atomic{Int}(0)
     faulted = Ref(false)  # Both callbacks run on the same ThreadLoop.
@@ -321,7 +298,7 @@ function run_live_driver(on_cycle, cycles::Integer; extent::Integer,
         clock.rate.num == 1 && clock.rate.denom == RATE && clock.duration == 1 ||
             error("PipeWire did not negotiate a one-frame 2 kHz graph clock ($(clock.rate), quantum $(clock.duration))")
         if cycle <= 0
-            send_command!(only(filter.ports), output_buffer, command, UInt64(0), wake_ns, typemax(UInt64))
+            send_command!(only(filter.ports), command, UInt64(0), wake_ns, typemax(UInt64), cutoff, handoff)
         else
             wakes_ns[cycle] = wake_ns
             scheduled_ns[cycle] = clock.nsec
@@ -334,9 +311,9 @@ function run_live_driver(on_cycle, cycles::Integer; extent::Integer,
                 identity != 0 || throw(ArgumentError("command identity must be nonzero"))
                 valid_until_ns = UInt64(candidate.valid_until_ns)
                 handoff_ns, returned_ns, status = send_command!(
-                    only(filter.ports), output_buffer, command, identity, wake_ns, valid_until_ns,
+                    only(filter.ports), command, identity, wake_ns, valid_until_ns, cutoff, handoff,
                 )
-                if status == :published
+                if status == :queued
                     published_ids[cycle] = identity
                     published_ns[cycle] = handoff_ns
                     published_returned_ns[cycle] = returned_ns

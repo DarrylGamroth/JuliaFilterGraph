@@ -64,8 +64,15 @@ receipt. The series that captured post-queue timestamps also recorded the
 corresponding drain timeouts. A separate control stalled every nineteenth
 source callback for 6 ms. All 52 stalled commands returned successfully from
 the queue and went unobserved at the receiver in that run. This reproduces
-loss under a scheduling disruption. The exact loss point inside the native
-transport remains undetermined.
+loss under a scheduling disruption at the sender and receiver boundaries.
+
+A follow-up trace localized the first missing predict-only receipt. Command 1
+was a measured update. The queue call returned while its source callback was
+still active. The 2 kHz driver started subsequent cycles before that callback
+finished. PipeWire then published command 1 and the next predicted command
+61–83 µs apart in three reproductions. The simulated sink dequeued command 2
+and had no native input dequeue for command 1. The first handoff was lost
+before receiver decoding or the receiver's age check.
 
 The independent trace replay checked every registration, contributor
 identity, deadline decision and available transport record. All received
