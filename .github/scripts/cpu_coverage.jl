@@ -33,6 +33,7 @@ const TEST_FILES = (
         "parameter_ports.jl",
         "preparation.jl",
         "command_endpoint.jl",
+        "scheduled_inputs.jl",
     ),
 )
 

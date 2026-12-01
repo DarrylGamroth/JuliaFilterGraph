@@ -1758,6 +1758,7 @@ end
 end
 
 include("synchronized_acquisition.jl")
+include("scheduled_inputs.jl")
 
 @testset "Graph callback projects FGN metadata and conditional availability" begin
     graph = prepared_conditional_graph()
@@ -2256,6 +2257,7 @@ end
         :replace_graph!,
         :replace_parameters!,
         :run!,
+        :service_scheduled_inputs!,
     )
         @test Base.isexported(FilterGraphPipeWire, name)
         @test Base.Docs.hasdoc(FilterGraphPipeWire, name)
