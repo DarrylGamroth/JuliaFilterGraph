@@ -351,15 +351,16 @@ def summarize_wakes(wakes, intervals, count):
     require(len(wakes) == expected_callbacks, "wrong number of recorded host callbacks")
     require([w.cycle for w in wakes] == list(range(1, len(wakes) + 1)), "invalid host callback indices")
     for previous, current in zip(wakes, wakes[1:]):
-        elapsed = current.scheduled_ns - previous.scheduled_ns
-        require(elapsed > 0 and elapsed % FAST_NS == 0 and current.driver_cycle > previous.driver_cycle,
+        # Native timestamps can round a nominal slot down by one nanosecond.
+        expected_ns = wakes[0].scheduled_ns + (current.driver_cycle - wakes[0].driver_cycle) * FAST_NS
+        require(current.driver_cycle > previous.driver_cycle and abs(current.scheduled_ns - expected_ns) <= 1,
                 f"callback {current.cycle}: native clock moved backward or departed from its 2 kHz grid")
         require(max(previous.wake_ns, previous.poll_end_ns) <= current.wake_ns,
                 f"callback {current.cycle}: host callback timestamps overlap or moved backward")
     lateness = defaultdict(list)
     for w in wakes:
         lateness[interval_at(w.scheduled_ns, intervals)].append(w.wake_ns - w.scheduled_ns)
-    expected_slots = (wakes[-1].scheduled_ns - wakes[0].scheduled_ns) // FAST_NS + 1
+    expected_slots = (wakes[-1].scheduled_ns - wakes[0].scheduled_ns + FAST_NS // 2) // FAST_NS + 1
     expected_positions = wakes[-1].driver_cycle - wakes[0].driver_cycle + 1
     greatest_gap = max(b.scheduled_ns - a.scheduled_ns for a, b in zip(wakes, wakes[1:]))
     return {

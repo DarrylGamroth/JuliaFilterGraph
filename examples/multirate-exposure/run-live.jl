@@ -308,15 +308,10 @@ function run_trial(directory, bank, samples, count, policy, phase_ns)
          for i in eachindex(result.suppressed_ids) if !iszero(result.suppressed_ids[i])))
 end
 
-function main(args)
-    length(args) in (2,4,5,6) || error("usage: run-live.jl OUTDIR hold_last|predict_only [BANK.tsv SAMPLES.tsv [EXPOSURES [PHASE_NS]]]")
-    directory, mode = args[1:2]
-    ispath(directory) && error("choose a new output directory")
-    policy = Symbol(mode)
-    policy in (:hold_last,:predict_only) || error("unknown expiry policy")
+function fixture_inputs(files)
     rows(path) = [parse.(Float32, split(line)) for line in eachline(path) if !isempty(strip(line))]
-    bank, samples = if length(args) >= 4
-        rows(args[3]), rows(args[4])
+    bank, samples = if !isempty(files)
+        rows(files[1]), rows(files[2])
     else
         [Float32[0.5, 0, 0, 0, 1, 0, 0.5, 0, -0.01, 0, 1] for _ in 1:2], [Float32[1, 2, 0, 0]]
     end
@@ -324,6 +319,16 @@ function main(args)
         error("expected at least two modes with eleven finite coefficients each")
     !isempty(samples) && all(x -> length(x) == 2 * length(bank) && all(isfinite, x), samples) ||
         error("expected residual then applied command for every mode")
+    return bank, samples
+end
+
+function main(args)
+    length(args) in (2,4,5,6) || error("usage: run-live.jl OUTDIR hold_last|predict_only [BANK.tsv SAMPLES.tsv [EXPOSURES [PHASE_NS]]]")
+    directory, mode = args[1:2]
+    ispath(directory) && error("choose a new output directory")
+    policy = Symbol(mode)
+    policy in (:hold_last,:predict_only) || error("unknown expiry policy")
+    bank, samples = fixture_inputs(length(args) >= 4 ? args[3:4] : String[])
     count = length(args) >= 5 ? parse(Int, args[5]) : 1024
     count >= 32 || error("need at least 32 exposures for the fault sequence")
     phase = length(args) == 6 ? parse(UInt64, args[6]) : UInt64(0)
