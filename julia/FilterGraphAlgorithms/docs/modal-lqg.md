@@ -124,6 +124,12 @@ decision unchanged. Use the result only when it returns `:projected`. A
 caller should retain its last command when a projection is declined. Its
 transport still owns the final check at application time.
 
+Choose the maximum horizon from the physical delay range used to qualify
+the calibration. The helper evaluates the rotation angle in Float64. With
+an extremely large number of periods, rounding the angle can lose phase
+even when the integer timestamps fit. Test the phase and command error
+over the intended horizon range.
+
 Rebuild the experimental prediction when replacing its calibrated bank or
 sample interval. The existing Graph declaration keeps its ordinary command
 and deadline behavior.
