@@ -203,6 +203,25 @@ FIFO dequeue in the PipeWire transport. The join's depth applies after delivery
 to the callback. An acquisition callback orders its arrivals by generation and
 physical sequence, and each retained exposure carries its own metadata records.
 
+Use `prepare_scheduled_inputs` for a host-owned shutter schedule. Register a
+logical acquisition with `schedule!`, including the expected physical identity
+of every required Port and the shutter-close and deadline times. The Port
+identities can belong to different camera domains. `accept!` copies arrivals
+without stepping the Graph. The host calls `poll!` on arrivals and from a timer
+on the same monotonic clock. `next_poll_ns` gives the next timer wake for the
+oldest pending exposure. A complete set can run after shutter close and before
+the deadline. At or after the deadline the owner retires that exposure,
+even if all inputs were staged. The default holds the last command without
+changing Graph state. For a Graph whose sole output is a single terminal
+`ModalLqgF32` command, `:predict_only` runs just that controller on expiry.
+The full measurement front end runs for complete sets. The decision reports
+`:predict_only` whenever that controller steps with validity false. A trusted
+schedule in a newer logical
+generation cancels pending older exposures and resets the Graph once. An
+explicit `reset!` also cancels pending exposures and resets the Graph, retaining
+its logical and clock fences. Configure one owner per independently timed
+group. See the serialized host calls in the [multi-rate example](../../examples/multirate-exposure/README.md).
+
 ### Independent graph composition
 
 `filter.composition` describes a **graph composition**: independent input

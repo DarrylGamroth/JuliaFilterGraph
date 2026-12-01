@@ -27,6 +27,7 @@ include("gpu_progressive_graph.jl")
 include("gpu_readout_graph.jl")
 include("latest_hold.jl")
 include("synchronized_inputs.jl")
+include("scheduled_inputs.jl")
 include("parameters.jl")
 include("formats.jl")
 include("rejection.jl")
@@ -91,6 +92,7 @@ public PreparedSynchronizedInputs
 public prepare_synchronized_inputs
 public expire!
 public synchronized_input_counters
+public PreparedScheduledInputs, prepare_scheduled_inputs, schedule!, accept!, poll!, next_poll_ns
 public process!
 public reset!
 public software_version

@@ -19,6 +19,7 @@ input_formats(owner::PreparedGpuReadoutGraph) = owner.input_formats
 input_formats(owner::PreparedCapturedPipeline) = input_formats(owner.graph)
 input_formats(owner::PreparedLatestHold) = input_formats(owner.graph)
 input_formats(owner::PreparedSynchronizedInputs) = input_formats(owner.graph)
+input_formats(owner::PreparedScheduledInputs) = input_formats(owner.graph)
 
 """
     output_formats(owner)
@@ -40,6 +41,7 @@ output_formats(owner::PreparedGpuReadoutGraph) = owner.output_formats
 output_formats(owner::PreparedCapturedPipeline) = output_formats(owner.graph)
 output_formats(owner::PreparedLatestHold) = output_formats(owner.graph)
 output_formats(owner::PreparedSynchronizedInputs) = output_formats(owner.graph)
+output_formats(owner::PreparedScheduledInputs) = output_formats(owner.graph)
 
 """
     parameter_formats(owner)
@@ -61,3 +63,4 @@ parameter_formats(owner::PreparedGpuReadoutGraph) = parameter_formats(owner.grap
 parameter_formats(owner::PreparedCapturedPipeline) = parameter_formats(owner.graph)
 parameter_formats(owner::PreparedLatestHold) = parameter_formats(owner.graph)
 parameter_formats(owner::PreparedSynchronizedInputs) = parameter_formats(owner.graph)
+parameter_formats(owner::PreparedScheduledInputs) = parameter_formats(owner.graph)

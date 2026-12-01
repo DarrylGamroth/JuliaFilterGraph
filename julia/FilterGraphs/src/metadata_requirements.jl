@@ -36,6 +36,12 @@ required_input_sample_metadata(owner::Union{PreparedCpuProgressiveGraph,Prepared
     PreparedGpuReadoutGraph,PreparedCapturedPipeline,PreparedLatestHold,PreparedSynchronizedInputs})=
     required_input_sample_metadata(owner.graph)
 
+function required_input_sample_metadata(owner::PreparedScheduledInputs)
+    return map(required_input_sample_metadata(owner.graph)) do facts
+        :acquisition_identity in facts ? facts : (facts..., :acquisition_identity)
+    end
+end
+
 output_metadata_source_inputs(graph::PreparedCapturedGraph)=graph.output_metadata_sources
 output_metadata_source_inputs(owner::Union{PreparedCpuProgressiveGraph,PreparedGpuProgressiveGraph,
     PreparedGpuReadoutGraph,PreparedCapturedPipeline,PreparedLatestHold,PreparedSynchronizedInputs})=

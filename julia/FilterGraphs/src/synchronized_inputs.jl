@@ -74,14 +74,18 @@ function _synchronized_buffer_depth(match, depth, formats)
     match === :sequence && depth != 1 && throw(
         ArgumentError("synchronized sequence matching requires buffer_depth=1"),
     )
+    return _prepared_input_buffer_depth(depth, formats,
+        sizeof(FilterGraphAlgorithms.SampleMetadata), "synchronized acquisition")
+end
+
+function _prepared_input_buffer_depth(depth, formats, metadata_bytes, context)
     0 < depth <= typemax(Int) || throw(ArgumentError("buffer_depth must be a positive Int"))
     if depth > 1
         bytes = sum(values(formats); init=BigInt(sizeof(Int))) do format
-            prod(big, format.shape; init=BigInt(1)) * sizeof(format.element_type) +
-                sizeof(FilterGraphAlgorithms.SampleMetadata)
+            prod(big, format.shape; init=BigInt(1)) * sizeof(format.element_type) + metadata_bytes
         end
         depth <= typemax(Int) ÷ bytes || throw(
-            ArgumentError("synchronized acquisition buffer size exceeds Int"),
+            ArgumentError("$context buffer size exceeds Int"),
         )
     end
     return Int(depth)

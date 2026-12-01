@@ -1406,14 +1406,32 @@ end
     )
 end
 
-function _process_candidate_admitted!(
+@inline function _process_candidate_admitted!(
+    outputs::Union{Nothing,NamedTuple},
+    graph::PreparedGraph,
+    inputs::NamedTuple,
+    input_metadata::NamedTuple,
+    result_types::GraphResultTypes,
+    nodes=graph.nodes,
+    node_outputs=graph.node_outputs,
+)
+    segment = (; nodes, outputs=node_outputs, routes=graph.input_routes,
+        available=graph.node_output_available, metadata=graph.node_output_metadata,
+        inflight=graph.node_inflight)
+    return _process_graph_candidate!(outputs, graph, inputs, input_metadata, result_types,
+        segment, node_outputs, 1, input_metadata)
+end
+
+function _process_graph_candidate!(
     outputs::Union{Nothing,NamedTuple},
     graph::PreparedGraph,
     inputs::NamedTuple,
     input_metadata::NamedTuple,
     ::GraphResultTypes{Availability,Failure},
-    nodes=graph.nodes,
-    node_outputs=graph.node_outputs,
+    segment,
+    node_outputs,
+    first_node::Int,
+    rejection_metadata::NamedTuple,
 )::Union{
     NamedTuple{(:availability, :terminal),Tuple{Availability,Bool}},
     Failure,
@@ -1423,12 +1441,12 @@ function _process_candidate_admitted!(
 
     result, deferred = try
         _process_nodes!(
-            nodes,
-            node_outputs,
-            graph.input_routes,
-            graph.node_output_available,
-            graph.node_output_metadata,
-            graph.node_inflight,
+            segment.nodes,
+            segment.outputs,
+            segment.routes,
+            segment.available,
+            segment.metadata,
+            segment.inflight,
             inputs,
             input_metadata,
             node_outputs,
@@ -1436,7 +1454,7 @@ function _process_candidate_admitted!(
             graph.node_output_metadata,
             false,
             graph.rejection,
-            1,
+            first_node,
         )
     catch
         _clear_available!(graph.node_output_available)
@@ -1445,7 +1463,7 @@ function _process_candidate_admitted!(
     result = result::Union{Nothing,Failure}
 
     if result !== nothing
-        _rejection_inputs!(graph.rejection, input_metadata)
+        _rejection_inputs!(graph.rejection, rejection_metadata)
         _clear_available!(graph.node_output_available)
         return result
     end
