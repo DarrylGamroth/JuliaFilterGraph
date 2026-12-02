@@ -1,66 +1,17 @@
 function _packable_pupil_rows(matrix::Matrix{Float32})
     isempty(matrix) && return nothing
     rows, columns = size(matrix)
-    # Expansion still touches every output row. Omit at least half the rows
-    # and save at least 512 KiB of coefficient reads per multiplication.
-    minimum_saved_coefficients = (1 << 19) ÷ sizeof(Float32)
-    rows_to_omit = cld(minimum_saved_coefficients, columns)
-    maximum_active = min(rows ÷ 2, rows - rows_to_omit)
-    maximum_active > 0 || return nothing
-    active = Int[]
-    for row in 1:rows
-        nonzero = false
-        negative_zero = false
-        for column in 1:columns
-            bits = reinterpret(UInt32, matrix[row, column])
-            if !iszero(bits & 0x7fffffff)
-                nonzero = true
-                break
-            end
-            negative_zero |= bits == 0x80000000
-        end
-        if nonzero
-            push!(active, row)
-            length(active) <= maximum_active || return nothing
-        elseif negative_zero
-            return nothing
-        end
-    end
-    return isempty(active) ? nothing : active
-end
-
-function _pupil_reconstruction_row_bound(matrix::Matrix{Float32}, rows)
-    bound = 0.0
-    for row in rows
-        total = 0.0
-        for column in axes(matrix, 2)
-            total += abs(Float64(matrix[row, column]))
-        end
-        bound = max(bound, total)
-    end
-    return bound
+    # Pupil packing saves at least half the rows and 512 KiB of coefficient reads.
+    rows_to_omit = cld((1 << 19) ÷ sizeof(Float32), columns)
+    return _packable_reconstructor_rows(matrix, min(rows ÷ 2, rows - rows_to_omit))
 end
 
 _prepare_pyramid_pupil_reconstructor(plan::DenseReconstructorPlan, _) = plan
-
 function _prepare_pyramid_pupil_reconstructor(
     plan::DenseReconstructorPlan{Float32,Matrix{Float32}},
-    ::Union{Nothing,_PackedPupilReconstruction{Float32}},
+    ::Union{Nothing,_PackedReconstructorRows{Float32}},
 )
-    matrix = plan.matrix
-    columns = size(matrix, 2)
-    # Packing can select another vendor GEMV kernel/reduction order. Restrict
-    # it to inputs for which products and every partial absolute sum fit with
-    # eightfold headroom. Extreme finite inputs use the original matrix and
-    # original leading dimension, retaining its overflow/failure observations.
-    rounding = columns * Float64(eps(Float32))
-    rounding < 0.25 || return plan
-    active = _packable_pupil_rows(matrix)
-    isnothing(active) && return plan
-    row_bound = _pupil_reconstruction_row_bound(matrix, active)
-    limit = Float32((Float64(floatmax(Float32)) / 8 / max(1.0, row_bound)) * (1 - rounding))
-    execution = _PackedPupilReconstruction(active, matrix[active, :], limit)
-    return DenseReconstructorPlan{Float32,Matrix{Float32}}(matrix, execution)
+    return _prepare_packed_reconstructor(plan, _packable_pupil_rows(plan.matrix))
 end
 
 function _prepare_row_major_pupil_reconstructor(plan::DenseReconstructorPlan{Float32,Matrix{Float32}})
@@ -84,31 +35,21 @@ _prepare_pyramid_pupil_reconstructor(
 
 function _replace_pyramid_pupil_reconstructor(plan, values)
     replacement = _replace_dense_reconstructor_storage(plan, values)
-    return _prepare_pyramid_pupil_reconstructor(replacement, plan.pupil_execution)
+    return _prepare_pyramid_pupil_reconstructor(replacement, plan.execution)
 end
 
 _pupil_reconstruction_input_limit(::Nothing) = Inf32
-_pupil_reconstruction_input_limit(execution::_PackedPupilReconstruction) = execution.safe_input_limit
+_pupil_reconstruction_input_limit(execution::_PackedReconstructorRows) = execution.safe_input_limit
 _pupil_reconstruction_input_limit(execution::_RowMajorPupilReconstruction) = execution.safe_input_limit
 
 _validate_pupil_reconstruction_storage(reconstructed, workspace, plan, ::Nothing) = nothing
 
 function _validate_pupil_reconstruction_storage(
-    reconstructed, workspace, plan, execution::_PackedPupilReconstruction,
+    reconstructed, workspace, plan, execution::_PackedReconstructorRows,
 )
-    scratch = workspace.pupil_output
-    length(scratch) >= length(execution.active_rows) || throw(
-        DimensionMismatch("pupil reconstruction Workspace has an incompatible extent"),
-    )
-    Base.require_one_based_indexing(reconstructed, scratch)
-    (Base.mightalias(reconstructed, scratch) ||
-     Base.mightalias(workspace.ordered_input, scratch) ||
-     Base.mightalias(reconstructed, execution.coefficients) ||
-     Base.mightalias(reconstructed, execution.active_rows) ||
-     Base.mightalias(scratch, plan.matrix) ||
-     Base.mightalias(scratch, execution.coefficients) ||
-     Base.mightalias(scratch, execution.active_rows) ||
-     Base.mightalias(workspace.ordered_input, plan.matrix) ||
+    _validate_packed_storage(reconstructed, workspace.ordered_input, workspace.packed_output,
+        plan.matrix, execution)
+    (Base.mightalias(workspace.ordered_input, plan.matrix) ||
      Base.mightalias(workspace.ordered_input, execution.coefficients) ||
      Base.mightalias(workspace.ordered_input, execution.active_rows)) && throw(
         ArgumentError("pupil reconstruction output and scratch must not alias preparation storage"),
@@ -139,26 +80,12 @@ function _multiply_pyramid_pupil_reconstructor!(
 end
 
 function _multiply_pyramid_pupil_reconstructor!(
-    reconstructed, workspace, plan, execution::_PackedPupilReconstruction, safe,
+    reconstructed, workspace, plan, execution::_PackedReconstructorRows, safe,
 )
-    scratch = workspace.pupil_output
-    # Zero-row expansion and the overflow bound are qualified for the default
-    # host arithmetic mode. Check at execution: the caller can change it after
-    # preparation, including modes that give a dense zero row a negative sign.
-    (safe && !get_zero_subnormals() && rounding(Float32) === RoundNearest) ||
+    scratch = workspace.packed_output
+    _use_packed_rows(safe) ||
         return _multiply_dense_reconstructor!(reconstructed, workspace, plan)
-    # The view borrows fixed Workspace storage; all original input columns and
-    # stored active-row coefficients participate in the vendor GEMV unchanged.
-    mul!(@view(scratch[1:length(execution.active_rows)]),
-        execution.coefficients, workspace.ordered_input)
-    fill!(reconstructed, zero(eltype(reconstructed)))
-    for row in eachindex(execution.active_rows)
-        reconstructed[execution.active_rows[row]] = scratch[row]
-    end
-    for value in reconstructed
-        isfinite(value) || return DenseReconstructionNonFiniteOutput
-    end
-    return nothing
+    return _multiply_packed_rows!(reconstructed, execution.active_rows, execution.coefficients, workspace.ordered_input, scratch)
 end
 
 # Each packed column holds a complete reconstructor row. Reuse each input
@@ -218,9 +145,9 @@ function _process_pyramid_pupil_reconstruction!(
         reconstruction_pixels,
     )
     _validate_pupil_reconstruction_storage(
-        reconstructed, workspace, plan, plan.pupil_execution,
+        reconstructed, workspace, plan, plan.execution,
     )
-    Base.mightalias(reconstruction_pixels, workspace.pupil_output) && throw(
+    Base.mightalias(reconstruction_pixels, workspace.packed_output) && throw(
         ArgumentError("reconstruction input must not alias pupil Workspace scratch"),
     )
     pixel_count = size(plan.matrix, 2)
@@ -235,7 +162,7 @@ function _process_pyramid_pupil_reconstruction!(
 
     input_index = 1
     safe = true
-    input_limit = _pupil_reconstruction_input_limit(plan.pupil_execution)
+    input_limit = _pupil_reconstruction_input_limit(plan.execution)
     for pupil in 1:PYRAMID_PUPIL_COUNT
         for pixel in 1:selected_pixel_count
             value = reconstruction_pixels[pupil, pixel]
@@ -246,7 +173,7 @@ function _process_pyramid_pupil_reconstruction!(
         end
     end
     return _multiply_pyramid_pupil_reconstructor!(
-        reconstructed, workspace, plan, plan.pupil_execution, safe,
+        reconstructed, workspace, plan, plan.execution, safe,
     )
 end
 

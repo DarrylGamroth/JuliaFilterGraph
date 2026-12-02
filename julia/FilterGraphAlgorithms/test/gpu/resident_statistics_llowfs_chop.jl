@@ -1,4 +1,4 @@
-using FilterGraphAlgorithms, Test
+using FilterGraphAlgorithms, KernelAbstractions, Test
 
 function test_resident_statistics(device, upload, synchronize, record)
     F = FilterGraphAlgorithms
@@ -80,6 +80,126 @@ function test_resident_llowfs(device, upload, synchronize, record)
                 @test F.complete!(adapter, only(Array(status))) === expected
                 @test Array(output) ≈ cpu_modes atol=5f-7 rtol=0
             end
+        end
+    end
+end
+
+function test_resident_llowfs_normalization(device, upload, synchronize, record)
+    F = FilterGraphAlgorithms
+    @testset "LLOWFS normalization on $device" begin
+        SC = F.SimpleChains
+        model = MlLlowfsModel(SC.SimpleChain((20, 20, 1), SC.Flatten(3), SC.TurboDense(identity, 2)))
+        prepared = prepare_algorithm(MlLlowfsF32, MlLlowfsF32Configuration(;
+            model, modes_schema="test/llowfs-modes/1", parameters_schema="test/llowfs-parameters/1"))
+        shape = (1, model.image_size...)
+        pixels = upload(zeros(Float32, shape))
+        modes, status = upload(zeros(Float32, model.mode_count)), upload(Int32[0])
+        cpu_input = similar(prepared.workspace.input)
+
+        missing = F.prepare_capture(CompleteTransition(), device, prepared, (modes,), (pixels,), status, Int32(3))
+        missing_replay = resident_replay(first(missing.kernels), record, status, synchronize)
+        fill!(pixels, NaN32)
+        missing_replay()
+        synchronize()
+        @test F.complete!(missing, only(Array(status))) === MlLlowfsParametersMissing
+
+        replace_parameter!(prepared, "model-parameters", zero(prepared.plan.parameters))
+        adapter = F.prepare_capture(CompleteTransition(), device, prepared, (modes,), (pixels,), status, Int32(3))
+        normalize = first(adapter.kernels)
+        normalized = first(normalize.arguments)
+        replay = resident_replay(normalize, record, status, synchronize)
+
+        fill!(normalized, 97f0)
+        fill!(status, Int32(1))
+        replay()
+        synchronize()
+        @test only(Array(status)) == 1
+        @test all(==(97f0), Array(normalized))
+
+        cancellation = zeros(Float32, shape)
+        cancellation[[2, 161, 400]] .= Float32[2^25, 1, -2^25]
+        # The ordered compensation loses the unit term when adding ±2^60.
+        rounded_correction = zeros(Float32, shape)
+        rounded_correction[[1, 33, 65, 97, 129, 161]] .=
+            Float32[2.0^120, -1, 2.0^60, -2.0^60, -2.0^120, 0.5]
+        overflowing_division = zeros(Float32, shape)
+        overflowing_division[[1, 129, 400]] .= Float32[4, -4, nextfloat(0f0)]
+        subnormal = fill(nextfloat(0f0), shape)
+        subnormal[[1, 33, 400]] .= Float32[-0.0, 0.0, -nextfloat(0f0)]
+        signed_zero = zeros(Float32, shape)
+        signed_zero[1:3] .= 15_000_002f0
+        signed_zero[4:6] .= -15_000_001f0
+        signed_zero[7] = -0f0
+        near_constant = ones(Float32, shape)
+        near_constant[400] = nextfloat(1f0)
+        nonfinite = fill(-1f0, shape)
+        nonfinite[400] = Inf32
+        signed = reshape(Float32[mod(i * 19, 101) - 29 for i in 1:prod(shape)], shape)
+
+        for (data, failure) in (
+            (signed, nothing),
+            (nonfinite, MlLlowfsNonFiniteInput),
+            (fill(NaN32, shape), MlLlowfsNonFiniteInput),
+            (zeros(Float32, shape), MlLlowfsInvalidFlux),
+            (fill(-1f0, shape), MlLlowfsInvalidFlux),
+            (fill(floatmax(Float32), shape), MlLlowfsInvalidFlux),
+            (ones(Float32, shape), MlLlowfsInvalidStandardDeviation),
+            (near_constant, nothing),
+            (cancellation, nothing),
+            (subnormal, nothing),
+            (signed_zero, nothing),
+            (overflowing_division, MlLlowfsInvalidStandardDeviation),
+            (rounded_correction, nothing),
+            (-rounded_correction, MlLlowfsInvalidFlux),
+            (signed, nothing),
+        )
+            @test F._normalize_llowfs!(cpu_input, data) === failure
+            copyto!(pixels, data)
+            fill!(status, Int32(0))
+            replay()
+            synchronize()
+            @test F.complete!(adapter, only(Array(status))) === failure
+            if failure === nothing
+                actual = Array(normalized)
+                @test isequal(cpu_input, actual)
+                if data === signed_zero
+                    @test actual[7] === -0f0
+                    @test actual[8] === 0f0
+                end
+            end
+        end
+
+        extension = parentmodule(typeof(normalize))
+        backend = KernelAbstractions.get_backend(status)
+        failures = (nonfinite=Int32(11), flux=Int32(12), deviation=Int32(13))
+        @test_throws ArgumentError extension._capture_crop_normalization(
+            backend, pixels, pixels, status, Int32(0), failures,
+        )
+        @test_throws DimensionMismatch extension._capture_crop_normalization(
+            backend, upload(zeros(Float32, 2)), pixels, status, Int32(0), failures,
+        )
+        for n in (2, 4, 31, 32, 33, 63, 64, 65, 255, 256, 257, 399, 400, 401)
+            cpu_output = zeros(Float32, n, 1, 1)
+            # The four-pixel variance is near a Float32 rounding boundary.
+            values = n == 4 ? Float32[1, 1, 1, nextfloat(-1f0)] :
+                Float32[mod(i * 19, 31) - 8 for i in 1:n]
+            data = reshape(values, 1, n, 1)
+            gpu_output, gpu_pixels = upload(vec(cpu_output)), upload(data)
+            launch = extension._capture_crop_normalization(
+                backend, gpu_output, gpu_pixels, status, Int32(0), failures,
+            )
+            execute = resident_replay(launch, record, status, synchronize)
+            @test F._normalize_llowfs!(cpu_output, data) === nothing
+            execute()
+            synchronize()
+            @test only(Array(status)) == 0
+            @test isequal(Array(gpu_output), vec(cpu_output))
+
+            data[end] = NaN32
+            copyto!(gpu_pixels, data)
+            execute()
+            synchronize()
+            @test only(Array(status)) == failures.nonfinite
         end
     end
 end

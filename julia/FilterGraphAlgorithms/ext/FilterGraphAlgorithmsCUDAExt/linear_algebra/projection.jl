@@ -146,7 +146,7 @@ function _prepare_pupil_projection(
             # A bound of 1/2 leaves both GEMV layouts below Float32 overflow.
             columns = size(matrix, 2)
             if columns * eps(Float32) <= 0.125f0 &&
-                    FilterGraphAlgorithms._pupil_reconstruction_row_bound(matrix, active) <= 0.5
+                    FilterGraphAlgorithms._reconstructor_row_bound(matrix, active) <= 0.5
                 packed = _prepare_cublas_projection(device, matrix[active, :], Float32)
                 return _expand_packed_pupil(device, packed, active, output)
             end

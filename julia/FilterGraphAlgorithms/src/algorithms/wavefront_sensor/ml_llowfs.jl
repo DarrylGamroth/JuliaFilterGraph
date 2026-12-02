@@ -72,9 +72,8 @@ function _check_ml_llowfs_storage(
     return nothing
 end
 
-# Use the same reduction order on every backend. The signed, calibrated ROI can
-# contain cancelling samples. Accumulate in Float64 and round to the model's
-# Float32 format at normalization boundaries.
+# The signed crop can contain cancelling samples. This order defines the
+# reference sums and the Float32 rounding boundaries for captured backends.
 @inline function _normalize_llowfs!(input, pixels)
     total = correction = 0.0
     @inbounds for column in axes(input, 2), row in axes(input, 1)

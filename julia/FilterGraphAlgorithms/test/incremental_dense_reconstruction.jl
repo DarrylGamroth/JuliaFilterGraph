@@ -90,8 +90,8 @@ end
         Vector{Bool},
     }
     @test fieldtype(typeof(prepared.plan), :matrix) === Matrix{Float32}
-    @test fieldtype(typeof(prepared.plan), :pupil_execution) === Union{
-        Nothing,FilterGraphAlgorithms._PackedPupilReconstruction{Float32},
+    @test fieldtype(typeof(prepared.plan), :execution) === Union{
+        Nothing,FilterGraphAlgorithms._PackedReconstructorRows{Float32},
         FilterGraphAlgorithms._RowMajorPupilReconstruction,
     }
     @test all(isconcretetype, fieldtypes(typeof(prepared.workspace)))

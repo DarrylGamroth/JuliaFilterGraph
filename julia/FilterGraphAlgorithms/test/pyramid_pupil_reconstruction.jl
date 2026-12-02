@@ -195,8 +195,8 @@ end
         matrix[71, column] = Float32(mod(column, 11) - 5) / 128
     end
     prepared = prepared_matrix(matrix)
-    execution = prepared.plan.pupil_execution
-    @test execution isa FilterGraphAlgorithms._PackedPupilReconstruction{Float32}
+    execution = prepared.plan.execution
+    @test execution isa FilterGraphAlgorithms._PackedReconstructorRows{Float32}
     @test execution.active_rows == [5, 71]
     @test execution.coefficients == matrix[[5, 71], :]
     @test size(execution.coefficients, 2) == size(matrix, 2)
@@ -210,7 +210,7 @@ end
     @test process!(output, prepared, pixels) === nothing
     @test output ≈ reference rtol=2f-5 atol=2f-6
     matching_workspace = DenseReconstructorWorkspace(prepared.plan)
-    @test length(matching_workspace.pupil_output) == size(matrix, 1)
+    @test length(matching_workspace.packed_output) == size(matrix, 1)
     @test FilterGraphAlgorithms._process_pyramid_pupil_reconstruction!(
         output, matching_workspace, prepared.plan, pixels,
     ) === nothing
@@ -242,41 +242,41 @@ end
     # reduction order and disposable supplied-output writes on rejection.
     matrix[5, :] .= 2f0
     replace_parameter!(prepared, :reconstructor, matrix)
-    @test prepared.plan.pupil_execution !== execution
+    @test prepared.plan.execution !== execution
     fill!(pixels, floatmax(Float32))
     @test dense_reference!(reference, matrix, pixels) === DenseReconstructionNonFiniteOutput
     @test process!(output, prepared, pixels) === DenseReconstructionNonFiniteOutput
     @test isequal(output, reference)
     fill!(pixels, 1f0)
     @test process!(output, prepared, pixels) === nothing
-    fill!(prepared.workspace.pupil_output, 11f0)
+    fill!(prepared.workspace.packed_output, 11f0)
     FilterGraphAlgorithms.reset!(prepared.workspace)
     @test all(iszero, prepared.workspace.ordered_input)
-    @test all(iszero, prepared.workspace.pupil_output)
+    @test all(iszero, prepared.workspace.packed_output)
 
     # Replacement reuses fixed full-row Workspace storage across dense and
     # packed plans and across changes in active row cardinality.
-    scratch = prepared.workspace.pupil_output
+    scratch = prepared.workspace.packed_output
     replace_parameter!(prepared, :reconstructor, ones(Float32, size(matrix)))
-    @test isnothing(prepared.plan.pupil_execution)
+    @test isnothing(prepared.plan.execution)
     @test process!(output, prepared, pixels) === nothing
     @test output == fill(2048f0, 128)
     matrix[92, :] .= -1f0
     replace_parameter!(prepared, :reconstructor, matrix)
-    @test prepared.plan.pupil_execution.active_rows == [5, 71, 92]
-    @test prepared.workspace.pupil_output === scratch
+    @test prepared.plan.execution.active_rows == [5, 71, 92]
+    @test prepared.workspace.packed_output === scratch
     @test process!(output, prepared, pixels) === nothing
     @test dense_reference!(reference, matrix, pixels) === nothing
     @test output ≈ reference
     @test_throws ArgumentError process!(scratch, prepared, pixels)
     @test_throws ArgumentError process!(
-        @view(vec(prepared.plan.pupil_execution.coefficients)[1:128]), prepared, pixels,
+        @view(vec(prepared.plan.execution.coefficients)[1:128]), prepared, pixels,
     )
 
     # Reinterpreted scratch must not overwrite the prepared row indices before
     # the scatter. The input scratch needs the same concrete vector type.
     ordered = reinterpret(Float32, zeros(Int, 1024))
-    row_indices = prepared.plan.pupil_execution.active_rows
+    row_indices = prepared.plan.execution.active_rows
     aliased_scratch = reinterpret(Float32, row_indices)
     aliased_workspace = DenseReconstructorWorkspace(ordered, aliased_scratch)
     saved_indices = copy(row_indices)
@@ -288,7 +288,7 @@ end
     alias_matrix = zeros(Float32, 128, 2048)
     alias_matrix[5, :] .= 1f0
     alias_prepared = prepared_matrix(alias_matrix)
-    coefficients = alias_prepared.plan.pupil_execution.coefficients
+    coefficients = alias_prepared.plan.execution.coefficients
     aliased_workspace = DenseReconstructorWorkspace(vec(coefficients), zeros(Float32, 128))
     @test_throws ArgumentError FilterGraphAlgorithms._process_pyramid_pupil_reconstruction!(
         output, aliased_workspace, alias_prepared.plan, pixels,
@@ -315,17 +315,17 @@ end
         for mode in (false, true)
             set_zero_subnormals(mode)
             prepared = prepared_matrix(matrix)
-            @test prepared.plan.pupil_execution.active_rows == [5, 17]
-            @test reinterpret(UInt32, prepared.plan.pupil_execution.coefficients[2, 2]) == 1
+            @test prepared.plan.execution.active_rows == [5, 17]
+            @test reinterpret(UInt32, prepared.plan.execution.coefficients[2, 2]) == 1
         end
     finally
         set_zero_subnormals(original_mode)
     end
     matrix[18, 3] = -0.0f0
-    @test isnothing(prepared_matrix(matrix).plan.pupil_execution)
+    @test isnothing(prepared_matrix(matrix).plan.execution)
     matrix[18, 3] = 0.0f0
     matrix[65:128, :] .= 1f0
-    @test isnothing(prepared_matrix(matrix).plan.pupil_execution)
+    @test isnothing(prepared_matrix(matrix).plan.execution)
 end
 
 @testset "pupil packing uses saved coefficient traffic across shapes" begin
@@ -334,11 +334,11 @@ end
         matrix = zeros(Float32, rows, 2048)
         matrix[end, :] .= -0.125f0
         prepared = prepared_matrix(matrix)
-        execution = prepared.plan.pupil_execution
+        execution = prepared.plan.execution
         if rows == 64
             @test isnothing(execution)
         else
-            @test execution isa FilterGraphAlgorithms._PackedPupilReconstruction{Float32}
+            @test execution isa FilterGraphAlgorithms._PackedReconstructorRows{Float32}
             @test execution.active_rows == [rows]
         end
         output = zeros(Float32, rows)
@@ -354,7 +354,7 @@ end
     matrix = zeros(Float32, 128, 2048)
     matrix[5, :] .= 1f0
     prepared = prepared_matrix(matrix)
-    @test prepared.plan.pupil_execution isa FilterGraphAlgorithms._PackedPupilReconstruction
+    @test prepared.plan.execution isa FilterGraphAlgorithms._PackedReconstructorRows
     pixels = fill(-1f0, 4, 512)
     output = zeros(Float32, 128)
     reference = similar(output)
@@ -380,9 +380,9 @@ end
 
 @testset "row-major pupil reconstruction tails, fallback, and replacement" begin
     matrix = [Float32(mod(row * 13 + column * 7, 37) - 18) for row in 1:5, column in 1:20]
-    @test isnothing(prepared_matrix(matrix).plan.pupil_execution)
+    @test isnothing(prepared_matrix(matrix).plan.execution)
     prepared = prepared_matrix(matrix; coefficient_storage="fp32-row-major")
-    execution = prepared.plan.pupil_execution
+    execution = prepared.plan.execution
     @test execution isa FilterGraphAlgorithms._RowMajorPupilReconstruction
     @test execution.coefficients == permutedims(matrix)
     workspace = prepared.workspace
@@ -434,7 +434,7 @@ end
     matrix[5, 20] = 2f0
     @test replace_parameter!(prepared, :reconstructor, matrix) === prepared
     @test prepared.workspace === workspace
-    @test prepared.plan.pupil_execution !== execution
+    @test prepared.plan.execution !== execution
     @test process!(output, prepared, pixels) === nothing
     @test dense_reference!(reference, matrix, pixels) === nothing
     @test output ≈ reference rtol=2f-5

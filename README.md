@@ -30,6 +30,11 @@ the three local package sources and the public AdaptiveOpticsCalibration release
 FilterGraphPipeWire uses [PipeWireAO.jl](https://github.com/DarrylGamroth/PipeWireAO.jl)
 for the native host interface.
 
+The CUDA tests for masked host inputs, ordered centroiding and crop normalization
+run with `julia --project=<gpu-environment> test/cuda/selected_pixels.jl`. Use an
+environment with the local FilterGraphAlgorithms and FilterGraphs packages,
+CUDA and KernelAbstractions.
+
 The [ML LLOWFS example](examples/ml-llowfs/README.md) fits a synthetic model
 and runs it through a prepared Algorithm.
 

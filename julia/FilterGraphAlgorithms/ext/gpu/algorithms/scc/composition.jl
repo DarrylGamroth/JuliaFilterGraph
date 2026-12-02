@@ -75,6 +75,10 @@ _cog_settings(plan) = (plan.reference_x, plan.reference_y, plan.flux_threshold,
     Float32(plan.pixel_threshold_enabled), plan.pixel_threshold)
 _composition_settings(adapter::CapturedCenterOfGravity, plan) = _cog_settings(plan)
 
+function _prepare_ordered_center_of_gravity(device, exact, outputs, pixels, x, y, settings, status)
+    return CapturedCenterOfGravity((exact,), settings)
+end
+
 function _prepare_center_of_gravity(device, prepared, outputs, inputs, status; ordered)
     _check_capture_ports(device, prepared, outputs, inputs, status)
     _require_cog_workgroup(device)
@@ -87,7 +91,9 @@ function _prepare_center_of_gravity(device, prepared, outputs, inputs, status; o
     fallback = ordered ? nothing : _capture_zeros(device, Bool, 1)
     exact = CapturedKernel(_center_of_gravity!(backend, COG_TILE),
         (outputs..., pixels, x, y, settings, status, fallback), COG_TILE)
-    ordered && return CapturedCenterOfGravity((exact,), settings)
+    if ordered
+        return _prepare_ordered_center_of_gravity(device, exact, outputs, pixels, x, y, settings, status)
+    end
     return _prepare_parallel_center_of_gravity(device, backend, exact, outputs,
         pixels, x, y, settings, status, fallback)
 end

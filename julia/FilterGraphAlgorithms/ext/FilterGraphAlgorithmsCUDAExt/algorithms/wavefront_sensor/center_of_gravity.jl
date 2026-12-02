@@ -1,5 +1,65 @@
 const COG_PIXELS_PER_LANE = 8
 
+@kernel unsafe_indices=true function _cuda_ordered_center_of_gravity!(
+        centroid, flux, validity, pixels, x, y, settings, status)
+    lane = CUDA.threadIdx().x
+    warp = ((lane - 1) >>> 5) + 1
+    accumulates = warp <= 3 && (lane - 1) % 32 == 0
+    terms = @localmem Float32 (COG_TILE, 3)
+
+    @inbounds if iszero(status[1])
+        threshold_enabled = !iszero(settings[4])
+        threshold = settings[5]
+        sum = 0f0
+        for offset in 0:COG_TILE:(length(pixels) - 1)
+            pixel = offset + lane
+            # Negative zero is an additive identity for either sign of zero
+            # under round-to-nearest. It fills rejected samples and the tail.
+            vx = vy = value = -0f0
+            if pixel <= length(pixels)
+                sample = pixels[pixel]
+                selected = !threshold_enabled | !isfinite(sample) | (sample >= threshold)
+                vx = ifelse(selected, sample * x[pixel], -0f0)
+                vy = ifelse(selected, sample * y[pixel], -0f0)
+                value = ifelse(selected, sample, -0f0)
+            end
+            terms[lane, 1] = vx
+            terms[lane, 2] = vy
+            terms[lane, 3] = value
+            @synchronize
+
+            # The first lane of each of three warps carries one independent
+            # Float32 sum through the same selected-pixel order as the CPU.
+            if accumulates
+                for j in 1:COG_TILE
+                    sum += terms[j, warp]
+                end
+            end
+            @synchronize
+        end
+
+        if accumulates
+            terms[1, warp] = sum
+        end
+        @synchronize
+        if lane == 1
+            dx, dy, measured, valid = FilterGraphAlgorithms._finish_center_of_gravity(
+                terms[1, 1], terms[1, 2], terms[1, 3], settings[1], settings[2], settings[3])
+            centroid[1] = dx
+            centroid[2] = dy
+            flux[1] = measured
+            validity[1] = valid
+        end
+    end
+end
+
+function _prepare_ordered_center_of_gravity(
+        ::CUDA.CuDevice, exact, outputs, pixels, x, y, settings, status)
+    kernel = CapturedKernel(_cuda_ordered_center_of_gravity!(CUDA.CUDABackend(; fastmath=false), COG_TILE),
+        (outputs..., pixels, x, y, settings, status), COG_TILE)
+    return CapturedCenterOfGravity((kernel,), settings)
+end
+
 @kernel unsafe_indices=true function _cog_partials!(partials, pixels, x, y, settings, status)
     lane = @index(Local, Linear)
     block = @index(Group, Linear)
