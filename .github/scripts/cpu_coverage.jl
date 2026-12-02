@@ -11,6 +11,8 @@ const TEST_FILES = (
         "preparation_validation.jl",
         "ka_cpu.jl",
         "exposure_mean.jl",
+        "dense_vector_reconstruction.jl",
+        "pyramid_pupil_reconstruction.jl",
         "leaky_integrator_properties.jl",
         "lowpass_design.jl",
         "pixel_validity.jl",
