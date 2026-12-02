@@ -128,6 +128,7 @@ _recovery_reference_transform(::Union{
     FilterGraphAlgorithms.VectorLinearCombinationPlan,
     FilterGraphAlgorithms.PdmCommandPowerLimitPlan,
     FilterGraphAlgorithms.DenseReconstructorPlan{T,Matrix{T}} where T,
+    FilterGraphAlgorithms._BindableVectorPlan,
 }, origin, selected) = origin
 _recovery_reference_transform(::Union{
     FilterGraphAlgorithms.VectorOffsetPlan,

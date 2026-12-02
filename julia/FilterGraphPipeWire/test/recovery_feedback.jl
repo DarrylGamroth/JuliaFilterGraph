@@ -12,6 +12,7 @@ function prepared_coupled_feedback_recovery_graph(; demanded=false)
           config = { extent = 1 left_scale = 1.0 right_scale = -1.0 schema = $(CONTROLLER_COMMAND_V1) } }
         { type = ndarray name = woofer-map label = dense-vector-reconstructor-f32
           config = { input_count = 1 output_count = 1 initial_reconstructor = [1]
+            coefficient_storage = structured-fp32
             input_schema = $(CONTROLLER_COMMAND_V1) output_schema = $(REQUESTED_PDM_COMMAND_V1)
             reconstructor_schema = test.recovery.linear-map/1 } }
         { type = ndarray name = woofer-offset label = vector-offset-f32
