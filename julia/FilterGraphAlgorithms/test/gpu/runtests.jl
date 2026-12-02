@@ -107,6 +107,7 @@ end
 test_resident_detector_measurements(AMDGPU.device(), AMDGPU.ROCArray, AMDGPU.synchronize, record_resident_test)
 test_resident_statistics(AMDGPU.device(), AMDGPU.ROCArray, AMDGPU.synchronize, record_resident_test)
 test_resident_llowfs(AMDGPU.device(), AMDGPU.ROCArray, AMDGPU.synchronize, record_resident_test)
+test_resident_llowfs_normalization(AMDGPU.device(), AMDGPU.ROCArray, AMDGPU.synchronize, record_resident_test)
 test_resident_detector_chop(AMDGPU.device(), AMDGPU.ROCArray, AMDGPU.synchronize)
 
 include("calibration_capture.jl")

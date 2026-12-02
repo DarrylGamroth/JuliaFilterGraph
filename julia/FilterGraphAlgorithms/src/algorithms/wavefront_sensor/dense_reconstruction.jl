@@ -1,6 +1,6 @@
-# Private CPU pupil execution metadata. The original matrix remains authoritative
-# for direct checked calls, GPU preparation, and exceptional finite inputs.
-struct _PackedPupilReconstruction{T}
+# Optional CPU representations. The original matrix remains authoritative
+# for device preparation and exceptional finite inputs.
+struct _PackedReconstructorRows{T}
     active_rows::Vector{Int}
     coefficients::Matrix{T}
     safe_input_limit::T
@@ -25,15 +25,69 @@ struct DenseReconstructorPlan{
 } <: AbstractAlgorithmPlan
     matrix::M
     # Keep the Plan type stable across dense/packed parameter replacement.
-    pupil_execution::Union{Nothing,_PackedPupilReconstruction{T},_RowMajorPupilReconstruction}
+    execution::Union{Nothing,_PackedReconstructorRows{T},_RowMajorPupilReconstruction}
 
     DenseReconstructorPlan{T,M}(
         matrix::M,
-        pupil_execution::Union{Nothing,_PackedPupilReconstruction{T},_RowMajorPupilReconstruction}=nothing,
+        execution::Union{Nothing,_PackedReconstructorRows{T},_RowMajorPupilReconstruction}=nothing,
     ) where {
         T<:Union{Float32,Float64},
         M<:AbstractMatrix{T},
-    } = new{T,M}(matrix, pupil_execution)
+    } = new{T,M}(matrix, execution)
+end
+
+# Inspect stored bits so subnormal coefficients remain active even in flush-to-zero mode.
+# Omitting a row containing negative zero could change the sign of its output.
+function _packable_reconstructor_rows(matrix, maximum_active)
+    maximum_active > 0 || return nothing
+    active = Int[]
+    for row in axes(matrix, 1)
+        nonzero = false
+        negative_zero = false
+        for column in axes(matrix, 2)
+            bits = reinterpret(UInt32, matrix[row, column])
+            if !iszero(bits & 0x7fffffff)
+                nonzero = true
+                break
+            end
+            negative_zero |= bits == 0x80000000
+        end
+        if nonzero
+            push!(active, row)
+            length(active) <= maximum_active || return nothing
+        elseif negative_zero
+            return nothing
+        end
+    end
+    return isempty(active) ? nothing : active
+end
+
+function _reconstructor_row_bound(matrix::Matrix{Float32}, rows)
+    bound = 0.0
+    for row in rows
+        total = 0.0
+        for column in axes(matrix, 2)
+            total += abs(Float64(matrix[row, column]))
+        end
+        bound = max(bound, total)
+    end
+    return bound
+end
+
+function _prepare_packed_reconstructor(plan::DenseReconstructorPlan{Float32,Matrix{Float32}}, active)
+    isnothing(active) && return plan
+    matrix = plan.matrix
+    columns = size(matrix, 2)
+    # Packing can select another vendor GEMV kernel/reduction order. Restrict
+    # it to inputs for which products and every partial absolute sum fit with
+    # eightfold headroom. Extreme finite inputs use the original matrix and
+    # original leading dimension, retaining its overflow/failure observations.
+    rounding = columns * Float64(eps(Float32))
+    rounding < 0.25 || return plan
+    row_bound = _reconstructor_row_bound(matrix, active)
+    limit = Float32((Float64(floatmax(Float32)) / 8 / max(1.0, row_bound)) * (1 - rounding))
+    execution = _PackedReconstructorRows(active, matrix[active, :], limit)
+    return DenseReconstructorPlan{Float32,Matrix{Float32}}(matrix, execution)
 end
 
 function _prepared_dense_reconstructor_plan(matrix::M) where {
@@ -153,24 +207,24 @@ function _configure_dense_reconstructor_storage(plan, storage)
 end
 
 """
-Fixed input-ordering scratch for one dense reconstruction Algorithm instance.
-
-The scratch bridges FGN's semantic row-major vectors to Julia matrix Ports.
-It is disposable: reconstruction has no committed mathematical state.
+Fixed input-ordering and packed-output scratch for one dense reconstruction
+Algorithm instance. Matrix inputs use the ordered buffer to follow the FGN
+port order. An already ordered vector needs only the packed-output buffer.
+Reconstruction has no committed mathematical state.
 """
 struct DenseReconstructorWorkspace{
     T<:Union{Float32,Float64},
     V<:AbstractVector{T},
 }
     ordered_input::V
-    pupil_output::V
+    packed_output::V
 end
 
-function _prepared_dense_reconstructor_workspace(values::V, pupil_output::V=similar(values, 0)) where {
+function _prepared_dense_reconstructor_workspace(values::V, packed_output::V=similar(values, 0)) where {
     T<:Union{Float32,Float64},
     V<:AbstractVector{T},
 }
-    return DenseReconstructorWorkspace{T,V}(values, pupil_output)
+    return DenseReconstructorWorkspace{T,V}(values, packed_output)
 end
 
 function DenseReconstructorWorkspace(
@@ -178,7 +232,7 @@ function DenseReconstructorWorkspace(
 ) where {T}
     return _prepared_dense_reconstructor_workspace(
         zeros(T, size(plan.matrix, 2)),
-        zeros(T, isnothing(plan.pupil_execution) ? 0 : size(plan.matrix, 1)),
+        zeros(T, isnothing(plan.execution) ? 0 : size(plan.matrix, 1)),
     )
 end
 
@@ -187,7 +241,7 @@ discard!(workspace::DenseReconstructorWorkspace) = workspace
 
 function reset!(workspace::DenseReconstructorWorkspace)
     fill!(workspace.ordered_input, zero(eltype(workspace.ordered_input)))
-    fill!(workspace.pupil_output, zero(eltype(workspace.pupil_output)))
+    fill!(workspace.packed_output, zero(eltype(workspace.packed_output)))
     return workspace
 end
 
@@ -240,6 +294,39 @@ function _validate_dense_reconstruction_storage(
     Base.mightalias(input, workspace.ordered_input) && throw(
         ArgumentError("reconstruction input must not alias Workspace scratch"),
     )
+    return nothing
+end
+
+function _validate_packed_storage(output, input, scratch, matrix, execution::_PackedReconstructorRows)
+    Base.require_one_based_indexing(output, scratch)
+    length(scratch) >= length(execution.active_rows) ||
+        throw(DimensionMismatch("packed reconstruction scratch has an incompatible extent"))
+    (Base.mightalias(output, scratch) || Base.mightalias(input, scratch) ||
+     Base.mightalias(output, execution.coefficients) || Base.mightalias(output, execution.active_rows) ||
+     Base.mightalias(scratch, matrix) || Base.mightalias(scratch, execution.coefficients) ||
+     Base.mightalias(scratch, execution.active_rows)) &&
+        throw(ArgumentError("reconstruction buffers overlap packed coefficients, row indices or scratch"))
+    return nothing
+end
+
+_validate_packed_storage(output, input, scratch, matrix, ::Nothing) = nothing
+
+# The caller can change FP modes after preparation. The packed layout and
+# expansion of omitted rows as +0 are qualified under round-to-nearest with
+# gradual underflow. Other modes retain the original GEMV and its signed zeros.
+_use_packed_rows(safe) = safe && !get_zero_subnormals() && rounding(Float32) === RoundNearest
+
+function _multiply_packed_rows!(reconstructed, rows, coefficients, input, scratch)
+    # The view borrows fixed Workspace storage; all original input columns and
+    # stored active-row coefficients participate in the vendor GEMV unchanged.
+    mul!(@view(scratch[1:length(rows)]), coefficients, input)
+    fill!(reconstructed, zero(eltype(reconstructed)))
+    for row in eachindex(rows)
+        reconstructed[rows[row]] = scratch[row]
+    end
+    for value in reconstructed
+        isfinite(value) || return DenseReconstructionNonFiniteOutput
+    end
     return nothing
 end
 

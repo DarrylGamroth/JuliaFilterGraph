@@ -49,6 +49,74 @@ function check_catalog_adapter(device, upload, synchronize, record, declaration,
     end
 end
 
+function check_ordered_centroid(device, upload, synchronize, record)
+    count = 4097
+    subnormal = nextfloat(0f0)
+    prepared = prepare_algorithm(CenterOfGravityF32,
+        CenterOfGravityF32Configuration(pixel_count=count, initial_coordinates=nothing))
+    coordinates = zeros(Float32, count, 2)
+    coordinates[1:3, 1] .= 1f0
+    coordinates[1:3, 2] .= -1f0
+    coordinates[4:5, 1] .= (-1f0, prevfloat(1f0))
+    coordinates[count - 2, 1] = floatmax(Float32)
+    coordinates[count - 1, 1] = -subnormal
+    coordinates[count, 2] = 2f0
+    replace_parameter!(prepared, :coordinates, coordinates)
+
+    pixels = zeros(Float32, count)
+    expected = (zeros(Float32, 2), zeros(Float32, 1), Bool[false])
+    outputs = map(upload, expected)
+    input, status = upload(pixels), upload(Int32[0])
+    adapter = prepare_capture(CompleteTransition(), device, prepared,
+        outputs, (input,), status, Int32(1))
+    enqueue!(adapter)
+    synchronize()
+    replay! = record(() -> enqueue!(adapter))
+    settings = parentmodule(typeof(adapter))._composition_settings
+    large = Float32(0x1p24)
+
+    for (name, values, pixel_threshold, flux_threshold) in (
+        ("cancellation with positive flux", (1 => large, 2 => 1f0, 3 => -large, count => 2f0), nothing, 0f0),
+        ("product rounds before addition", (4 => 1f0, 5 => nextfloat(1f0)), nothing, 0f0),
+        ("pixel and flux exactly at thresholds",
+            (1 => prevfloat(0.5f0), 2 => 0.5f0, count => 1f0), 0.5f0, 1.5f0),
+        ("flux just below threshold",
+            (1 => prevfloat(0.5f0), 2 => 0.5f0, count => 1f0), 0.5f0, nextfloat(1.5f0)),
+        ("negative zero offset", (count - 1 => 1f0, count => 3f0), nothing, 0f0),
+        ("negative zero pixels", (1 => -0f0, count => -0f0), nothing, 0f0),
+        ("subnormal flux", (count => subnormal,), nothing, 0f0),
+        ("nonfinite flux even with threshold enabled", (1 => -Inf32, count => 1f0), 0f0, 0f0),
+        ("NaN in the tail after rejected values", (count => NaN32,), 0.5f0, 0f0),
+        ("nonfinite moment with finite flux", (count - 2 => 2f0,), nothing, 0f0),
+    )
+        @testset "$name" begin
+            fill!(pixels, 0f0)
+            for (i, value) in values
+                pixels[i] = value
+            end
+            prepared.plan = prepare_properties(prepared.plan, (
+                PropertyAssignment(2, !isnothing(pixel_threshold)),
+                PropertyAssignment(3, something(pixel_threshold, 0f0)),
+                PropertyAssignment(4, flux_threshold),
+            ))
+            copyto!(adapter.settings, collect(settings(adapter, prepared.plan)))
+            copyto!(input, pixels)
+            @test process!(expected..., prepared, pixels) === nothing
+            replay!()
+            synchronize()
+            @test only(Array(status)) == 0
+            @test isequal(map(Array, outputs), expected)
+        end
+    end
+
+    fill!(status, Int32(13))
+    foreach(buffer -> fill!(buffer, one(eltype(buffer))), outputs)
+    replay!()
+    synchronize()
+    @test only(Array(status)) == 13
+    @test all(buffer -> all(isone, Array(buffer)), outputs)
+end
+
 const CHOPPED_GRAPH = """
 filter.graph = {
     nodes = [
@@ -151,6 +219,9 @@ function run_catalog_regression_tests(device, upload, synchronize, record)
                 @testset "$(nameof(declaration))" begin
                     runner(declaration, prepare_algorithm(declaration, configuration), samples)
                 end
+            end
+            @testset "Ordered center of gravity through native replay" begin
+                check_ordered_centroid(device, upload, synchronize, record)
             end
         end
         @testset "Dense reconstruction and reverse VDM projection" begin

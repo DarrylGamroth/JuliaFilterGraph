@@ -98,6 +98,7 @@ include("gpu/algorithms/wavefront_sensor/incremental_dense_reconstruction.jl")
 include("gpu/algorithms/wavefront_sensor/shack_hartmann_progressive.jl")
 include("gpu/algorithms/wavefront_sensor/pyramid_progressive.jl")
 include("gpu/algorithms/scc/chopped_detector.jl")
+include("gpu/algorithms/image/crop_normalization.jl")
 include("gpu/algorithms/wavefront_sensor/ml_llowfs.jl")
 
 end

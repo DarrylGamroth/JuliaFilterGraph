@@ -133,6 +133,7 @@ function _record_captured_graph end
 _with_captured_workspace(f, context) = f()
 # Cold preparation for backends that need retained input copy buffers.
 _prepare_captured_inputs(context, executable, device_inputs) = executable
+_prepare_captured_host_selection(context, executable, graph, nodes, status, feedback, inputs, outputs) = executable
 function _launch_captured_graph! end
 function _synchronize_captured_graph! end
 
@@ -540,6 +541,7 @@ _prepare_captured_executable(context, status, nodes, feedback, routes, inputs, o
         outputs=keys(graph.output_formats),
         readback=nothing,
         workgroups=CapturedWorkgroupProfile(),
+        host_pixel_selection=false,
     )
 
 Prepare the initial capacity-one native captured profile for an explicitly
@@ -582,6 +584,14 @@ Supply `readback` as a tuple of selected output names to stage only those
 outputs. Staging follows the public output order. Use `process_device!` to consume
 all selected outputs on the device.
 `output_formats`, availability, and metadata describe all selected outputs.
+
+Set `host_pixel_selection=true` to pack a leading `PixelSelectionF32`
+Node's sparse output in retained pinned host storage on CUDA. The Node must
+be the sole consumer of its external image input. Full masks, ineligible
+graphs, other backends, and device-resident inputs use regular capture. Host
+Arrays and their views can use the compact path. Host and device calls on the
+same owner share the captured downstream state. The public Ports, mask order,
+and rejection and metadata contracts are the same for either placement.
 """
 function prepare_captured_graph(
     graph::PreparedGraph,
@@ -590,6 +600,7 @@ function prepare_captured_graph(
     outputs=keys(graph.output_formats),
     readback::Union{Nothing,Tuple}=nothing,
     workgroups::CapturedWorkgroupProfile=CapturedWorkgroupProfile(),
+    host_pixel_selection::Bool=false,
 )
     _require_minimal_captured_graph(graph)
     ports = _captured_feedback_ports(
@@ -615,10 +626,12 @@ function prepare_captured_graph(
             workgroups, feedback,
         )
         original_nodes = nodes
+        unfused_nodes = nodes
         try
             nodes = _prepare_captured_validation(
                 device, nodes, graph.input_routes, node_outputs, device_inputs, node_outputs,
             )
+            unfused_nodes = nodes
             nodes = _prepare_captured_fusion(device, nodes, graph.input_routes)
             _require_captured_methods(graph.nodes, device, nodes)
         catch
@@ -640,6 +653,12 @@ function prepare_captured_graph(
         device_outputs = _select_captured_ports(device_outputs, ports.outputs)
         input_formats = _select_captured_ports(graph.input_formats, ports.inputs)
         output_formats = _select_captured_ports(graph.output_formats, ports.outputs)
+        if host_pixel_selection
+            executable = _prepare_captured_host_selection(
+                context, executable, graph, unfused_nodes, frame_status, bindings,
+                device_inputs, node_outputs,
+            )
+        end
         executable = _prepare_captured_inputs(context, executable, device_inputs)
         availability = NamedTuple{keys(output_formats)}(
             map(_ -> true, values(output_formats)),

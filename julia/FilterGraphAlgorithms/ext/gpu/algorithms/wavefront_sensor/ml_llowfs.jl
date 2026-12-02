@@ -2,16 +2,6 @@ import FilterGraphAlgorithms: MlLlowfsF32, MlLlowfsParametersMissing, MlLlowfsNo
     MlLlowfsInvalidFlux, MlLlowfsInvalidStandardDeviation, MlLlowfsNonFiniteOutput
 import FilterGraphAlgorithms.SimpleChains as SC
 
-@kernel function _normalize_llowfs_region!(input, pixels, ready, status, failures)
-    lane = @index(Global, Linear)
-    @inbounds if lane == 1 && iszero(status[1])
-        failure = ready ? FilterGraphAlgorithms._normalize_llowfs!(input, pixels) : MlLlowfsParametersMissing
-        if !isnothing(failure)
-            status[1] = failures[Int(failure)]
-        end
-    end
-end
-
 @kernel function _llowfs_convolution!(out, input, weights, bias, activation, status)
     i = @index(Global, Linear)
     @inbounds if iszero(status[1])
@@ -88,8 +78,9 @@ function prepare_capture(::CompleteTransition, device::DeviceType, p::PreparedAl
     parameters = SC.params(chain, p.plan.parameters)
     _, rows, columns = size(only(inputs))
     input = _capture_zeros(device, Float32, rows, columns, 1)
-    normalize = CapturedKernel(_normalize_llowfs_region!(backend, 1),
-        (input, only(inputs), p.plan.ready, status, failures), 1)
+    normalize = _capture_crop_normalization(backend, input, only(inputs), status,
+        p.plan.ready ? Int32(0) : failures[1],
+        (nonfinite=failures[2], flux=failures[3], deviation=failures[4]))
     kernels = (normalize,)
     for (layer, params) in zip(chain.layers, parameters)
         input, launches = _llowfs_layer(device, backend, layer, params, input, status)

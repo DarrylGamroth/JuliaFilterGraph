@@ -85,13 +85,17 @@ function _prepare_captured_frame_status(context::CUDACapturedContext)
     )
 end
 
-struct CUDACapturedExecutable{G,E,F,I,B}
+struct CUDACapturedExecutable{G,E,F,I,B,H}
     graph::G
     executable::E
     frame_status::F
     host_inputs::I
     feedback::B
+    host_selection::H
 end
+
+CUDACapturedExecutable(graph, executable, status, inputs, feedback) =
+    CUDACapturedExecutable(graph, executable, status, inputs, feedback, nothing)
 
 function _prepare_captured_context(device::CUDA.CuDevice)
     CUDA.functional() || throw(

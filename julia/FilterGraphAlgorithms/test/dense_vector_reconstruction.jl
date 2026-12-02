@@ -1,6 +1,7 @@
 module DenseVectorReconstructionTests
 
 using FilterGraphAlgorithms
+using LinearAlgebra: mul!
 using Test
 
 import FilterGraphAlgorithms: process!
@@ -9,12 +10,12 @@ const INPUT_SCHEMA = "org.example.ao.ordered-input/1"
 const OUTPUT_SCHEMA = "org.example.ao.reconstructed-output/1"
 const RECONSTRUCTOR_SCHEMA = "org.example.ao.dense-reconstructor/1"
 
-function prepared_fixture(; reconstructor=Float32[1, 10, 100, -1, -10, -100], coefficient_storage="fp32")
+function prepared_fixture(; reconstructor=Float32[1, 10, 100, -1, -10, -100], coefficient_storage="fp32", input_count=3, output_count=2)
     return prepare_algorithm(
         DenseVectorReconstructorF32,
         DenseVectorReconstructorF32Configuration(
-            input_count=3,
-            output_count=2,
+            input_count=input_count,
+            output_count=output_count,
             initial_reconstructor=reconstructor,
             coefficient_storage=coefficient_storage,
             input_schema=INPUT_SCHEMA,
@@ -148,6 +149,91 @@ end
         @view(input_storage[1:3]),
     )
     @test_throws DimensionMismatch process!(output, prepared, zeros(Float32, 2))
+end
+
+@testset "packed rows follow calibration replacement and preserve failures" begin
+    rows, columns = 8, 4096
+    matrix = zeros(Float32, rows, columns)
+    matrix[3, :] .= 0.5f0
+    matrix[6, :] .= -2f0
+    initial = prepared_fixture(; input_count=columns, output_count=rows,
+        reconstructor=vec(permutedims(matrix)))
+    prepared = prepared_fixture(; input_count=columns, output_count=rows, reconstructor=nothing)
+    @test isnothing(prepared.plan.execution)
+    replace_parameter!(prepared, :reconstructor, matrix)
+    @test initial.plan.execution.active_rows == prepared.plan.execution.active_rows == [3, 6]
+    packed = prepared.plan.execution
+    scratch = prepared.workspace.packed_output
+    x = ones(Float32, columns)
+    y = zeros(Float32, rows)
+    expected = similar(y)
+    @test process!(y, prepared, x) === nothing
+    @test y == mul!(expected, matrix, x)
+    @test process_allocation_bytes(y, prepared, x) == 0
+
+    for value in (NaN32, Inf32, -Inf32)
+        x[end] = value
+        fill!(y, 71f0)
+        @test process!(y, prepared, x) === DenseReconstructionNonFiniteInput
+        @test all(==(71f0), y)
+    end
+    fill!(x, floatmax(Float32))
+    @test process!(y, prepared, x) === DenseReconstructionNonFiniteOutput
+    @test isequal(y, mul!(expected, matrix, x))
+    for value in (0f0, -0f0, nextfloat(0f0))
+        fill!(x, value)
+        @test process!(y, prepared, x) === nothing
+        @test isequal(y, mul!(expected, matrix, x))
+    end
+    fill!(x, 1f0)
+    @test_throws ArgumentError process!(view(packed.coefficients, 1:rows), prepared, x)
+
+    # Indexed outputs may repeat a location. Preserve the dense write semantics.
+    indices = [1, 2, 3, 3, 1, 4, 4, 2]
+    indirect = view(zeros(Float32, rows), indices)
+    oracle = view(zeros(Float32, rows), indices)
+    @test process!(indirect, prepared, x) === nothing
+    mul!(oracle, matrix, x)
+    @test isequal(parent(indirect), parent(oracle))
+    inp = view(prepared.plan.matrix, 3, :) # shared read-only coefficients
+    @test process!(y, prepared, inp) === nothing
+    @test y == mul!(expected, matrix, inp)
+
+    calibrated = prepared.plan
+    bad = copy(matrix)
+    bad[1, 1] = NaN32
+    @test_throws ArgumentError replace_parameter!(prepared, :reconstructor, bad)
+    @test prepared.plan === calibrated
+    for replacement in (ones(Float32, rows, columns), zeros(Float32, rows, columns))
+        replace_parameter!(prepared, :reconstructor, replacement)
+        @test isnothing(prepared.plan.execution)
+        @test process!(y, prepared, x) === nothing
+        @test y == mul!(expected, replacement, x)
+    end
+    matrix[7, :] .= 1f0
+    replace_parameter!(prepared, :reconstructor, matrix)
+    @test prepared.plan.execution.active_rows == [3, 6, 7]
+    @test prepared.workspace.packed_output === scratch
+    @test process!(y, prepared, x) === nothing
+    @test y == mul!(expected, matrix, x)
+    @test process_allocation_bytes(y, prepared, x) == 0
+    prior_mode = get_zero_subnormals()
+    prior_rounding = Base.Rounding.rounding_raw(Float32)
+    try
+        fill!(x, -1f0)
+        for flush in (true, false), mode in (RoundDown, RoundNearest)
+            set_zero_subnormals(flush)
+            Base.Rounding.setrounding_raw(Float32, Base.Rounding.to_fenv(mode))
+            @test process!(y, prepared, x) === nothing
+            @test isequal(y, mul!(expected, matrix, x))
+        end
+    finally
+        Base.Rounding.setrounding_raw(Float32, prior_rounding)
+        set_zero_subnormals(prior_mode)
+    end
+    matrix[1, 1] = -0f0
+    replace_parameter!(prepared, :reconstructor, matrix)
+    @test isnothing(prepared.plan.execution)
 end
 
 @testset "dense vector reconstruction validates preparation" begin
