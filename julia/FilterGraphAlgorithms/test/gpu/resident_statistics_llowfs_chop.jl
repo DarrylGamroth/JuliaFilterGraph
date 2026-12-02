@@ -87,10 +87,13 @@ end
 function test_resident_llowfs_normalization(device, upload, synchronize, record)
     F = FilterGraphAlgorithms
     @testset "LLOWFS normalization on $device" begin
-        prepared = prepare_algorithm(MlLlowfsF32,
-            MlLlowfsF32Configuration(model="legacy-simplechains-llowfs-v1"))
-        shape = F._ML_LLOWFS_REGION_SIZE
-        pixels, modes, status = upload(zeros(Float32, shape)), upload(zeros(Float32, 14)), upload(Int32[0])
+        SC = F.SimpleChains
+        model = MlLlowfsModel(SC.SimpleChain((20, 20, 1), SC.Flatten(3), SC.TurboDense(identity, 2)))
+        prepared = prepare_algorithm(MlLlowfsF32, MlLlowfsF32Configuration(;
+            model, modes_schema="test/llowfs-modes/1", parameters_schema="test/llowfs-parameters/1"))
+        shape = (1, model.image_size...)
+        pixels = upload(zeros(Float32, shape))
+        modes, status = upload(zeros(Float32, model.mode_count)), upload(Int32[0])
         cpu_input = similar(prepared.workspace.input)
 
         missing = F.prepare_capture(CompleteTransition(), device, prepared, (modes,), (pixels,), status, Int32(3))
