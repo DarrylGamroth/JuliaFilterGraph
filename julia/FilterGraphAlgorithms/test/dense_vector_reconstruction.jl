@@ -129,6 +129,31 @@ end
     @test output == fill(71.0f0, 2)
 end
 
+@testset "dense validity checks cover the full input and output" begin
+    n = 65
+    prepared = prepared_fixture(; input_count=n, output_count=1, reconstructor=ones(Float32, n))
+    storage = ones(Float32, 2n)
+    for input in (ones(Float32, n), view(storage, 2n:-2:2))
+        output = Float32[71]
+        for (i, value) in ((1, NaN32), (n ÷ 2, Inf32), (n, -Inf32))
+            input[i] = value
+            @test process!(output, prepared, input) === DenseReconstructionNonFiniteInput
+            @test only(output) == 71f0
+            input[i] = 1f0
+        end
+        @test process!(output, prepared, input) === nothing
+        @test only(output) == Float32(n)
+    end
+
+    coefficients = ones(Float32, n)
+    coefficients[end] = floatmax(Float32)
+    projection = prepared_fixture(; input_count=1, output_count=n, reconstructor=coefficients)
+    output = zeros(Float32, n)
+    @test process!(output, projection, Float32[2]) === DenseReconstructionNonFiniteOutput
+    @test all(==(2f0), @view output[1:end-1])
+    @test last(output) == Inf32
+end
+
 @testset "dense vector reconstruction accepts views with zero warmed host allocations" begin
     prepared = prepared_fixture()
     input_storage = Float32[2, 0, 3, 0, 4, 0]

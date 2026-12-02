@@ -342,6 +342,11 @@ function _multiply_dense_reconstructor!(
     return nothing
 end
 
+# Only the Boolean validity check is reduced across SIMD lanes. General array
+# wrappers keep their short-circuit traversal.
+_reconstructor_all_finite(values::AbstractVector) = all(isfinite, values)
+_reconstructor_all_finite(values::StridedVector) = mapreduce(isfinite, &, values; init=true)
+
 """Apply a prepared dense reconstruction matrix to an ordered vector."""
 function _multiply_dense_reconstructor!(
     reconstructed::AbstractVector{T},
@@ -349,14 +354,10 @@ function _multiply_dense_reconstructor!(
     input::AbstractVector{T},
     ::Val{CheckInput}=Val(true),
 ) where {T,CheckInput}
-    if CheckInput
-        for value in input
-            isfinite(value) || return DenseReconstructionNonFiniteInput
-        end
+    if CheckInput && !_reconstructor_all_finite(input)
+        return DenseReconstructionNonFiniteInput
     end
     mul!(reconstructed, plan.matrix, input)
-    for value in reconstructed
-        isfinite(value) || return DenseReconstructionNonFiniteOutput
-    end
+    _reconstructor_all_finite(reconstructed) || return DenseReconstructionNonFiniteOutput
     return nothing
 end
