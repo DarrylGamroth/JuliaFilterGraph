@@ -156,7 +156,7 @@ function workload(bank, samples, count, policy, phase_ns)
     current_cycle, latest = Ref(0), Ref(0)
     last_read, previous_read = Ref(UInt64(0)), Ref(UInt64(0))
 
-    function record(decision)
+    @inline function record(decision)
         exposure = plan[ordinal(decision.identity, restart)]
         exposure.outcome == :pending || error("decided exposure twice")
         exposure.outcome = decision.outcome
@@ -167,7 +167,7 @@ function workload(bank, samples, count, policy, phase_ns)
             (UInt8(m.applied) << 2) | (UInt8(m.valid) << 3)
         latest[] = exposure.ordinal
     end
-    function can_apply(decision, now)
+    @inline function can_apply(decision, now)
         exposure = plan[ordinal(decision.identity, restart)]
         exposure.guard_ns = now
         exposure.guard = if now - decision.close_ns > MAX_AGE_NS
@@ -179,7 +179,7 @@ function workload(bank, samples, count, policy, phase_ns)
         end
         return exposure.guard == :accepted
     end
-    function stage(output, metadata, decision, now)
+    @inline function stage(output, metadata, decision, now)
         sample_acquisition_identity(metadata.command) == decision.identity || error("wrong command origin")
         exposure = plan[latest[]]
         exposure.staged_ns = now
@@ -187,7 +187,7 @@ function workload(bank, samples, count, policy, phase_ns)
         copyto!(view(proposed, :, exposure.ordinal), output.command)
         return true
     end
-    function clock_ns()
+    @inline function clock_ns()
         previous_read[] = last_read[]
         return last_read[] = time_ns()
     end
@@ -196,7 +196,7 @@ function workload(bank, samples, count, policy, phase_ns)
     missing = map(_ -> false, FilterGraphs.input_formats(graph))
     availability = map(_ -> false, outputs)
     decision = typeof(FilterGraphs._scheduled_decision(
-        first(owner.windows), UInt64(0), :measurement, missing, availability, nothing))
+        graph.result_types, first(owner.windows), UInt64(0), :measurement, missing, availability, nothing))
     precompile(values, (typeof(availability),))
     precompile(any, (typeof(values(availability)),))
     precompile(record, (decision,))

@@ -153,8 +153,8 @@ function with_endpoints(f, remote, extent, send, receive)
             source = endpoint(:output, "controller", send)
             sink = endpoint(:input, "actuator", receive)
         end
-        # The port array erases its concrete type. Compile the transport calls
-        # and process callbacks while the filters are inactive.
+        # Check that each endpoint owns one command port, then compile the
+        # process and transport callbacks for its concrete type while inactive.
         precompile(send, (typeof(source), FilterPosition))
         precompile(receive, (typeof(sink), FilterPosition))
         for filter in (source, sink)
@@ -193,7 +193,7 @@ function with_endpoints(f, remote, extent, send, receive)
     end
 end
 
-function send_command!(port, command, identity, presentation_ns, valid_until_ns, cutoff, handoff)
+@inline function send_command!(port, command, identity, presentation_ns, valid_until_ns, cutoff, handoff)
     cutoff[] = htol(valid_until_ns)
     header = BufferHeader(0, 0, Int64(presentation_ns), 0, identity)
     status = PipeWireAO.queue_ndarray!(port, command, header, valid_until_ns, handoff;
@@ -201,7 +201,7 @@ function send_command!(port, command, identity, presentation_ns, valid_until_ns,
     return handoff[], filter_nsec(port.filter), status
 end
 
-function record_command!(port, buffer, receipt_ids, receipt_ns, receipt_deadlines_ns, receipt_commands, index)
+@inline function record_command!(port, buffer, receipt_ids, receipt_ns, receipt_deadlines_ns, receipt_commands, index)
     dequeue_buffer!(buffer, port) || return false
     try
         received_ns = filter_nsec(port.filter)
@@ -249,9 +249,9 @@ continues until all queued frames arrive or its bounded drain window ends.
 The drain window extends through the latest queued cutoff, with at least
 5 ms for in-flight frames and a ceiling of `drain_timeout_seconds`.
 """
-function run_live_driver(on_cycle, command::Vector{Float32}, cycles::Integer;
+function run_live_driver(on_cycle::Cycle, command::Vector{Float32}, cycles::Integer;
                          timeout_seconds::Real=30,
-                         drain_timeout_seconds::Real=0.25)
+                         drain_timeout_seconds::Real=0.25) where {Cycle}
     extent = length(command)
     cycles > 0 || throw(ArgumentError("cycles must be positive"))
     extent > 0 || throw(ArgumentError("extent must be positive"))
@@ -291,7 +291,7 @@ function run_live_driver(on_cycle, command::Vector{Float32}, cycles::Integer;
     receiver_ready = Threads.Atomic{Bool}(false)
     running = Threads.Atomic{Bool}(false)
 
-    function guarded(callback)
+    function guarded(callback::Callback) where {Callback}
         return function (filter, position)
             faulted[] && return nothing
             try
@@ -325,8 +325,9 @@ function run_live_driver(on_cycle, command::Vector{Float32}, cycles::Integer;
             identity = UInt64(candidate.identity)
             identity != 0 || throw(ArgumentError("command identity must be nonzero"))
             valid_until_ns = UInt64(candidate.valid_until_ns)
+            port = filter.ports[1]::FilterPort{typeof(filter),Nothing}
             handoff_ns, returned_ns, status = send_command!(
-                only(filter.ports), command, identity, wake_ns, valid_until_ns, cutoff, handoff,
+                port, command, identity, wake_ns, valid_until_ns, cutoff, handoff,
             )
             if status == :queued
                 published_ids[cycle] = identity
@@ -350,8 +351,9 @@ function run_live_driver(on_cycle, command::Vector{Float32}, cycles::Integer;
             return nothing
         end
         index = received[] + 1
+        port = filter.ports[1]::FilterPort{typeof(filter),Nothing}
         record_command!(
-            only(filter.ports), input_buffer, receipt_ids, receipt_ns, receipt_deadlines_ns,
+            port, input_buffer, receipt_ids, receipt_ns, receipt_deadlines_ns,
             receipt_commands, index,
         ) || return nothing
         identity = receipt_ids[index]

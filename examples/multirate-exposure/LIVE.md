@@ -142,9 +142,21 @@ One longer diagnostic also recorded a separate 23.5 ms sender callback
 with 23.4 ms of thread CPU after it had queued a command. Two longer
 diagnostics failed the clock-grid check, one with a timestamp one slot
 ahead of its cycle counter and one with a repeated cycle counter. The
-three short validation runs passed the full receipt and clock checks. The host
-denied realtime priority for the client ThreadLoop, so the priority
-comparison remains unmeasured.
+three short validation runs passed the full receipt and clock checks.
+
+### Allocation-free correction path
+
+An allocation profile of the 256-exposure CAL2 replay counted 8,929
+Julia heap allocations on the ThreadLoop that ran the sender and receiver.
+Scheduled input admission, decision and metadata dispatch, and filter
+publication and receipt contributed to that count. The same profile recorded
+zero allocations on that task after the fixes, with Julia's collector enabled.
+The test exercised measured and predict-only commands, missing and duplicate
+inputs, and idle cycles with open integrators and no synthetic warmup.
+
+Graph preparation, port setup and trace export may allocate outside the
+correction interval. Julia work that must allocate while corrections are
+active needs a separate process to avoid sharing the controller's collector.
 
 ## Reproduce
 
@@ -152,10 +164,11 @@ From the repository root, prepare the public package test environment in a
 temporary directory and run the self-contained two-mode example on Linux.
 Native packing requires PipeWireAO.jl with `queue_ndarray!` and a matching
 PipeWireAO build that exports `pw_filter_queue_ndarray`. The rebased runs
-used binding commit `8f5acec` and native commit `72a4850e6`. When using these
-local sources, develop the binding in the test environment and override
-the PipeWireAO JLL artifact with the native installation prefix. The
-example starts its private daemon from that artifact.
+used binding commit `8f5acec` and native commit `72a4850e6`. The allocation
+check uses binding commit `1f9faf9` or later. When using local sources,
+develop the binding in the test environment and override the PipeWireAO
+JLL artifact with the native installation prefix. The example starts its
+private daemon from that artifact.
 
 ```sh
 envdir=$(mktemp -d)
