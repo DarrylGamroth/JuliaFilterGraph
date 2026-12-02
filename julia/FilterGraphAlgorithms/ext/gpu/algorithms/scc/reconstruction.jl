@@ -10,6 +10,7 @@ import FilterGraphAlgorithms:
     enqueue!,
     preflight,
     reset!
+using LinearAlgebra: Diagonal
 
 struct DenseVectorReconstruction{
     ValidateInput,
@@ -35,42 +36,78 @@ end
 _prepare_dense_vector_projection(device, matrix, output, input, _status, lanes) =
     _prepare_projection(device, matrix, output, input, lanes)
 
-function _prepare_dense_vector_reconstruction(
+struct CompactReconstructorProjection{Launch,Coefficients}
+    project!::Launch
+    coefficients::Coefficients
+end
+
+_capture_reconstructor(device, matrix::Diagonal) = _capture_array(device, matrix.diag)
+_capture_reconstructor(device, matrix::FilterGraphAlgorithms._UniformReconstructor) = matrix.scale
+_capture_reconstructor(device, matrix::FilterGraphAlgorithms._SelectionReconstructor) =
+    _capture_array(device, matrix.columns)
+
+_is_identity_reconstructor(::Any) = false
+_is_identity_reconstructor(matrix::FilterGraphAlgorithms._UniformReconstructor) = isone(matrix.scale)
+
+function _prepare_dense_vector_projection(
+    device, matrix::Union{Diagonal,FilterGraphAlgorithms._UniformReconstructor,
+        FilterGraphAlgorithms._SelectionReconstructor}, output, input, _status, _lanes,
+)
+    size(matrix) == (length(output), length(input)) ||
+        throw(DimensionMismatch("compact reconstructor dimensions"))
+    if _is_identity_reconstructor(matrix)
+        return _prepare_projection_execution(
+            FilterGraphAlgorithms.IdentityProjection(), device, matrix, output, input,
+        )
+    end
+    _require_capture_workgroup(device, PROJECTION_WORKGROUP_SIZE)
+    backend = KernelAbstractions.get_backend(output)
+    return CompactReconstructorProjection(
+        _compact_reconstructor_projection!(backend, PROJECTION_WORKGROUP_SIZE),
+        _capture_reconstructor(device, matrix),
+    )
+end
+
+@inline _reconstruct_coordinate(scale::AbstractFloat, input, row) = @inbounds scale * input[row]
+@inline _reconstruct_coordinate(diagonal::AbstractVector{<:AbstractFloat}, input, row) =
+    @inbounds diagonal[row] * input[row]
+@inline _reconstruct_coordinate(columns::AbstractVector{<:Integer}, input, row) =
+    @inbounds input[columns[row]]
+
+# Input validation covers all coordinates, including those omitted by a compact
+# projection. On a rejected frame, leave the candidate untouched.
+@kernel function _compact_reconstructor_projection!(output, status, coefficients, input)
+    row = @index(Global, Linear)
+    if row <= length(output) && @inbounds(iszero(status[1]))
+        @inbounds output[row] = _reconstruct_coordinate(coefficients, input, row)
+    end
+end
+
+function _enqueue_projection!(projection::CompactReconstructorProjection, output, status, input)
+    projection.project!(output, status, projection.coefficients, input; ndrange=length(output))
+    return nothing
+end
+
+_projection_matrix(::CompactReconstructorProjection) = nothing
+
+function _prepare_capture(
+    ::CompleteTransition,
     device,
-    prepared::PreparedAlgorithm{D,<:DenseReconstructorPlan},
+    prepared::PreparedAlgorithm{<:Union{SccReconstructorF32,DenseVectorReconstructorF32},
+        <:DenseReconstructorPlan},
     outputs::Tuple,
     inputs::Tuple,
     frame_status,
     node_index::Int32,
-    workgroups,
-    algorithm_name::String,
-    input_name::String,
-    output_name::String,
-    input_port::Symbol,
-    output_port::Symbol,
-) where {D}
-    length(outputs) == 1 || throw(
-        ArgumentError("$algorithm_name capture requires one output"),
-    )
-    length(inputs) == 1 || throw(
-        ArgumentError("$algorithm_name capture requires one input"),
-    )
+    workgroups=nothing,
+)
+    backend = _check_capture_ports(device, prepared, outputs, inputs, frame_status)
     output = only(outputs)
     input = only(inputs)
-    FilterGraphAlgorithms._validate_declared_array(
-        FilterGraphAlgorithms.algorithm_format(prepared, input_port), input,
-    )
-    FilterGraphAlgorithms._validate_declared_array(
-        FilterGraphAlgorithms.algorithm_format(prepared, output_port), output,
-    )
-    _require_capture_array(input_name, input, device)
-    _require_capture_array(output_name, output, device)
-    _require_capture_array("captured frame status", frame_status, device)
 
     lanes = isnothing(workgroups) ?
             COOPERATIVE_PROJECTION_DEFAULT_LANES :
             workgroups.projection_lanes
-    backend = KernelAbstractions.get_backend(output)
     reconstruct = _prepare_dense_vector_projection(
         device,
         prepared.plan.matrix,
@@ -101,58 +138,6 @@ function _prepare_dense_vector_reconstruction(
             node_index,
             DenseReconstructionNonFiniteOutput,
         ),
-    )
-end
-
-function _prepare_capture(
-    ::CompleteTransition,
-    device,
-    prepared::PreparedAlgorithm{SccReconstructorF32,<:DenseReconstructorPlan},
-    outputs::Tuple,
-    inputs::Tuple,
-    frame_status,
-    node_index::Int32,
-    workgroups=nothing,
-)
-    return _prepare_dense_vector_reconstruction(
-        device,
-        prepared,
-        outputs,
-        inputs,
-        frame_status,
-        node_index,
-        workgroups,
-        "SccReconstructorF32",
-        "SCC selected-residual input",
-        "SCC controller-residual output",
-        Symbol("selected-residuals"),
-        Symbol("controller-residual-error"),
-    )
-end
-
-function _prepare_capture(
-    ::CompleteTransition,
-    device,
-    prepared::PreparedAlgorithm{DenseVectorReconstructorF32,<:DenseReconstructorPlan},
-    outputs::Tuple,
-    inputs::Tuple,
-    frame_status,
-    node_index::Int32,
-    workgroups=nothing,
-)
-    return _prepare_dense_vector_reconstruction(
-        device,
-        prepared,
-        outputs,
-        inputs,
-        frame_status,
-        node_index,
-        workgroups,
-        "DenseVectorReconstructorF32",
-        "dense-vector input",
-        "dense-vector output",
-        Symbol("ordered-input"),
-        :output,
     )
 end
 

@@ -79,7 +79,7 @@ the conversion from normalized signal units to output units.
                 ),
             ),
             PYRAMID_I4Q_RECONSTRUCTOR_V1;
-            replace=(_plan, values) -> DenseReconstructorPlan(values),
+            replace=(_plan, values) -> _owned_dense_reconstructor(values),
         ),
     )
 

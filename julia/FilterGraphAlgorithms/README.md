@@ -19,6 +19,16 @@ The option applies to `dense-vector-reconstructor-f32` and
 `scc-reconstructor-f32` on CPU and in CUDA and AMDGPU captures, and to
 `incremental-dense-reconstructor-f32` in the CPU algorithm.
 
+For `dense-vector-reconstructor-f32`, use `coefficient_storage = "structured-fp32"`
+to recognize exact uniform scaling, diagonal gains, or one selected input per
+output row in ordinary FP32 calibration arrays. A selection row has one
+exact +1 and positive zeros elsewhere. Multiple rows may select the same input. Rebinding the calibration
+recomputes the representation. A general matrix keeps the dense product.
+Julia callers can supply `Diagonal`, a sized graph with `λ * I`, or a sparse
+selection matrix directly. The node owns its calibration. Compact CPU and
+GPU products retain scalar multiplication and gather semantics, including
+signed zeros, and check the entire input for nonfinite values.
+
 ## Modal LQG control
 
 Use [the modal LQG controller](docs/modal-lqg.md) to apply a calibrated bank

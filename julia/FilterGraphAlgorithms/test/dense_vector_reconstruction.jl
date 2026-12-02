@@ -177,7 +177,7 @@ end
 end
 
 @testset "packed rows follow calibration replacement and preserve failures" begin
-    rows, columns = 8, 4096
+    rows, columns = 8, 8192
     matrix = zeros(Float32, rows, columns)
     matrix[3, :] .= 0.5f0
     matrix[6, :] .= -2f0
@@ -235,6 +235,32 @@ end
         @test process!(y, prepared, x) === nothing
         @test y == mul!(expected, replacement, x)
     end
+
+    contiguous = zeros(Float32, rows, columns)
+    contiguous[3, 2] = 3f0
+    contiguous[3, end] = -2f0
+    contiguous[4, 3] = 5f0
+    contiguous[4, end-1] = 4f0
+    replace_parameter!(prepared, :reconstructor, contiguous)
+    @test prepared.plan.execution.active_rows == [3, 4]
+    @test size(prepared.plan.execution.coefficients) == (columns, 2)
+    strided_input = view(zeros(Float32, 2columns), 2columns:-2:2)
+    strided_input[[2, 3, columns - 1, columns]] .= Float32[-1, 2, 3, 4]
+    output_storage = fill(71f0, 2rows)
+    strided_output = view(output_storage, 2:2:2rows)
+    @test process!(strided_output, prepared, strided_input) === nothing
+    @test isequal(strided_output, Float32[0, 0, -11, 22, 0, 0, 0, 0])
+    @test all(==(71f0), view(output_storage, 1:2:2rows))
+    @test process_allocation_bytes(strided_output, prepared, strided_input) == 0
+
+    near_dense = copy(matrix)
+    near_dense[[1, 2, 4], :] .= 1f0
+    replace_parameter!(prepared, :reconstructor, near_dense)
+    @test size(prepared.plan.execution.coefficients) == (5, columns)
+    @test process!(y, prepared, x) === nothing
+    @test y == mul!(expected, near_dense, x)
+    @test process_allocation_bytes(y, prepared, x) == 0
+
     matrix[7, :] .= 1f0
     replace_parameter!(prepared, :reconstructor, matrix)
     @test prepared.plan.execution.active_rows == [3, 6, 7]

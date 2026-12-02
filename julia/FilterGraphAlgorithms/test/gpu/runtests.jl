@@ -45,6 +45,10 @@ run_pyramid_pupil_capture_tests(TEST_DEVICE, AMDGPU.ROCArray, AMDGPU.zeros,
     AMDGPU.synchronize, AMDGPU.used_memory)
 include("dense_vector_capture.jl")
 include("dense_vector_captured_graph.jl")
+include("compact_dense_vector_capture.jl")
+run_compact_dense_vector_capture_tests(TEST_DEVICE,
+    Base.get_extension(FilterGraphAlgorithms, :FilterGraphAlgorithmsAMDGPUExt),
+    AMDGPU.ROCArray, AMDGPU.zeros, AMDGPU.synchronize)
 include("shack_hartmann_weighted_centroid_capture.jl")
 run_shack_hartmann_weighted_capture_tests(
     TEST_DEVICE,

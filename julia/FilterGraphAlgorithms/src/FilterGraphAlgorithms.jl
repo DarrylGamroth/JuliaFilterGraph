@@ -17,6 +17,7 @@ module FilterGraphAlgorithms
 export required_sample_metadata
 
 using LinearAlgebra
+using SparseArrays: SparseMatrixCSC, rowvals, nonzeros, nzrange
 using SIMD: Vec
 import SimpleChains
 import Statistics
@@ -73,6 +74,7 @@ include("algorithms/wavefront_sensor/shack_hartmann_image.jl")
 include("algorithms/wavefront_sensor/shack_hartmann_summary.jl")
 include("algorithms/wavefront_sensor/shack_hartmann_weighted_centroid.jl")
 include("algorithms/wavefront_sensor/dense_reconstruction.jl")
+include("algorithms/wavefront_sensor/reconstructor_operators.jl")
 include("algorithms/wavefront_sensor/dense_vector_reconstruction.jl")
 include("algorithms/vector/physical_offset_reference.jl")
 include("algorithms/wavefront_sensor/incremental_dense_reconstruction.jl")

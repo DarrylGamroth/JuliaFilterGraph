@@ -155,7 +155,7 @@ function _replace_pyramid_row_reconstructor(
 )
     return PyramidRowReconstructionPlan(
         plan.pixels,
-        DenseReconstructorPlan(values),
+        _owned_dense_reconstructor(values),
     )
 end
 

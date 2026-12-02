@@ -127,7 +127,9 @@ _recovery_reference_transform(::Union{
     FilterGraphAlgorithms.VdmToPdmPlan,
     FilterGraphAlgorithms.VectorLinearCombinationPlan,
     FilterGraphAlgorithms.PdmCommandPowerLimitPlan,
-    FilterGraphAlgorithms.DenseReconstructorPlan{T,Matrix{T}} where T,
+    # These calibrations can bind an ordinary dense matrix. The same FP32
+    # plan may retain an exact diagonal, uniform scale or pixel selection.
+    FilterGraphAlgorithms.DenseReconstructorPlan{T,>:Matrix{T}} where T,
 }, origin, selected) = origin
 _recovery_reference_transform(::Union{
     FilterGraphAlgorithms.VectorOffsetPlan,
