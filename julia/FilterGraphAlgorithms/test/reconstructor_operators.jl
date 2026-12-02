@@ -75,4 +75,17 @@ end
     @test prepared(spdiagm(Float32[1, 0, -2])).plan.matrix isa Diagonal
 end
 
+@testset "a compact calibration does not require a dense cold copy" begin
+    n = 512
+    q = prepared(nothing; rows=n, columns=n, storage="structured-fp32")
+    @test q.plan.matrix.scale === 0f0
+    A = Matrix(Diagonal(ones(Float32, n)))
+    A[1, 1] = -2f0
+    replace_parameter!(q, :reconstructor, A)
+    @test q.plan.matrix isa Diagonal
+    @test (@allocated replace_parameter!(q, :reconstructor, A)) < sizeof(A) ÷ 4
+    A[1, 1] = 12f0
+    @test first(q.plan.matrix.diag) == -2f0
+end
+
 end

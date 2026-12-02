@@ -21,7 +21,8 @@ The option applies to `dense-vector-reconstructor-f32` and
 
 For `dense-vector-reconstructor-f32`, use `coefficient_storage = "structured-fp32"`
 to recognize exact uniform scaling, diagonal gains, or one selected input per
-output row in ordinary FP32 calibration arrays. Rebinding the calibration
+output row in ordinary FP32 calibration arrays. A selection row has one
+exact +1 and positive zeros elsewhere. Multiple rows may select the same input. Rebinding the calibration
 recomputes the representation. A general matrix keeps the dense product.
 Julia callers can supply `Diagonal`, a sized graph with `λ * I`, or a sparse
 selection matrix directly. The node owns its calibration. Compact CPU and

@@ -213,7 +213,7 @@ _replace_dense_reconstructor_storage(
 function _configure_dense_reconstructor_storage(plan, storage)
     storage == "fp32" && return plan
     storage == "fp16" && return _scaled_fp16_reconstructor_plan(plan.matrix)
-    throw(ArgumentError("coefficient_storage must be fp32 or fp16"))
+    throw(ArgumentError("unsupported reconstructor coefficient storage $(repr(storage))"))
 end
 
 """

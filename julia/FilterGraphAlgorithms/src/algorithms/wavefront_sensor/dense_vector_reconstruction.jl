@@ -21,10 +21,7 @@ function _prepare_vector_reconstructor(plan::DenseReconstructorPlan{Float32,Matr
 end
 
 function _replace_vector_reconstructor(plan::_BindableVectorPlan, values)
-    replacement = DenseReconstructorPlan(values)
-    if plan.inspect_structure
-        replacement = _inspect_reconstructor(replacement)
-    end
+    replacement = plan.inspect_structure ? _structured_vector_plan(values) : DenseReconstructorPlan(values)
     return _bindable_vector_plan(_prepare_vector_reconstructor(replacement), plan.inspect_structure)
 end
 
@@ -160,15 +157,16 @@ so either failure withholds the previously published external output.
     )
 
     prepare(configuration) = begin
-        plan = DenseReconstructorPlan(
-            Float32,
-            configuration.output_count,
-            configuration.input_count,
-            configuration.initial_reconstructor,
-        )
+        rows, columns = configuration.output_count, configuration.input_count
+        initial = configuration.initial_reconstructor
         inspect_structure = configuration.coefficient_storage == "structured-fp32"
-        plan = inspect_structure ? _inspect_reconstructor(plan) :
-               _configure_dense_reconstructor_storage(plan, configuration.coefficient_storage)
+        if inspect_structure
+            _validate_dense_reconstructor_dimensions(rows, columns, Float32)
+            plan = _initial_structured_vector_plan(rows, columns, initial)
+        else
+            plan = _configure_dense_reconstructor_storage(
+                DenseReconstructorPlan(Float32, rows, columns, initial), configuration.coefficient_storage)
+        end
         # Parameter replacement keeps the workspace. Reserve space for any
         # eligible row count of this shape, including an initially dense fit.
         workspace = _prepared_dense_reconstructor_workspace(

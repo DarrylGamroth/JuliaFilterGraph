@@ -3,6 +3,27 @@ using SparseArrays: sparse
 
 function run_compact_dense_vector_capture_tests(device, ext, to_device, device_zeros,
         synchronize)
+    @testset "captured dense-vector frame status binding" begin
+        count = 3
+        prepared = prepare_algorithm(DenseVectorReconstructorF32,
+            DenseVectorReconstructorF32Configuration(input_count=count, output_count=count,
+                initial_reconstructor=I, input_schema="org.example.test.input/1",
+                output_schema="org.example.test.output/1",
+                reconstructor_schema="org.example.test.calibration/1"))
+        input = device_zeros(Float32, count)
+        output = device_zeros(Float32, count)
+        capture(status) = FilterGraphAlgorithms.prepare_capture(CompleteTransition(),
+            device, prepared, (output,), (input,), status, Int32(1))
+        @test_throws ArgumentError capture(device_zeros(Int32, 0))
+        @test_throws ArgumentError capture(device_zeros(Int32, 2))
+        @test_throws ArgumentError capture(device_zeros(Float32, 1))
+        for port in (input, output)
+            status = reinterpret(Int32, view(port, count:count))
+            @test ext._capture_arrays_overlap(port, status)
+            @test_throws ArgumentError capture(status)
+        end
+    end
+
     @testset "captured compact dense-vector calibration" begin
         count = 523
         columns = [count; 1; 1; 3; 5:277]

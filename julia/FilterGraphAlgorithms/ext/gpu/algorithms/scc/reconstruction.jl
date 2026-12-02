@@ -55,8 +55,6 @@ function _prepare_dense_vector_projection(
 )
     size(matrix) == (length(output), length(input)) ||
         throw(DimensionMismatch("compact reconstructor dimensions"))
-    _capture_arrays_overlap(input, output) &&
-        throw(ArgumentError("dense reconstruction input and output storage must not alias"))
     if _is_identity_reconstructor(matrix)
         return _prepare_projection_execution(
             FilterGraphAlgorithms.IdentityProjection(), device, matrix, output, input,
@@ -92,42 +90,24 @@ end
 
 _projection_matrix(::CompactReconstructorProjection) = nothing
 
-function _prepare_dense_vector_reconstruction(
+function _prepare_capture(
+    ::CompleteTransition,
     device,
-    prepared::PreparedAlgorithm{D,<:DenseReconstructorPlan},
+    prepared::PreparedAlgorithm{<:Union{SccReconstructorF32,DenseVectorReconstructorF32},
+        <:DenseReconstructorPlan},
     outputs::Tuple,
     inputs::Tuple,
     frame_status,
     node_index::Int32,
-    workgroups,
-    algorithm_name::String,
-    input_name::String,
-    output_name::String,
-    input_port::Symbol,
-    output_port::Symbol,
-) where {D}
-    length(outputs) == 1 || throw(
-        ArgumentError("$algorithm_name capture requires one output"),
-    )
-    length(inputs) == 1 || throw(
-        ArgumentError("$algorithm_name capture requires one input"),
-    )
+    workgroups=nothing,
+)
+    backend = _check_capture_ports(device, prepared, outputs, inputs, frame_status)
     output = only(outputs)
     input = only(inputs)
-    FilterGraphAlgorithms._validate_declared_array(
-        FilterGraphAlgorithms.algorithm_format(prepared, input_port), input,
-    )
-    FilterGraphAlgorithms._validate_declared_array(
-        FilterGraphAlgorithms.algorithm_format(prepared, output_port), output,
-    )
-    _require_capture_array(input_name, input, device)
-    _require_capture_array(output_name, output, device)
-    _require_capture_array("captured frame status", frame_status, device)
 
     lanes = isnothing(workgroups) ?
             COOPERATIVE_PROJECTION_DEFAULT_LANES :
             workgroups.projection_lanes
-    backend = KernelAbstractions.get_backend(output)
     reconstruct = _prepare_dense_vector_projection(
         device,
         prepared.plan.matrix,
@@ -158,58 +138,6 @@ function _prepare_dense_vector_reconstruction(
             node_index,
             DenseReconstructionNonFiniteOutput,
         ),
-    )
-end
-
-function _prepare_capture(
-    ::CompleteTransition,
-    device,
-    prepared::PreparedAlgorithm{SccReconstructorF32,<:DenseReconstructorPlan},
-    outputs::Tuple,
-    inputs::Tuple,
-    frame_status,
-    node_index::Int32,
-    workgroups=nothing,
-)
-    return _prepare_dense_vector_reconstruction(
-        device,
-        prepared,
-        outputs,
-        inputs,
-        frame_status,
-        node_index,
-        workgroups,
-        "SccReconstructorF32",
-        "SCC selected-residual input",
-        "SCC controller-residual output",
-        Symbol("selected-residuals"),
-        Symbol("controller-residual-error"),
-    )
-end
-
-function _prepare_capture(
-    ::CompleteTransition,
-    device,
-    prepared::PreparedAlgorithm{DenseVectorReconstructorF32,<:DenseReconstructorPlan},
-    outputs::Tuple,
-    inputs::Tuple,
-    frame_status,
-    node_index::Int32,
-    workgroups=nothing,
-)
-    return _prepare_dense_vector_reconstruction(
-        device,
-        prepared,
-        outputs,
-        inputs,
-        frame_status,
-        node_index,
-        workgroups,
-        "DenseVectorReconstructorF32",
-        "dense-vector input",
-        "dense-vector output",
-        Symbol("ordered-input"),
-        :output,
     )
 end
 

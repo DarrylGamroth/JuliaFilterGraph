@@ -68,13 +68,13 @@ function DenseReconstructorPlan(::Type{T}, rows::Int, columns::Int, A::AbstractM
     return DenseReconstructorPlan(A)
 end
 
-_column_entries(A::Matrix, j) = pairs(@view A[:, j])
+_column_entries(A::AbstractMatrix, j) = pairs(@view A[:, j])
 _column_entries(A::SparseMatrixCSC, j) =
     ((rowvals(A)[k], nonzeros(A)[k]) for k in nzrange(A, j))
 
 # Inspect exact stored values once. Only positive structural zero may disappear.
 # Sparse calibration products need a visit only to the explicitly stored entries.
-function _exact_reconstructor(A::Union{Matrix{T},SparseMatrixCSC{T}}) where {T}
+function _exact_reconstructor(A::AbstractMatrix{T}) where {T}
     rows, columns = size(A)
     diagonal = rows == columns
     selection = true
@@ -109,10 +109,40 @@ function DenseReconstructorPlan(A::SparseMatrixCSC{T}) where {T<:Union{Float32,F
     return _prepared_dense_reconstructor_plan(compact)
 end
 
-_inspect_reconstructor(plan::DenseReconstructorPlan) = plan
-function _inspect_reconstructor(plan::DenseReconstructorPlan{T,Matrix{T}}) where {T}
-    compact = _exact_reconstructor(plan.matrix)
-    return isnothing(compact) ? plan : _prepared_dense_reconstructor_plan(compact)
+# Inspect ordinary host calibrations before taking an owned copy. A flat wire
+# calibration is viewed in row-major order and a missing square fit is 0I.
+function _structured_vector_plan(A::Union{StridedMatrix{Float32},Transpose{Float32,Matrix{Float32}}})
+    Base.require_one_based_indexing(A)
+    isempty(A) && throw(ArgumentError("reconstructor matrix must be nonempty"))
+    compact = _exact_reconstructor(A)
+    isnothing(compact) && return _owned_dense_reconstructor(A)
+    all(isfinite, A) || throw(ArgumentError("reconstructor coefficients must be finite"))
+    return _prepared_dense_reconstructor_plan(compact)
+end
+
+_structured_vector_plan(A::Union{Diagonal{Float32},SparseMatrixCSC{Float32}}) = DenseReconstructorPlan(A)
+function _structured_vector_plan(A::AbstractMatrix{Float32})
+    Base.require_one_based_indexing(A)
+    return _structured_vector_plan(Matrix(A))
+end
+
+function _initial_structured_vector_plan(rows, columns, A::AbstractMatrix{Float32})
+    size(A) == (rows, columns) || throw(DimensionMismatch("initial reconstructor dimensions"))
+    return _structured_vector_plan(A)
+end
+
+_initial_structured_vector_plan(rows, columns, scale::UniformScaling) =
+    DenseReconstructorPlan(Float32, rows, columns, scale)
+function _initial_structured_vector_plan(rows, columns, ::Nothing)
+    return rows == columns ? _prepared_dense_reconstructor_plan(_UniformReconstructor(0f0, rows)) :
+        _prepared_dense_reconstructor_plan(zeros(Float32, rows, columns))
+end
+
+function _initial_structured_vector_plan(rows, columns, values::AbstractVector)
+    Base.require_one_based_indexing(values)
+    length(values) == rows * columns || throw(DimensionMismatch("initial reconstructor dimensions"))
+    A = transpose(reshape(convert(Vector{Float32}, values), columns, rows))
+    return _structured_vector_plan(A)
 end
 
 # Graph parameter replacement must preserve its concrete plan type. The matrix
