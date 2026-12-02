@@ -47,6 +47,10 @@ dispatch for different storage types, and use geometry, memory traffic and
 numerical bounds to choose an implementation. Put instrument names and fitted
 dimensions in the graph or benchmark that supplies them.
 
+The [Julia and Rust catalog comparison](https://github.com/DarrylGamroth/filtergraph-rs/blob/main/docs/algorithm-declaration-contract.md#cross-language-catalog)
+records shared graph labels, ports, and configuration names, along with the
+settings and nodes specific to each implementation.
+
 GPU paths use the same domain and algorithm names:
 
 | Responsibility | Location |

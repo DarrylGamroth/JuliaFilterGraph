@@ -205,14 +205,14 @@ function _accumulate_shack_hartmann_readout_group!(
         )
         x_column = 2 * subaperture - 1
         x_slope = workspace.slopes[subaperture, 1]
-        @inbounds @simd for output in eachindex(candidate)
-            candidate[output] = fma(matrix[output, x_column], x_slope, candidate[output])
-        end
+        _accumulate_incremental_dense_reconstruction_rows!(
+            candidate, matrix, x_column, x_slope, eachindex(candidate),
+        )
         y_column = x_column + 1
         y_slope = workspace.slopes[subaperture, 2]
-        @inbounds @simd for output in eachindex(candidate)
-            candidate[output] = fma(matrix[output, y_column], y_slope, candidate[output])
-        end
+        _accumulate_incremental_dense_reconstruction_rows!(
+            candidate, matrix, y_column, y_slope, eachindex(candidate),
+        )
         workspace.measured_subapertures += 1
     end
     for value in candidate
