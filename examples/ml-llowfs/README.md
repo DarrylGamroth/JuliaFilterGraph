@@ -39,13 +39,16 @@ saved["parameters_schema"] == format.schema || error("parameter schema mismatch"
 replace_parameters!(graph, port => Float32.(saved["parameters"]))
 ```
 
-A model in a graph configuration declares `image_size` in rows and columns
-and an ordered `layers` array. The types are `convolution` with a two-dimensional
+Julia and Rust use the same `ml-llowfs-f32` model table. Supply `image_size`
+in rows and columns and an ordered `layers` array. Write all dimensions as
+positive integers. The types are `convolution` with a two-dimensional
 `window`, output `channels`, and `activation`, `max-pool` with a two-dimensional
 `window`, `flatten` for the image and channel axes, and `dense` with `outputs`
 and `activation`. Activations are `identity`, `tanh`, and `relu`. A Julia caller
 can instead construct [`MlLlowfsModel`](../../julia/FilterGraphAlgorithms/src/algorithms/wavefront_sensor/llowfs_model.jl)
 from a SimpleChains chain with a declared `(rows, columns, 1)` input.
+Supply `modes_schema` for the calibrated output basis and `parameters_schema` for
+the flat SimpleChains weight layout. Use the same weight vector in both runtimes.
 Dimensions and schemas are fixed during Graph preparation. Replacing weights
 for a live device capture requires preparing a new capture.
 

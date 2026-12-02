@@ -12,6 +12,7 @@ const TEST_FILES = (
         "ka_cpu.jl",
         "exposure_mean.jl",
         "dense_vector_reconstruction.jl",
+        "ml_llowfs.jl",
         "pyramid_pupil_reconstruction.jl",
         "pyramid_row_reconstruction.jl",
         "pyramid_readout_reconstruction.jl",

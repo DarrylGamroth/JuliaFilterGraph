@@ -62,6 +62,20 @@ end
     @test_throws OverflowError MlLlowfsModel(SC.SimpleChain((typemax(Int), 2, 1), SC.Flatten(3), dense))
 end
 
+@testset "Graph topology dimensions are positive integer counts" begin
+    flatten = Dict("type" => "flatten")
+    dense = Dict("type" => "dense", "activation" => "identity", "outputs" => 2)
+    convolution = Dict("type" => "convolution", "activation" => "tanh", "window" => [1, 1], "channels" => 2)
+    model(size, layers...) = convert(MlLlowfsModel, Dict("image_size" => size, "layers" => [layers...]))
+    @test model((2, 3), convolution, flatten, dense).image_size == (2, 3)
+    for invalid in (true, 2.0, 1.5, 0, -1, "2")
+        @test_throws ArgumentError model((invalid, 3), flatten, dense)
+        @test_throws ArgumentError model((2, 3), merge(convolution, Dict("window" => (1, invalid))), flatten, dense)
+        @test_throws ArgumentError model((2, 3), merge(convolution, Dict("channels" => invalid)), flatten, dense)
+        @test_throws ArgumentError model((2, 3), flatten, merge(dense, Dict("outputs" => invalid)))
+    end
+end
+
 @testset "Synthetic inference uses the training normalization and adopts owned parameters" begin
     prepared = prepared_llowfs()
     region = reshape(Float32[1, 2, 4, 8, 16, 32], 1, 2, 3)
