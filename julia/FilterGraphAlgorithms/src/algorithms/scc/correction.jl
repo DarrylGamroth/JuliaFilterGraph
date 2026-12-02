@@ -69,7 +69,7 @@ function SccCalibration(; frame_shape::Tuple{Int,Int},
         vec(reference_difference), vec(correction_mask), 1.0f0)
     size(reconstructor, 2) == count(correction_mask) ||
         throw(DimensionMismatch("SCC reconstructor must have one column per selected pixel"))
-    matrix = DenseReconstructorPlan(reconstructor).matrix
+    matrix = _owned_dense_reconstructor(reconstructor).matrix
     for values in (bias_command, lower_limits, upper_limits)
         length(values) == coordinates ||
             throw(DimensionMismatch("SCC bias and limits must contain every controller coordinate"))

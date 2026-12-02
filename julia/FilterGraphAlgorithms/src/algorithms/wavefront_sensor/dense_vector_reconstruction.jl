@@ -1,6 +1,6 @@
 # Avoid a second matrix and a scatter when only a small amount of coefficient
 # data would be skipped. This CPU crossover is expressed in bytes per product.
-function _vector_packing_capacity(plan::DenseReconstructorPlan{Float32,Matrix{Float32}})
+function _vector_packing_capacity(plan::DenseReconstructorPlan{Float32,<:_VectorMatrix})
     rows, columns = size(plan.matrix)
     rows_to_omit = cld((64 * 1024) ÷ sizeof(Float32), columns)
     return max(0, rows - rows_to_omit)
@@ -8,9 +8,24 @@ end
 
 _vector_packing_capacity(::DenseReconstructorPlan) = 0
 _prepare_vector_reconstructor(plan::DenseReconstructorPlan) = plan
+
+# The row-major product improves short results on the replay. Keep the
+# column-major product for calibrations that retain most output rows.
+_prefer_row_major_vector_rows(matrix, active) = length(active) <= size(matrix, 1) ÷ 2
+
 function _prepare_vector_reconstructor(plan::DenseReconstructorPlan{Float32,Matrix{Float32}})
     active = _packable_reconstructor_rows(plan.matrix, _vector_packing_capacity(plan))
-    return _prepare_packed_reconstructor(plan, active)
+    isnothing(active) && return plan
+    return _prepare_packed_reconstructor(plan, active;
+        row_major=_prefer_row_major_vector_rows(plan.matrix, active))
+end
+
+function _replace_vector_reconstructor(plan::_BindableVectorPlan, values)
+    replacement = DenseReconstructorPlan(values)
+    if plan.inspect_structure
+        replacement = _inspect_reconstructor(replacement)
+    end
+    return _bindable_vector_plan(_prepare_vector_reconstructor(replacement), plan.inspect_structure)
 end
 
 function _replace_vector_reconstructor(plan, values)
@@ -19,11 +34,11 @@ end
 
 # Indexed destinations can refer to the same element more than once. Keep the
 # ordinary matrix product for wrappers outside the strided CPU vector interface.
-function _multiply_vector_rows!(output, plan, input, scratch, execution, check_input)
-    return _multiply_dense_reconstructor!(output, plan, input, check_input)
+function _multiply_vector_rows!(output, matrix, input, scratch, execution, check_input)
+    return _multiply_checked_reconstructor!(output, matrix, input, check_input)
 end
 
-function _multiply_vector_rows!(output::StridedVector{Float32}, plan, input::StridedVector{Float32},
+function _multiply_vector_rows!(output::StridedVector{Float32}, matrix, input::StridedVector{Float32},
         scratch, execution::_PackedReconstructorRows{Float32}, check_input)
     # Every value within the finite magnitude bound is also finite. An
     # exceptional input goes through the original checked or trusted product.
@@ -33,9 +48,14 @@ function _multiply_vector_rows!(output::StridedVector{Float32}, plan, input::Str
         safe &= abs(value) <= limit
     end
     if _use_packed_rows(safe)
-        return _multiply_packed_rows!(output, execution.active_rows, execution.coefficients, input, scratch)
+        active = execution.active_rows
+        coefficients = execution.coefficients
+        if _prefer_row_major_vector_rows(matrix, active)
+            return _multiply_packed_rows!(output, active, transpose(coefficients), input, scratch)
+        end
+        return _multiply_packed_rows!(output, active, coefficients, input, scratch)
     end
-    return _multiply_dense_reconstructor!(output, plan, input, check_input)
+    return _multiply_checked_reconstructor!(output, matrix, input, check_input)
 end
 
 function _process_dense_vector_reconstruction!(
@@ -45,8 +65,16 @@ function _process_dense_vector_reconstruction!(
     input::AbstractVector{T},
     check_input::Val=Val(true),
 ) where {T<:Union{Float32,Float64}}
+    execution = plan.execution
+    if isnothing(execution)
+        return _process_vector_matrix!(output, workspace, plan.matrix, nothing, input, check_input)
+    end
+    # Only ordinary dense matrices have a second packed CPU representation.
+    return _process_vector_matrix!(output, workspace, plan.matrix::Matrix{T}, execution, input, check_input)
+end
+
+function _process_vector_matrix!(output, workspace, matrix::AbstractMatrix, execution, input, check_input)
     Base.require_one_based_indexing(output, input)
-    matrix = plan.matrix
     length(output) == size(matrix, 1) || throw(
         DimensionMismatch("dense reconstruction output has an incompatible extent"),
     )
@@ -56,12 +84,12 @@ function _process_dense_vector_reconstruction!(
     Base.mightalias(output, input) && throw(
         ArgumentError("dense reconstruction input and output storage must not alias"),
     )
-    Base.mightalias(output, matrix) && throw(
+    _aliases_reconstructor(output, matrix) && throw(
         ArgumentError("dense reconstruction output must not alias the prepared matrix"),
     )
     scratch = workspace.packed_output
-    _validate_packed_storage(output, input, scratch, matrix, plan.execution)
-    return _multiply_vector_rows!(output, plan, input, scratch, plan.execution, check_input)
+    _validate_packed_storage(output, input, scratch, matrix, execution)
+    return _multiply_vector_rows!(output, matrix, input, scratch, execution, check_input)
 end
 
 """
@@ -84,8 +112,13 @@ so either failure withholds the previously published external output.
 
     """
     Configuration for [`DenseVectorReconstructorF32`](@ref). `initial_reconstructor`
-    is an optional row-major matrix whose rows are output coordinates and columns
-    are the declared ordered input coordinates. `coefficient_storage` defaults
+    accepts a flat row-major calibration, a Julia matrix with output coordinates
+    in its rows, or a square `UniformScaling`. Typed diagonal and selection
+    calibrations retain compact storage. Set `coefficient_storage="structured-fp32"`
+    to recognize exact diagonal, uniform scale, and one-input-per-row selections
+    in ordinary FP32 calibration arrays at preparation and replacement. Compact
+    operators use scalar multiplication or copying, including their signed-zero
+    behavior. A general matrix uses the ordinary FP32 product. `coefficient_storage` defaults
     to `"fp32"`. Set it to `"fp16"` for row-scaled Float16 coefficients with
     Float32 ports and accumulation. On the CPU, the FP32 plan can skip exactly zero
     output rows while preserving the declared coordinate order. Rebinding the matrix
@@ -95,7 +128,7 @@ so either failure withholds the previously published external output.
     @configuration DenseVectorReconstructorF32Configuration begin
         input_count::Int => graph_rebuild
         output_count::Int => graph_rebuild
-        initial_reconstructor::Union{Nothing,Vector{Float32}} => construction
+        initial_reconstructor::Union{Nothing,AbstractVector,AbstractMatrix{Float32},UniformScaling} => construction
         input_schema::String => graph_rebuild
         output_schema::String => graph_rebuild
         reconstructor_schema::String => graph_rebuild
@@ -133,7 +166,9 @@ so either failure withholds the previously published external output.
             configuration.input_count,
             configuration.initial_reconstructor,
         )
-        plan = _configure_dense_reconstructor_storage(plan, configuration.coefficient_storage)
+        inspect_structure = configuration.coefficient_storage == "structured-fp32"
+        plan = inspect_structure ? _inspect_reconstructor(plan) :
+               _configure_dense_reconstructor_storage(plan, configuration.coefficient_storage)
         # Parameter replacement keeps the workspace. Reserve space for any
         # eligible row count of this shape, including an initially dense fit.
         workspace = _prepared_dense_reconstructor_workspace(
@@ -142,7 +177,7 @@ so either failure withholds the previously published external output.
         if !isnothing(configuration.initial_reconstructor)
             plan = _prepare_vector_reconstructor(plan)
         end
-        (plan=plan, workspace=workspace)
+        (plan=_bindable_vector_plan(plan, inspect_structure), workspace=workspace)
     end
 
     process!(plan, workspace) = _process_dense_vector_reconstruction!(output, workspace, plan, ordered_input)

@@ -36,12 +36,12 @@ function _replace_physical_offset_reference(plan, ::Val{:offset}, values)
         plan.modes_to_reference, copy(values), plan.reference_sign)
 end
 function _replace_physical_offset_reference(plan, ::Val{:physical_to_modes}, values)
-    q = DenseReconstructorPlan(values).matrix
+    q = _owned_dense_reconstructor(values).matrix
     return _physical_offset_reference_plan(plan.combination, q,
         plan.modes_to_reference, plan.offset, plan.reference_sign)
 end
 function _replace_physical_offset_reference(plan, ::Val{:modes_to_reference}, values)
-    c = DenseReconstructorPlan(values).matrix
+    c = _owned_dense_reconstructor(values).matrix
     return _physical_offset_reference_plan(plan.combination, plan.physical_to_modes,
         c, plan.offset, plan.reference_sign)
 end

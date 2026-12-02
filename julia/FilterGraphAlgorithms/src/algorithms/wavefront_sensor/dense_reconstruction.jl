@@ -16,8 +16,9 @@ end
 
 Prepare a finite, nonempty dense reconstruction matrix. Rows are reconstructed
 coordinates and columns follow the semantic ordering declared by the input
-Port. The matrix is copied into Julia column-major storage during preparation;
-its mathematical row and column order is unchanged.
+port. Preparation takes an owned copy. Diagonal matrices, sized uniform scales,
+and sparse matrices selecting one input per output retain compact storage.
+Other matrices use Julia column-major storage.
 """
 struct DenseReconstructorPlan{
     T<:Union{Float32,Float64},
@@ -27,13 +28,17 @@ struct DenseReconstructorPlan{
     # Keep the Plan type stable across dense/packed parameter replacement.
     execution::Union{Nothing,_PackedReconstructorRows{T},_RowMajorPupilReconstruction}
 
+    # Choose the representation of subsequent row-major calibration bindings.
+    inspect_structure::Bool
+
     DenseReconstructorPlan{T,M}(
         matrix::M,
         execution::Union{Nothing,_PackedReconstructorRows{T},_RowMajorPupilReconstruction}=nothing,
+        inspect_structure::Bool=false,
     ) where {
         T<:Union{Float32,Float64},
         M<:AbstractMatrix{T},
-    } = new{T,M}(matrix, execution)
+    } = new{T,M}(matrix, execution, inspect_structure)
 end
 
 # Inspect stored bits so subnormal coefficients remain active even in flush-to-zero mode.
@@ -74,7 +79,9 @@ function _reconstructor_row_bound(matrix::Matrix{Float32}, rows)
     return bound
 end
 
-function _prepare_packed_reconstructor(plan::DenseReconstructorPlan{Float32,Matrix{Float32}}, active)
+function _prepare_packed_reconstructor(
+    plan::DenseReconstructorPlan{Float32,Matrix{Float32}}, active; row_major::Bool=false,
+)
     isnothing(active) && return plan
     matrix = plan.matrix
     columns = size(matrix, 2)
@@ -86,7 +93,8 @@ function _prepare_packed_reconstructor(plan::DenseReconstructorPlan{Float32,Matr
     rounding < 0.25 || return plan
     row_bound = _reconstructor_row_bound(matrix, active)
     limit = Float32((Float64(floatmax(Float32)) / 8 / max(1.0, row_bound)) * (1 - rounding))
-    execution = _PackedReconstructorRows(active, matrix[active, :], limit)
+    coefficients = row_major ? permutedims(@view matrix[active, :]) : matrix[active, :]
+    execution = _PackedReconstructorRows(active, coefficients, limit)
     return DenseReconstructorPlan{Float32,Matrix{Float32}}(matrix, execution)
 end
 
@@ -97,7 +105,9 @@ function _prepared_dense_reconstructor_plan(matrix::M) where {
     return DenseReconstructorPlan{T,M}(matrix)
 end
 
-function DenseReconstructorPlan(
+DenseReconstructorPlan(matrix::AbstractMatrix) = _owned_dense_reconstructor(matrix)
+
+function _owned_dense_reconstructor(
     matrix::AbstractMatrix{T},
 ) where {T<:Union{Float32,Float64}}
     Base.require_one_based_indexing(matrix)
@@ -195,7 +205,7 @@ function LinearAlgebra.mul!(output::AbstractVector{Float32}, matrix::_ScaledFloa
     return output
 end
 
-_replace_dense_reconstructor_storage(plan, values) = DenseReconstructorPlan(values)
+_replace_dense_reconstructor_storage(plan, values) = _owned_dense_reconstructor(values)
 _replace_dense_reconstructor_storage(
     ::DenseReconstructorPlan{Float32,_ScaledFloat16Reconstructor}, values,
 ) = _scaled_fp16_reconstructor_plan(values)
@@ -269,6 +279,9 @@ function _validate_dense_reconstructor_dimensions(
     return nothing
 end
 
+_aliases_reconstructor(output, matrix) = Base.mightalias(output, matrix)
+_aliases_reconstructor(output, matrix::Diagonal) = Base.mightalias(output, matrix.diag)
+
 function _validate_dense_reconstruction_storage(
     reconstructed::AbstractVector{T},
     workspace::DenseReconstructorWorkspace{T},
@@ -285,7 +298,7 @@ function _validate_dense_reconstruction_storage(
     Base.mightalias(reconstructed, input) && throw(
         ArgumentError("reconstructed output must not alias reconstruction input"),
     )
-    Base.mightalias(reconstructed, matrix) && throw(
+    _aliases_reconstructor(reconstructed, matrix) && throw(
         ArgumentError("reconstructed output must not alias the prepared matrix"),
     )
     Base.mightalias(reconstructed, workspace.ordered_input) && throw(
@@ -354,10 +367,14 @@ function _multiply_dense_reconstructor!(
     input::AbstractVector{T},
     ::Val{CheckInput}=Val(true),
 ) where {T,CheckInput}
+    return _multiply_checked_reconstructor!(reconstructed, plan.matrix, input, Val(CheckInput))
+end
+
+function _multiply_checked_reconstructor!(reconstructed, matrix, input, ::Val{CheckInput}) where {CheckInput}
     if CheckInput && !_reconstructor_all_finite(input)
         return DenseReconstructionNonFiniteInput
     end
-    mul!(reconstructed, plan.matrix, input)
+    mul!(reconstructed, matrix, input)
     _reconstructor_all_finite(reconstructed) || return DenseReconstructionNonFiniteOutput
     return nothing
 end

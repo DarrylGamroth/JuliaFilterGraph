@@ -198,7 +198,7 @@ function _replace_shack_hartmann_row_reconstructor(
 )
     return ShackHartmannRowReconstructionPlan(
         plan.sensing,
-        DenseReconstructorPlan(values),
+        _owned_dense_reconstructor(values),
         plan.block_rows,
     )
 end
