@@ -158,6 +158,16 @@ Graph preparation, port setup and trace export may allocate outside the
 correction interval. Julia work that must allocate while corrections are
 active needs a separate process to avoid sharing the controller's collector.
 
+Two unprofiled replays with the client ThreadLoop at FIFO priority 10
+delivered all 9,210 queued commands with zero skipped driver positions.
+The first sender finished 33.5–34.4 µs into its 500 µs slot. Three wakes
+arrived after their slot, including two that sent commands. A second
+8,192-exposure trial failed the clock-grid check. It skipped 661 driver
+positions, missed 26 receipts and rejected one out-of-order receipt.
+The longest sender callback took 263 µs and the latest wake arrived
+9.1 ms after its slot. These runs qualify the allocation change and
+leave the 500 µs scheduling requirement open.
+
 ## Reproduce
 
 From the repository root, prepare the public package test environment in a
