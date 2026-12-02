@@ -106,10 +106,56 @@ return by 470.1–472.8 µs. Across all three runs, the receiver applied 3,062 o
 command 557 in one run. Its sender finished 121.4 µs into its slot, and the
 next scheduled driver callback was absent from the trace.
 
+### Skipped client callbacks after rebasing
+
+On JuliaFilterGraph main at `5d50085`, three fresh private-core predict-only
+runs delivered all 3,063 queued commands. The first sender finished
+45.2–57.2 µs after its scheduled wake. The client missed three driver
+positions across the runs, including one that delayed a receipt to 1.46 ms
+after queue return. The runs used recorded CAL2 input, open integrators,
+the 500 µs driver period and no synthetic warmup.
+
+A longer replay on PipeWireAO `72a4850e6` reproduced an on-time send followed
+by a missing callback and receipt. Times below are relative to the
+scheduled start of driver cycle 265.
+
+| Elapsed | Native observation |
+| ---: | --- |
+| 85.4 µs | The sender finished command 5 in cycle 265. |
+| 516.6 µs | The daemon signalled cycle 266. |
+| 1,011.4 µs | The daemon signalled cycle 267 with both client activations for 266 still pending. |
+| 1,358.5 µs | The client read two eventfd notifications in one read and processed cycle 267. |
+| 1,368.7 µs | Command 6 overwrote the unread command 5 in the same slot of the asynchronous Link. |
+| 1,541.7 µs | The receiver accepted command 6. |
+
+The normal-priority Julia ThreadLoop hosted both client callbacks. It used
+only 51.8 µs of thread CPU between its reads in cycles 265 and 267, so it
+spent at least 790 µs off CPU after the cycle 266 signal. The daemon advanced
+both graph cycles. An eventfd read returns the number of pending wakes, but
+PipeWire processes the current activation once. The asynchronous Link
+alternates two I/O records by cycle parity. When the receiver misses the
+intervening cycle, a fresh command can replace an unread one. The older
+command 557 had the same trace signature up to the skipped client position.
+Its run did not collect eventfd and port-level evidence.
+
+One longer diagnostic also recorded a separate 23.5 ms sender callback
+with 23.4 ms of thread CPU after it had queued a command. Two longer
+diagnostics failed the clock-grid check, one with a timestamp one slot
+ahead of its cycle counter and one with a repeated cycle counter. The
+three short validation runs passed the full receipt and clock checks. The host
+denied realtime priority for the client ThreadLoop, so the priority
+comparison remains unmeasured.
+
 ## Reproduce
 
 From the repository root, prepare the public package test environment in a
 temporary directory and run the self-contained two-mode example on Linux.
+Native packing requires PipeWireAO.jl with `queue_ndarray!` and a matching
+PipeWireAO build that exports `pw_filter_queue_ndarray`. The rebased runs
+used binding commit `8f5acec` and native commit `72a4850e6`. When using these
+local sources, develop the binding in the test environment and override
+the PipeWireAO JLL artifact with the native installation prefix. The
+example starts its private daemon from that artifact.
 
 ```sh
 envdir=$(mktemp -d)
@@ -129,8 +175,8 @@ commands, in the same mode order and units as the bank. Set the policy to
 output directory for each run. The checker fails on any missing receipt by
 default. Add `--require-first-receipt` to also require an on-time sender and a
 receipt for the first exposure's measured command. The `--allow-unreceived`
-option reports each unobserved handoff while
-checking every observed application.
+option reports each unobserved handoff while checking every observed
+application.
 
 The earlier phase sweep traces, calibration inputs and verification scripts
 are in the separate evidence archive `scheduled-pipewire-driver-20261201.tar.gz`
