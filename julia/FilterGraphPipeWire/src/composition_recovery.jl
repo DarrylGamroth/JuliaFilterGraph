@@ -11,7 +11,12 @@ _recovery_temporal_owner(::FilterGraphAlgorithms.ChoppedImageDifferenceWorkspace
 _recovery_root(index, controller::Int) = index == controller
 _recovery_root(index, controllers::Tuple) = index in controllers
 _recovery_history_free(workspace) = false
-_recovery_history_free(::Union{FilterGraphAlgorithms.EmptyWorkspace,FilterGraphAlgorithms.VectorLinearCombinationWorkspace}) = true
+# Ordering and packed-output buffers are overwritten for each reconstruction.
+_recovery_history_free(::Union{
+    FilterGraphAlgorithms.EmptyWorkspace,
+    FilterGraphAlgorithms.VectorLinearCombinationWorkspace,
+    FilterGraphAlgorithms.DenseReconstructorWorkspace,
+}) = true
 
 _composition_feedback_origin(graph, selected, required, ::FilterGraphs.ExternalInput) =
     throw(ArgumentError("private feedback cannot depend on external bypass inputs"))
