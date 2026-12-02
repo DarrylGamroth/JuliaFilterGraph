@@ -275,9 +275,9 @@ when called concurrently.
     for pixel in first_pixel:last_pixel
         column = (pupil - 1) * selected + pixel
         value = pixels[pupil, pixel]
-        @inbounds @simd for output in output_rows
-            candidate[output] = fma(matrix[output, column], value, candidate[output])
-        end
+        _accumulate_incremental_dense_reconstruction_rows!(
+            candidate, matrix, column, value, output_rows,
+        )
     end
     return candidate
 end

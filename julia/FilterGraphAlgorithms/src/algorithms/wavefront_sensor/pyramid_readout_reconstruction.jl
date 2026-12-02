@@ -306,9 +306,9 @@ function _accumulate_pyramid_readout_group!(
         selected_pixel = rem(canonical_pixel - 1, selected) + 1
         workspace.candidate_reconstruction_pixels[pupil, selected_pixel] =
             normalized
-        @inbounds @simd for output in eachindex(candidate)
-            candidate[output] = fma(matrix[output, canonical_pixel], normalized, candidate[output])
-        end
+        _accumulate_incremental_dense_reconstruction_rows!(
+            candidate, matrix, canonical_pixel, normalized, eachindex(candidate),
+        )
     end
     for value in candidate
         isfinite(value) || return PyramidReadoutNonFiniteReconstruction

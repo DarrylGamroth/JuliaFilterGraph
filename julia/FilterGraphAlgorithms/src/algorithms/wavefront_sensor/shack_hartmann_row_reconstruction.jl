@@ -293,14 +293,14 @@ when called concurrently.
     @inbounds for subaperture in subapertures
         x_column = 2 * subaperture - 1
         x_slope = slopes[subaperture, 1]
-        @inbounds @simd for output in output_rows
-            candidate[output] = fma(matrix[output, x_column], x_slope, candidate[output])
-        end
+        _accumulate_incremental_dense_reconstruction_rows!(
+            candidate, matrix, x_column, x_slope, output_rows,
+        )
         y_column = x_column + 1
         y_slope = slopes[subaperture, 2]
-        @inbounds @simd for output in output_rows
-            candidate[output] = fma(matrix[output, y_column], y_slope, candidate[output])
-        end
+        _accumulate_incremental_dense_reconstruction_rows!(
+            candidate, matrix, y_column, y_slope, output_rows,
+        )
     end
     return candidate
 end
