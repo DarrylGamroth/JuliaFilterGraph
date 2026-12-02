@@ -85,10 +85,18 @@ function _llowfs_fields(config::AbstractDict, fields)
         throw(ArgumentError("ML LLOWFS configuration requires exactly $(join(fields, ", "))"))
 end
 
+# A graph dimension is a positive integer in the authored topology.
+function _llowfs_dimension(value::Integer)
+    0 < value <= typemax(Int) || throw(ArgumentError("ML LLOWFS dimensions must be positive and fit Int"))
+    return Int(value)
+end
+_llowfs_dimension(::Bool) = throw(ArgumentError("ML LLOWFS dimensions must be integers"))
+_llowfs_dimension(value) = throw(ArgumentError("ML LLOWFS dimensions must be integers"))
+
 function _llowfs_size(value)
     value isa Union{Tuple,AbstractVector} && length(value) == 2 ||
         throw(ArgumentError("ML LLOWFS image and window sizes require rows and columns"))
-    return (Int(value[1]), Int(value[2]))
+    return (_llowfs_dimension(first(value)), _llowfs_dimension(last(value)))
 end
 
 function _llowfs_activation(value)
@@ -105,11 +113,11 @@ function _llowfs_layer(config::AbstractDict)
         return SimpleChains.Flatten(3)
     elseif kind == "dense"
         _llowfs_fields(config, ("type", "activation", "outputs"))
-        return SimpleChains.TurboDense(_llowfs_activation(config["activation"]), Int(config["outputs"]))
+        return SimpleChains.TurboDense(_llowfs_activation(config["activation"]), _llowfs_dimension(config["outputs"]))
     elseif kind == "convolution"
         _llowfs_fields(config, ("type", "activation", "window", "channels"))
         return SimpleChains.Conv(_llowfs_activation(config["activation"]),
-            _llowfs_size(config["window"]), Int(config["channels"]))
+            _llowfs_size(config["window"]), _llowfs_dimension(config["channels"]))
     elseif kind == "max-pool"
         _llowfs_fields(config, ("type", "window"))
         return SimpleChains.MaxPool(_llowfs_size(config["window"]))
