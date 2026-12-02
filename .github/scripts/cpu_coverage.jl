@@ -13,6 +13,7 @@ const TEST_FILES = (
         "exposure_mean.jl",
         "leaky_integrator_properties.jl",
         "lowpass_design.jl",
+        "modal_lqg_prediction.jl",
         "pixel_validity.jl",
         "scc_reconstructor_preparation.jl",
         "thin_plate_vdm_completion.jl",
