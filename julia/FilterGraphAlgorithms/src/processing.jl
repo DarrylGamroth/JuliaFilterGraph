@@ -57,8 +57,15 @@ semantic input-unit domain. Both forms may mutate caller-owned output and
 workspace storage but must not mutate the logically read-only plan or retain
 input and output views.
 
-A failed complete operation must preserve mathematical history committed
-before the call. Scratch that cannot affect a later operation may be mutated.
+A rejected frame produces no usable sample. A direct caller must check the
+operation's result before reading its output. Unless the Algorithm explicitly
+guarantees otherwise, an output buffer may contain partially computed values
+even when the Algorithm reports a failure.
+
+The rejecting Algorithm preserves its previously committed mathematical
+history. Its workspace may still contain scratch from the attempt. For a
+progressive or windowed Algorithm, follow its documented rules for resuming
+or restarting an interrupted sequence.
 Expected numerical conditions belong in the concrete output, validity, status,
 or caller-owned result rather than exception-driven control flow. Exceptions
 indicate documented direct misuse, a broken prepared invariant, or an

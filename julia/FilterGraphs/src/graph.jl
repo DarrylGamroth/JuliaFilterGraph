@@ -1538,7 +1538,9 @@ returns every external Port unavailable until the logical sample completes.
 Each terminal Node commits its Workspace before the next Node runs. Deferred
 Nodes retain their candidate Workspace until their terminal completion. An
 expected Algorithm failure instead returns its declared enum, discards that
-Node's candidate Workspace, and leaves caller outputs unchanged.
+Node's candidate update, and leaves caller outputs and published metadata
+unchanged. Earlier Nodes keep their committed state. Use
+[`rejection_context`](@ref) to identify the rejecting Node and input metadata.
 `input_metadata` is a NamedTuple keyed like `inputs`; each value is
 `SampleMetadata` or `nothing`. Omitting it supplies no metadata. Inputs, outputs,
 and metadata must have exactly their declared Port names; field order is

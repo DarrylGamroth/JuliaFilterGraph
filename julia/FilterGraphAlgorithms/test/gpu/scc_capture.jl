@@ -64,27 +64,39 @@ function _check_scc_capture(device, upload, allocate, device_fill, synchronize)
         (first(spatial_outputs), first(spatial_outputs), spatial_outputs[3], spatial_outputs[4]),
         (difference, difference_validity, pair_status), frame_status, Int32(1),
     )
-    fill!(difference_validity, true)
     fill!(pair_status, UInt8(ChoppedImageComplete))
-    enqueue!(captured_spatial)
-    synchronize()
-    @test only(Array(frame_status)) == 0
-    @test complete!(captured_spatial, Int32(0)) === nothing
-
     cpu_spatial_outputs = (
         zeros(Float32, 6),
         zeros(Float32, 6),
         fill(false, 6),
         zeros(Float32, 1),
     )
-    @test process!(
-        cpu_spatial_outputs...,
-        spatial,
-        difference_values,
-        fill(true, 12),
-        UInt8[UInt8(ChoppedImageComplete)],
-    ) === nothing
-    @test Array.(spatial_outputs) == cpu_spatial_outputs
+    published = map(copy, cpu_spatial_outputs)
+    for (pixels, valid, failure) in (
+        (difference_values, true, nothing),
+        (difference_values, false, SccSpatialCarrierDemodulationInsufficientSupport),
+        (2f0 .* difference_values, true, nothing),
+    )
+        previous = map(copy, published)
+        copyto!(difference, pixels)
+        fill!(difference_validity, valid)
+        fill!(frame_status, Int32(0))
+        enqueue!(captured_spatial)
+        synchronize()
+        status = only(Array(frame_status))
+        @test iszero(status) == isnothing(failure)
+        result = complete!(captured_spatial, status)
+        @test result === failure
+        @test process!(cpu_spatial_outputs..., spatial, pixels, fill(valid, 12),
+            UInt8[UInt8(ChoppedImageComplete)]) === failure
+        if result === nothing
+            foreach(copyto!, published, Array.(spatial_outputs))
+            @test published == cpu_spatial_outputs
+            @test published != previous
+        else
+            @test published == previous
+        end
+    end
 
     interaction = Float32[1 0; 0 1; 1 1; 2 -1]
     regularization_operator = Float32[1 0; 0 1]
@@ -303,7 +315,8 @@ function _check_scc_reconstruction_capture(device, allocate)
     partial = Float32[1.25, 999, NaN, limit, 2]
     complete = UInt8(ChoppedImageComplete)
     inputs(difference, status) = (; difference, validity=fill(true, 5), status=UInt8[status])
-    metadata(sequence) = (difference=SampleMetadata(sequence), validity=nothing, status=nothing)
+    metadata(sequence) = (difference=SampleMetadata(sequence),
+        validity=SampleMetadata(sequence + 10), status=SampleMetadata(sequence + 20))
     success = (modal=true, residuals=true, valid=true, fraction=true)
     @test process!(actual, captured, inputs(partial, complete), metadata(1)) == success
     @test process!(expected, cpu, inputs(partial, complete), metadata(1)) == success
@@ -311,10 +324,12 @@ function _check_scc_reconstruction_capture(device, allocate)
     @test actual.residuals == Float32[0.25, 0, 0, 2]
     @test actual.valid == Bool[true, false, false, true]
     @test actual.fraction == Float32[0.5]
-    published = map(copy, actual)
     published_metadata = FilterGraphs.output_metadata(captured)
+    @test all(==(metadata(1).difference), values(published_metadata))
     @test published_metadata == FilterGraphs.output_metadata(cpu)
 
+    sentinels = (modal=Float32[-10, -11], residuals=Float32[-12, -13, -14, -15],
+        valid=Bool[false, true, true, false], fraction=Float32[-16])
     overflow = Float32[3, 999, NaN, limit, 2]
     insufficient = Float32[3, 999, NaN, limit, -Inf]
     failures = (
@@ -325,25 +340,33 @@ function _check_scc_reconstruction_capture(device, allocate)
     )
     for (sequence, (difference, status, failure, node)) in enumerate(failures)
         frame, sample = inputs(difference, status), metadata(sequence + 1)
-        @test process!(actual, captured, frame, sample) === failure
-        @test process!(expected, cpu, frame, sample) === failure
-        @test actual == expected == published
-        @test FilterGraphs.output_metadata(captured) == published_metadata
-        diagnostic = FilterGraphs.rejection_context(captured)
-        @test diagnostic.node === node
-        @test diagnostic.reason === failure
-        @test diagnostic.inputs == sample
+        for graph in (cpu, captured)
+            outputs = map(copy, sentinels)
+            @test process!(outputs, graph, frame, sample) === failure
+            @test outputs == sentinels
+            @test FilterGraphs.output_metadata(graph) == published_metadata
+            diagnostic = FilterGraphs.rejection_context(graph)
+            @test diagnostic.node === node
+            @test diagnostic.reason === failure
+            @test diagnostic.inputs == sample
+        end
     end
-    @test process!(actual, captured, inputs(partial, complete), metadata(6)) == success
-    @test actual == published
-    @test FilterGraphs.output_metadata(captured).modal == metadata(6).difference
-    @test FilterGraphs.rejection_context(captured) === nothing
+    recovery = inputs(Float32[1.5, 999, 1, -limit, 3], complete)
+    for graph in (cpu, captured)
+        outputs = map(copy, sentinels)
+        @test process!(outputs, graph, recovery, metadata(6)) == success
+        @test outputs == (modal=Float32[limit / 2, 6], residuals=Float32[0.5, 1, 0, 3],
+            valid=fill(true, 4), fraction=Float32[1])
+        @test all(==(metadata(6).difference), values(FilterGraphs.output_metadata(graph)))
+        @test FilterGraphs.rejection_context(graph) === nothing
+    end
 
     external = prepare_captured_graph(_scc_reconstruction_graph(linked=false), device)
     @test !(external.nodes[2].adapter.validate_input! isa algorithms._FiniteInput)
     invalid = merge(inputs(partial, complete), (ordered=Float32[NaN, 0, 0, 0],))
-    @test process!(actual, external, invalid) === DenseReconstructionNonFiniteInput
-    @test actual == published
+    outputs = map(copy, sentinels)
+    @test process!(outputs, external, invalid) === DenseReconstructionNonFiniteInput
+    @test outputs == sentinels
 end
 
 function run_scc_capture_tests(device, upload, allocate, device_fill, synchronize)

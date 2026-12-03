@@ -67,6 +67,23 @@ handling and state against independent references; the PoCL run is not native
 Julia CPU-executor qualification. The maintained native CPU executor remains a
 separate path.
 
+## When an Algorithm rejects a frame
+
+Check the result of a direct `process!` call before using its output. A
+declared failure enum means the frame produced no usable sample. A dense
+reconstruction, for example, can detect overflow after writing its destination.
+If you need the last good sample, keep it in a separate buffer and replace it
+only on success. The same rule applies to buffers bound to a GPU capture
+adapter. Wait for completion and check the frame status before reading them.
+A specific Algorithm can offer a stronger guarantee. For example,
+`ArrayStatisticsF32` also preserves its caller's output on numerical rejection.
+
+The rejecting Algorithm discards its candidate numerical update and preserves
+its previously committed history. A windowed Algorithm can require a new
+window before it can produce another estimate. For callers of a whole graph,
+the [FilterGraphs publication contract](../FilterGraphs/README.md#when-a-node-rejects-a-frame)
+describes external outputs and sample metadata.
+
 ## Process device-resident buffers
 
 All 85 built-in Algorithm declarations have a numerical execution path for
