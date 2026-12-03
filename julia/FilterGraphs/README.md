@@ -111,13 +111,35 @@ published_metadata = FilterGraphs.output_metadata(graph)
 The prepared Graph owns fixed routes, internal buffers, and each Node's Plan and
 Workspace. Each Algorithm/Node owns its candidate-state commit boundary.
 Repeated processing does not parse configuration or resolve Algorithm labels.
-Expected Algorithm failure is returned as its declared enum and leaves caller
-output and committed state unchanged when that Algorithm rejects locally. A
-later Node rejection does not roll back earlier Nodes. The Graph still
-suppresses external output for the failed call. Otherwise, `result` is a
-Boolean `NamedTuple` keyed by
-external output Port: a `true` value identifies a complete caller buffer, and
-a `false` value leaves that buffer unchanged and unpublished.
+On success, `result` is a Boolean `NamedTuple` keyed by external output Port.
+Read a buffer only when its Port is `true`. A `false` Port leaves its buffer
+unchanged and unpublished.
+
+### When a Node rejects a frame
+
+For ordinary CPU and captured GPU graph execution, `process!` returns the
+rejecting Algorithm's declared failure enum. Every caller-supplied output
+buffer keeps its contents from entry, even if it was a fresh buffer.
+`FilterGraphs.output_metadata(graph)` retains the last published metadata.
+`FilterGraphs.rejection_context(graph)` identifies the rejecting Node, its
+reason and the admitted input metadata. Read this diagnostic before the next
+admitted call.
+
+The rejecting Node discards its candidate numerical update. Earlier Nodes
+keep updates they already committed. For example, a dither generator can
+advance even if the downstream gain estimator rejects its measurement. Submit
+the next frame according to the Algorithm's sequencing rules. Replaying a
+rejected frame can advance an upstream Node again. An unexpected GPU execution
+error raises a `CapturedGraphFault` and requires a successful reset or a new owner.
+
+These publication guarantees apply to the ordinary graph's external outputs.
+[Direct Algorithm calls](../FilterGraphAlgorithms/README.md#when-an-algorithm-rejects-a-frame)
+can write their buffers before detecting a failure. The specialized controller
+graph with `publication=:early` can already have sent the mirror command when
+feedback rejects. In that case the command and its metadata stand, the other
+outputs stay unpublished, and the owner faults until `reset!`.
+
+### Ports and parameters
 
 The first slice supports complete and conditional column-major Frame Data
 Ports, reduced exact Port-rate ratios, optional FGN-compatible sample metadata,

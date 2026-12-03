@@ -230,6 +230,8 @@ function enqueue! end
 Interpret the copied graph-wide `frame_status` after the retained accelerator
 stream has finished. Return `nothing` when the status does not belong to this
 adapter, or return one of the Algorithm's declared expected-failure values.
+Bound output buffers may already have been written when a failure is reported.
+Consume them only after the owner confirms successful completion of the frame.
 The method must not perform a device transfer or synchronization. Unexpected
 errors propagate to the captured owner and make that owner fail-stop.
 """
