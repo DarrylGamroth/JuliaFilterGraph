@@ -13,6 +13,18 @@ import FilterGraphAlgorithms:
     process!,
     reset!
 
+@testset "calibration results retain graph enum types and wire codes" begin
+    source = FilterGraphAlgorithms.AdaptiveOpticsCalibration.DOCRIME
+    for (graph_type, source_type, codes) in (
+        (DocrimeInteractionMatrixStatus, source.InteractionMatrixStatus, 0:5),
+        (DocrimeInteractionMatrixFailure, source.InteractionMatrixFailure, 1:9),
+    )
+        mapped = map(graph_type, instances(source_type))
+        @test mapped === instances(graph_type)
+        @test collect(UInt8.(mapped)) == collect(codes)
+    end
+end
+
 criteria64() = DocrimeConditioningCriteria(0.1, 0.9, 0.01)
 
 const SHARED_FIXTURE = TOML.parsefile(

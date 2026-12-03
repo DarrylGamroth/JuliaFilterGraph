@@ -611,29 +611,6 @@ end
 commit!(workspace::DocrimeInteractionMatrixWorkspace) = workspace
 discard!(workspace::DocrimeInteractionMatrixWorkspace) = workspace
 
-function reset!(workspace::DocrimeInteractionMatrixWorkspace{T}) where {T}
-    product = workspace.calibration_product
-    calibration_workspace = workspace.calibration_workspace
-    fill!(product.matrix, zero(T))
-    product.diagnostics = _AOCDOCRIME.InteractionMatrixDiagnostics{T}(
-        _AOCDOCRIME.InsufficientSamples,
-        0,
-        zero(T),
-        zero(T),
-        zero(T),
-        zero(T),
-        0,
-        0,
-    )
-    fill!(calibration_workspace.corrector_covariance, zero(T))
-    fill!(calibration_workspace.factor, zero(T))
-    fill!(calibration_workspace.staged_interaction_matrix, zero(T))
-    fill!(calibration_workspace.solve_scratch, zero(T))
-    calibration_workspace.diagnostics = product.diagnostics
-    workspace.diagnostics = _initial_docrime_diagnostics(T)
-    return workspace
-end
-
 """Expected input or numerical rejection from a DO-CRIME solve."""
 @enum DocrimeInteractionMatrixFailure::UInt8 begin
     DocrimeInteractionMatrixNonFiniteCrossCovariance = 1
@@ -666,41 +643,6 @@ DocrimeInteractionMatrixNonFiniteFactorization
 @doc "Triangular interaction-matrix solution produced a non-finite value."
 DocrimeInteractionMatrixNonFiniteSolve
 
-@inline function _docrime_interaction_aliases_workspace(
-    array::AbstractArray,
-    workspace::DocrimeInteractionMatrixWorkspace,
-)
-    product = workspace.calibration_product
-    calibration_workspace = workspace.calibration_workspace
-    return Base.mightalias(array, product.matrix) ||
-           Base.mightalias(array, calibration_workspace.corrector_covariance) ||
-           Base.mightalias(array, calibration_workspace.factor) ||
-           Base.mightalias(
-        array,
-        calibration_workspace.staged_interaction_matrix,
-    ) ||
-           Base.mightalias(array, calibration_workspace.solve_scratch)
-end
-
-function _validate_docrime_interaction_workspace(
-    workspace::DocrimeInteractionMatrixWorkspace,
-    plan,
-)
-    product = workspace.calibration_product
-    calibration_workspace = workspace.calibration_workspace
-    correctors = plan.corrector_coordinate_count
-    expected = (plan.measurement_count, correctors)
-    size(product.matrix) == expected &&
-        size(calibration_workspace.corrector_covariance) ==
-        (correctors, correctors) &&
-        size(calibration_workspace.factor) == (correctors, correctors) &&
-        size(calibration_workspace.staged_interaction_matrix) == expected &&
-        length(calibration_workspace.solve_scratch) == correctors || throw(
-        DimensionMismatch("DO-CRIME interaction-matrix Workspace extent is invalid"),
-    )
-    return nothing
-end
-
 function _validate_docrime_interaction_inputs(
     workspace::DocrimeInteractionMatrixWorkspace{T},
     plan,
@@ -727,73 +669,18 @@ function _validate_docrime_interaction_inputs(
     ) || throw(
         DimensionMismatch("DO-CRIME corrector covariance extent is invalid"),
     )
-    _validate_docrime_interaction_workspace(workspace, plan)
+    CalibrationAdapters.validate_workspace(workspace, plan)
     (
-        _docrime_interaction_aliases_workspace(
+        CalibrationAdapters.aliases_workspace(
             cross_covariance_sum,
             workspace,
         ) ||
-        _docrime_interaction_aliases_workspace(
+        CalibrationAdapters.aliases_workspace(
             corrector_covariance_sum,
             workspace,
         )
     ) && throw(
         ArgumentError("DO-CRIME covariance inputs must not alias Workspace storage"),
-    )
-    return nothing
-end
-
-function _docrime_failure(failure::_AOCDOCRIME.InteractionMatrixFailure)
-    failure === _AOCDOCRIME.NonFiniteCrossCovariance &&
-        return DocrimeInteractionMatrixNonFiniteCrossCovariance
-    failure === _AOCDOCRIME.NonFiniteCorrectorCovariance &&
-        return DocrimeInteractionMatrixNonFiniteCorrectorCovariance
-    failure === _AOCDOCRIME.NonSymmetricCorrectorCovariance &&
-        return DocrimeInteractionMatrixNonSymmetricCorrectorCovariance
-    failure === _AOCDOCRIME.SampleCountNotRepresentable &&
-        return DocrimeInteractionMatrixSampleCountNotRepresentable
-    failure === _AOCDOCRIME.SampleCountOutOfRange &&
-        return DocrimeInteractionMatrixSampleCountOutOfRange
-    failure === _AOCDOCRIME.NonFiniteNormalization &&
-        return DocrimeInteractionMatrixNonFiniteNormalization
-    failure === _AOCDOCRIME.NonFiniteCorrelation &&
-        return DocrimeInteractionMatrixNonFiniteCorrelation
-    failure === _AOCDOCRIME.NonFiniteFactorization &&
-        return DocrimeInteractionMatrixNonFiniteFactorization
-    failure === _AOCDOCRIME.NonFiniteSolve &&
-        return DocrimeInteractionMatrixNonFiniteSolve
-    throw(ArgumentError("unsupported AdaptiveOpticsCalibration DO-CRIME failure"))
-end
-
-function _docrime_status(status::_AOCDOCRIME.InteractionMatrixStatus)
-    status === _AOCDOCRIME.Valid && return DocrimeInteractionMatrixValid
-    status === _AOCDOCRIME.InsufficientSamples &&
-        return DocrimeInteractionMatrixInsufficientSamples
-    status === _AOCDOCRIME.InsufficientCorrectorVariance &&
-        return DocrimeInteractionMatrixInsufficientCorrectorVariance
-    status === _AOCDOCRIME.ExcessiveCorrectorCorrelation &&
-        return DocrimeInteractionMatrixExcessiveCorrectorCorrelation
-    status === _AOCDOCRIME.NonPositiveDefinite &&
-        return DocrimeInteractionMatrixNonPositiveDefinite
-    status === _AOCDOCRIME.InsufficientFactorizationPivot &&
-        return DocrimeInteractionMatrixInsufficientFactorizationPivot
-    throw(ArgumentError("unsupported AdaptiveOpticsCalibration DO-CRIME status"))
-end
-
-function _update_docrime_diagnostics!(
-    workspace::DocrimeInteractionMatrixWorkspace{T},
-) where {T}
-    diagnostics = workspace.calibration_workspace.diagnostics
-    workspace.calibration_product.diagnostics = diagnostics
-    workspace.diagnostics = DocrimeInteractionMatrixDiagnostics{T}(
-        _docrime_status(diagnostics.status),
-        diagnostics.sample_count,
-        diagnostics.minimum_corrector_variance,
-        diagnostics.maximum_corrector_variance,
-        diagnostics.maximum_absolute_corrector_correlation,
-        diagnostics.minimum_factorization_pivot_ratio,
-        diagnostics.first_corrector_coordinate,
-        diagnostics.second_corrector_coordinate,
     )
     return nothing
 end
@@ -822,8 +709,8 @@ function _calculate_docrime_interaction_matrix!(
         plan.calibration_plan,
         covariances,
     )
-    failure === nothing || return _docrime_failure(failure)
-    _update_docrime_diagnostics!(workspace)
+    failure === nothing || return DocrimeInteractionMatrixFailure(failure)
+    CalibrationAdapters.update_diagnostics!(workspace)
     return nothing
 end
 
@@ -837,7 +724,7 @@ function _validate_docrime_artifacts(
         (plan.measurement_count, plan.corrector_coordinate_count) || throw(
         DimensionMismatch("DO-CRIME interaction-matrix output extent is invalid"),
     )
-    _docrime_interaction_aliases_workspace(
+    CalibrationAdapters.aliases_workspace(
         output.interaction_matrix,
         workspace,
     ) && throw(
@@ -858,7 +745,7 @@ output.
 function process!(
     output::DocrimeInteractionMatrixArtifacts{T},
     workspace::DocrimeInteractionMatrixWorkspace{T},
-    plan::DocrimeOpenLoopInteractionMatrixPlan{T},
+    plan::Union{DocrimeOpenLoopInteractionMatrixPlan{T},DocrimeClosedLoopInteractionMatrixPlan{T}},
     covariances::DocrimeCovariances,
 ) where {T<:AbstractFloat}
     _validate_docrime_artifacts(output, workspace, plan)
@@ -869,27 +756,7 @@ function process!(
         covariances.measurement_corrector_cross_covariance_sum,
         covariances.corrector_covariance_sum,
     )
-    result isa DocrimeInteractionMatrixFailure && return result
-    copyto!(output.interaction_matrix, workspace.calibration_product.matrix)
-    output.diagnostics = workspace.diagnostics
-    return output
-end
-
-function process!(
-    output::DocrimeInteractionMatrixArtifacts{T},
-    workspace::DocrimeInteractionMatrixWorkspace{T},
-    plan::DocrimeClosedLoopInteractionMatrixPlan{T},
-    covariances::DocrimeCovariances,
-) where {T<:AbstractFloat}
-    _validate_docrime_artifacts(output, workspace, plan)
-    result = _calculate_docrime_interaction_matrix!(
-        workspace,
-        plan,
-        UInt64(covariances.sample_count),
-        covariances.measurement_corrector_cross_covariance_sum,
-        covariances.corrector_covariance_sum,
-    )
-    result isa DocrimeInteractionMatrixFailure && return result
+    isnothing(result) || return result
     copyto!(output.interaction_matrix, workspace.calibration_product.matrix)
     output.diagnostics = workspace.diagnostics
     return output
@@ -966,22 +833,22 @@ function _validate_docrime_declared_outputs(
         ArgumentError("DO-CRIME interaction-matrix outputs must not overlap"),
     )
     (
-        _docrime_interaction_aliases_workspace(interaction_matrix, workspace) ||
-        _docrime_interaction_aliases_workspace(status, workspace) ||
-        _docrime_interaction_aliases_workspace(status_coordinates, workspace) ||
-        _docrime_interaction_aliases_workspace(
+        CalibrationAdapters.aliases_workspace(interaction_matrix, workspace) ||
+        CalibrationAdapters.aliases_workspace(status, workspace) ||
+        CalibrationAdapters.aliases_workspace(status_coordinates, workspace) ||
+        CalibrationAdapters.aliases_workspace(
             diagnostic_sample_count,
             workspace,
         ) ||
-        _docrime_interaction_aliases_workspace(
+        CalibrationAdapters.aliases_workspace(
             corrector_variance_range,
             workspace,
         ) ||
-        _docrime_interaction_aliases_workspace(
+        CalibrationAdapters.aliases_workspace(
             maximum_correlation,
             workspace,
         ) ||
-        _docrime_interaction_aliases_workspace(
+        CalibrationAdapters.aliases_workspace(
             minimum_pivot_ratio,
             workspace,
         )
@@ -1044,7 +911,7 @@ function _process_docrime_interaction_matrix_outputs!(
         cross_covariance_sum,
         corrector_covariance_sum,
     )
-    result isa DocrimeInteractionMatrixFailure && return result
+    isnothing(result) || return result
 
     diagnostics = workspace.diagnostics
     coordinates = _docrime_status_coordinates(diagnostics)
