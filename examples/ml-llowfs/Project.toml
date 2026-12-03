@@ -9,7 +9,7 @@ TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 FilterGraphAlgorithms = {path = "../../julia/FilterGraphAlgorithms"}
 
 [compat]
-FilterGraphAlgorithms = "0.13.5"
+FilterGraphAlgorithms = "0.13.6"
 LinearAlgebra = "1.13"
 Random = "1"
 SimpleChains = "0.4"

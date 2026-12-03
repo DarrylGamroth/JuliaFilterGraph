@@ -20,7 +20,7 @@ FilterGraphsCUDAExt = ["CUDA", "KernelAbstractions"]
 [compat]
 AMDGPU = "2"
 CUDA = "6"
-FilterGraphAlgorithms = "0.13.5"
+FilterGraphAlgorithms = "0.13.6"
 ThreadPinning = "1"
 UUIDs = "1"
 KernelAbstractions = "0.10"
