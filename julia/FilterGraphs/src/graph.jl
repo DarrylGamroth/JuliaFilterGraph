@@ -471,12 +471,14 @@ function _require_compatible_formats(output, input, link::LinkSpec)
                  output.shape == input.shape &&
                  output.schema == input.schema &&
                  output.rate == input.rate
-    compatible || throw(
-        GraphConfigurationError(
+    if !compatible
+        detail = output.schema == input.schema ? "" :
+            " (output schema '$(output.schema)', input schema '$(input.schema)')"
+        throw(GraphConfigurationError(
             "Link '$(link.output.node):$(link.output.port)' -> " *
-            "'$(link.input.node):$(link.input.port)' has incompatible Port formats",
-        ),
-    )
+            "'$(link.input.node):$(link.input.port)' has incompatible Port formats$detail",
+        ))
+    end
     return nothing
 end
 

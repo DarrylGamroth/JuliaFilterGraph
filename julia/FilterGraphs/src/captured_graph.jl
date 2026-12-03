@@ -214,15 +214,17 @@ function _require_minimal_captured_graph(graph::PreparedGraph)
 end
 
 function _require_captured_support(node::PreparedNode{D}, device) where {D}
-    support = FilterGraphAlgorithms.capture_support(D, device)
-    support isa FilterGraphAlgorithms.SupportsCapture || throw(
-        GraphConfigurationError(
-            "Node '$(node.name)' Algorithm '$(FilterGraphAlgorithms.algorithm_label(D))' " *
-            "has no qualified captured adapter for $(typeof(device)); " *
-            "implement prepare_capture(CompleteTransition(), ...) and the complete enqueue! transition",
-        ),
-    )
-    return nothing
+    support = FilterGraphAlgorithms.capture_support(node.prepared, device)
+    support isa FilterGraphAlgorithms.SupportsCapture && return nothing
+    label = FilterGraphAlgorithms.algorithm_label(D)
+    reason = if FilterGraphAlgorithms.capture_support(D, device) isa FilterGraphAlgorithms.SupportsCapture
+        " with its current configuration"
+    else
+        "; implement prepare_capture(CompleteTransition(), ...) and the complete enqueue! transition"
+    end
+    throw(GraphConfigurationError(
+        "Node '$(node.name)' Algorithm '$label' has no qualified captured adapter for $(typeof(device))$reason",
+    ))
 end
 
 _require_captured_support(::Tuple{}, device) = nothing

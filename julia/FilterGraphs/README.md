@@ -212,6 +212,15 @@ of the owner. `reset!` preserves that domain pin, generation, and sequence water
 `incoherent_arrivals` and `domain_changes` expose rejected metadata and domain
 replacement.
 
+Use `metadata_mode="source-exposure"` on `frame-delay-f32` when a delayed
+sample feeds this matcher. For a two-frame delay, tick 103 can carry the value
+and acquisition identity from exposure 101 while retaining tick 103's
+publication sequence and timestamp. The default `"tick-aligned"` mode uses
+the current input's metadata. Initial values after preparation or reset have
+no source acquisition in source-exposure mode. Submit the output to the
+matcher once it carries an identity, so startup values leave other sensors'
+pending exposures available for pairing.
+
 Set `buffer_depth` above one in acquisition mode to retain more than one pending
 physical exposure. Supply increasing acquisition sequences on each Port. When a
 Port advances, an older window expires if it still needs that Port. Opening a

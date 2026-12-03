@@ -10,11 +10,10 @@ in a separate compatible workspace with one authoritative owner. Input and
 output are short-lived caller-owned views and must not be retained after a
 complete call or caller-managed progressive sequence.
 
-One plan represents one independently callable numerical operation. Related
-operations use separate plan types, although they may share immutable prepared
-artifacts. A sufficient `LinearAlgebra` or dependency primitive remains a
-direct implementation call rather than acquiring a forwarding plan solely for
-uniformity.
+A concrete Plan can back a checked declaration, a standalone numerical method,
+or both. A public Plan type may expose construction or inspection alone. Use
+[`prepare_algorithm`](@ref) to execute through a declaration. For standalone
+execution, use the method documented for the concrete Plan and Workspace.
 
 One plan operation does not imply one implementation kernel or dependency
 call. A backend implementation may use no kernel, one kernel, several kernels,
@@ -46,36 +45,34 @@ direct Plan interface while that interface is retired.
 struct NoWorkspace end
 
 """
-    process!(output, workspace, plan, input) -> output
-    process!(output, workspace, plan, input, workrange) -> ProgressResult
+    process!(output, prepared::PreparedAlgorithm, input[, metadata])
+    process!(output, workspace, plan, input)
+    process!(output, workspace, plan, input, workrange)
 
-Execute one complete operation or one progressive range of semantic work.
+Execute a checked declaration or a standalone numerical operation. These are
+representative signatures. The declaration or concrete method sets the number
+and order of buffers, Workspace and metadata requirements, and result type.
 
-Complete execution uses the four-argument method. Progressive plans accept a
-nonempty, one-based inclusive `AbstractUnitRange{Int}` in their declared
-semantic input-unit domain. Both forms may mutate caller-owned output and
-workspace storage but must not mutate the logically read-only plan or retain
-input and output views.
+A checked call returns `nothing` on ordinary success, an
+[`AlgorithmProcessResult`](@ref) on explicit completion or deferral, or a
+declared failure enum value. It commits on terminal success, skips Workspace
+lifecycle hooks on deferral, and discards on returned rejection.
 
-A rejected frame produces no usable sample. A direct caller must check the
-operation's result before reading its output. Unless the Algorithm explicitly
-guarantees otherwise, an output buffer may contain partially computed values
-even when the Algorithm reports a failure.
+A standalone method can return a destination, `nothing`, a result or status,
+or a failure value, and some methods throw on numerical rejection. Check the
+concrete method before reading output. A rejection may leave partially computed
+values in caller-owned output. For staged Workspace state, the direct caller
+commits an accepted candidate or discards it after rejection or abandonment.
+Follow the method's rules for windowed or progressive processing. A standalone
+method that takes a work range uses a nonempty, one-based inclusive
+`AbstractUnitRange{Int}` in the operation's semantic input-unit domain.
 
-The rejecting Algorithm preserves its previously committed mathematical
-history. Its workspace may still contain scratch from the attempt. For a
-progressive or windowed Algorithm, follow its documented rules for resuming
-or restarting an interrupted sequence.
-Expected numerical conditions belong in the concrete output, validity, status,
-or caller-owned result rather than exception-driven control flow. Exceptions
-indicate documented direct misuse, a broken prepared invariant, or an
-unexpected failure.
-
-Methods selected for an operating path perform bounded work without Julia heap
-allocation after warmup. Preparation-only methods require their own resource
-and reproducibility evidence but are not implicitly real-time operations.
-An accelerator method satisfies the complete four-argument contract only when
-the entire operation has finished before the method returns.
+Execution may mutate caller-owned output and Workspace storage. Keep the Plan
+logically read-only and release input and output views after completion. Methods
+selected for an operating path perform bounded work without Julia heap
+allocation after warmup. Preparation methods have separate resource and
+reproducibility requirements. An accelerator method satisfies a synchronous
+processing contract by completing the operation before returning.
 """
 function process! end
 

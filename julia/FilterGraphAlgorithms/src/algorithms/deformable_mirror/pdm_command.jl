@@ -323,6 +323,41 @@ function _prepare_command_limits(count, limits, slew, initial; kwargs...)
     return (plan=plan, workspace=PdmCommandWorkspace(plan, current))
 end
 
+const _PDM_COMMAND_SCHEMAS = (
+    (requested=REQUESTED_PDM_COMMAND_V1, demanded=DEMANDED_PDM_COMMAND_V1,
+        feedback=PDM_CONSTRAINT_FEEDBACK_V1),
+    (requested=REQUESTED_PDM_COMMAND_OPD_M_V1, demanded=ACTUATOR_COMMAND_OPD_M_V1,
+        feedback=PDM_CONSTRAINT_FEEDBACK_OPD_M_V1),
+    (requested=REQUESTED_NATIVE_PDM_COMMAND_V1, demanded=NATIVE_PDM_COMMAND_V1,
+        feedback=NATIVE_PDM_CONSTRAINT_FEEDBACK_V1),
+)
+
+function _pdm_command_schemas(demanded)
+    for schemas in _PDM_COMMAND_SCHEMAS
+        schemas.demanded == demanded && return schemas
+    end
+    throw(ArgumentError("unsupported physical actuator command schema: $demanded"))
+end
+
+function _pdm_unit_schema(schema)
+    schema in (PDM_ENGINEERING_OFFSET_V1, APPLIED_DM_COMMAND_OPD_UM_V1) &&
+        return DEMANDED_PDM_COMMAND_V1
+    for ports in _PDM_COMMAND_SCHEMAS
+        schema in ports && return ports.demanded
+    end
+    return nothing
+end
+
+# A delay may rename a signal within the same units. It cannot convert it.
+function _require_same_pdm_units(input_schema, output_schema)
+    source = _pdm_unit_schema(input_schema)
+    target = _pdm_unit_schema(output_schema)
+    if !isnothing(source) && !isnothing(target) && source != target
+        throw(ArgumentError("changing mirror-command units from '$input_schema' to '$output_schema' requires an explicit conversion"))
+    end
+    return nothing
+end
+
 """
 Turn a requested physical deformable-mirror (PDM) command into the demanded
 command after configured stroke bounds and slew limits.
@@ -335,9 +370,11 @@ Publishes constraint feedback as `requested - demanded`, in command units.
     """
     Set actuator count and per-actuator or scalar lower/upper stroke limits.
     Optional per-actuator or scalar slew limits and the initial current use the
-    same units as the requested command. The demanded schema selects µm wavefront OPD
-    (default), metres wavefront OPD, or native actuator command values. The
-    limiter uses the supplied values directly for all three ports. Omit the legacy quantization fields or set
+    same units as the requested command. The demanded schema selects the units
+    and matching schemas for all three ports: µm wavefront OPD (default),
+    metres wavefront OPD, or native actuator units. Connect a projection with
+    the appropriate conversion coefficients when adjacent stages use different
+    units. Omit the legacy quantization fields or set
     them to `nothing` (`null` in graph configuration). The legacy `dither_seed`
     field is accepted for compatibility and has no effect.
     """
@@ -353,16 +390,14 @@ Publishes constraint feedback as `requested - demanded`, in command units.
     end
 
     ports(c) = (
-        input(:requested, Float32, (c.actuator_count,), REQUESTED_PDM_COMMAND_V1),
+        input(:requested, Float32, (c.actuator_count,), _pdm_command_schemas(c.demanded_schema).requested),
         output(:demanded, Float32, (c.actuator_count,), c.demanded_schema; metadata_from=:requested),
-        output(:constraint_feedback, Float32, (c.actuator_count,), PDM_CONSTRAINT_FEEDBACK_V1;
+        output(:constraint_feedback, Float32, (c.actuator_count,), _pdm_command_schemas(c.demanded_schema).feedback;
             name="constraint-feedback", metadata_from=:requested),
     )
 
     prepare(c) = begin
         _validate_pdm_command_extent(c.actuator_count)
-        c.demanded_schema in (DEMANDED_PDM_COMMAND_V1, ACTUATOR_COMMAND_OPD_M_V1, NATIVE_PDM_COMMAND_V1) ||
-            throw(ArgumentError("unsupported physical actuator command schema: $(c.demanded_schema)"))
         _prepare_command_limits(c.actuator_count, c.command_limits, c.slew_limit, c.initial_current;
             quantization_origin=c.quantization_origin, quantization_step=c.quantization_step,
             dither_seed=c.dither_seed)

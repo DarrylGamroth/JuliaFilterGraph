@@ -202,6 +202,11 @@ FilterGraphAlgorithms.reset!(adapter::TestCapturedFrameDelay) =
         }
         """
     graph = prepare_graph_text(text; algorithms=(FrameDelayF32,))
+    source_exposure = prepare_graph_text(replace(text,
+        "delay_frames = 3" => "delay_frames = 3 metadata_mode = source-exposure");
+        algorithms=(FrameDelayF32,))
+    @test_throws FilterGraphs.GraphConfigurationError prepare_captured_graph(
+        source_exposure, TestCapturedDevice())
     captured = prepare_captured_graph(graph, TestCapturedDevice())
     adapter = only(captured.nodes).adapter
     history = frame_delay_history(adapter.workspace)
