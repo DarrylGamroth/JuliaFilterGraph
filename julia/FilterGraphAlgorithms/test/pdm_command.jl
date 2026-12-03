@@ -57,6 +57,8 @@ end
 pdm_command_commit_allocation_bytes(workspace) = @allocated commit!(workspace)
 pdm_command_discard_allocation_bytes(workspace) = @allocated discard!(workspace)
 pdm_command_reset_allocation_bytes(workspace) = @allocated reset!(workspace)
+pdm_command_core_bytes(demanded, feedback, workspace, plan, requested) =
+    @allocated process!(demanded, feedback, workspace, plan, requested)
 
 @testset "Command limits preserve calibrated units and coordinates" begin
     bounds = (-1f-6, 1f-6)
@@ -469,9 +471,6 @@ end
     @test pdm_command_discard_allocation_bytes(workspace) == 0
     @test pdm_command_reset_allocation_bytes(workspace) == 0
 end
-
-pdm_command_core_bytes(demanded, feedback, workspace, plan, requested) =
-    @allocated process!(demanded, feedback, workspace, plan, requested)
 
 @testset "PDM concrete policies preserve CPU conditioning and transactions" begin
     for T in (Float32, Float64), mode in (:none, :independent)
