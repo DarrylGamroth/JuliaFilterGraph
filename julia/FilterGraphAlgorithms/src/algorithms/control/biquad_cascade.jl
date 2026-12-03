@@ -237,6 +237,8 @@ function _validate_biquad_cascade_buffers(
     return nothing
 end
 
+const _BIQUAD_MODE_BLOCK_SIZE = 4_096
+
 # Traverse adjacent independent modes within each section. A bounded mode block
 # reuses staged output and the same coefficient region across its sections while
 # committed/candidate state retain the public (state, element, section) layout.
@@ -253,8 +255,8 @@ function _stage_biquad_cascade!(
     committed = workspace.committed_state
     candidate = workspace.candidate_state
     values = workspace.candidate_output
-    for first_element in 1:4096:plan.extent
-        last_element = min(first_element + 4095, plan.extent)
+    for first_element in 1:_BIQUAD_MODE_BLOCK_SIZE:plan.extent
+        last_element = min(first_element + (_BIQUAD_MODE_BLOCK_SIZE - 1), plan.extent)
         for section in axes(coefficients, 2)
             state_offset = 2 * plan.extent * (section - 1)
             valid = true

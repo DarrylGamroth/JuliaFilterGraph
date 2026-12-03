@@ -267,10 +267,15 @@ _stage_pyramid_selected_pixels!(
     gain::Float32,
 ) = _stage_pyramid_selected_pixels_indexed!(workspace, plan, image, gain)
 
+# Run overhead pays off only for sufficiently long selected streams.
+const _PYRAMID_TRANSPOSED_RUN_MIN_SELECTED_PIXELS = 1_024
+const _PYRAMID_TRANSPOSED_RUN_MIN_AVERAGE_LENGTH = 16
+
 @inline function _pyramid_image_use_transposed_runs(plan::PyramidPixelImagePlan)
     selected_count = pyramid_selected_pixel_count(plan.normalization)
     run_count = length(plan.transposed_run_starts) - 1
-    return selected_count >= 1024 && div(selected_count, run_count) >= 16
+    return selected_count >= _PYRAMID_TRANSPOSED_RUN_MIN_SELECTED_PIXELS &&
+        div(selected_count, run_count) >= _PYRAMID_TRANSPOSED_RUN_MIN_AVERAGE_LENGTH
 end
 
 function _stage_pyramid_selected_pixels!(
@@ -283,8 +288,6 @@ function _stage_pyramid_selected_pixels!(
     storage = parent(image)
     indices = plan.transposed_indices
     starts = plan.transposed_run_starts
-    # Run overhead wins only for sufficiently long selected streams. The
-    # threshold excludes fragmented and small masks measured on native layout.
     if !_pyramid_image_use_transposed_runs(plan)
         return _stage_pyramid_selected_pixels_indexed!(workspace, plan, image, gain)
     end

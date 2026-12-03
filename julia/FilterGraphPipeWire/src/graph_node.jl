@@ -367,6 +367,9 @@ struct NativeRecoveryStatus
 end
 NativeRecoveryStatus() = NativeRecoveryStatus(0, 0, 0, 0)
 
+const _RecoveryGuardMask = UInt16
+const _RECOVERY_CONTROLLER_LIMIT = 8 * sizeof(_RecoveryGuardMask)
+
 struct GraphRecoveryStatus
     scope_id::UInt64
     controller_index::Int
@@ -377,15 +380,15 @@ struct GraphRecoveryStatus
     reference_supported::Bool
     native::NativeRecoveryStatus
     close_guarded::Bool
-    controllers::NTuple{16,Int}
+    controllers::NTuple{_RECOVERY_CONTROLLER_LIMIT,Int}
     controller_count::Int
-    close_guard_mask::UInt16
+    close_guard_mask::_RecoveryGuardMask
 end
 
 GraphRecoveryStatus(scope_id, controller_index, requested, active, status, inhibited, supported, native, guarded) =
     GraphRecoveryStatus(scope_id, controller_index, requested, active, status, inhibited, supported, native,
-        guarded, ntuple(i -> i == 1 ? controller_index : 0, 16), iszero(controller_index) ? 0 : 1,
-        guarded ? UInt16(1) : UInt16(0))
+        guarded, ntuple(i -> i == 1 ? controller_index : 0, _RECOVERY_CONTROLLER_LIMIT),
+        iszero(controller_index) ? 0 : 1, guarded ? _RecoveryGuardMask(1) : _RecoveryGuardMask(0))
 
 GraphRecoveryStatus(scope_id, controller_index, requested, active, status, inhibited, supported, native) =
     GraphRecoveryStatus(scope_id, controller_index, requested, active, status, inhibited,
@@ -709,9 +712,9 @@ mutable struct PreparedGraphOwner{G,J,MS,IB,PB,OB,WI,WO,DM,PT,RT,ST,FB,CM,IG,RF,
     recovery_properties_notified_timestamp_ns::UInt64
     recovery_reference_reached::Threads.Atomic{Bool}
     recovery_command_coherent::Threads.Atomic{Bool}
-    recovery_branch_sequences::NTuple{16,Threads.Atomic{UInt64}}
-    recovery_branch_timestamps::NTuple{16,Threads.Atomic{UInt64}}
-    recovery_branch_ready::NTuple{16,Threads.Atomic{Bool}}
+    recovery_branch_sequences::NTuple{_RECOVERY_CONTROLLER_LIMIT,Threads.Atomic{UInt64}}
+    recovery_branch_timestamps::NTuple{_RECOVERY_CONTROLLER_LIMIT,Threads.Atomic{UInt64}}
+    recovery_branch_ready::NTuple{_RECOVERY_CONTROLLER_LIMIT,Threads.Atomic{Bool}}
     recovery_branch_candidate_ready::Vector{Bool}
     parameter_adoption_count::UInt64
     metadata_fault::Union{Nothing,MetadataPublicationError}
@@ -885,10 +888,10 @@ function PreparedGraphOwner(
         UInt64(0),
         Threads.Atomic{Bool}(false),
         Threads.Atomic{Bool}(false),
-        ntuple(_ -> Threads.Atomic{UInt64}(0), 16),
-        ntuple(_ -> Threads.Atomic{UInt64}(0), 16),
-        ntuple(_ -> Threads.Atomic{Bool}(false), 16),
-        fill(false, 16),
+        ntuple(_ -> Threads.Atomic{UInt64}(0), _RECOVERY_CONTROLLER_LIMIT),
+        ntuple(_ -> Threads.Atomic{UInt64}(0), _RECOVERY_CONTROLLER_LIMIT),
+        ntuple(_ -> Threads.Atomic{Bool}(false), _RECOVERY_CONTROLLER_LIMIT),
+        fill(false, _RECOVERY_CONTROLLER_LIMIT),
         UInt64(0),
         nothing,
         false,

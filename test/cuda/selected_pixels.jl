@@ -127,4 +127,28 @@ end
 @testset "Ordered CUDA centroid" begin
     DeviceCatalogRegression.check_ordered_centroid(CUDA.device(), CUDA.CuArray, CUDA.synchronize, record_cuda)
 end
+
+@testset "CUDA centroid uses the ordered kernel above the parallel sample limit" begin
+    extension = Base.get_extension(FilterGraphAlgorithms, :FilterGraphAlgorithmsCUDAExt)
+    for (count, kernel_count) in ((65_536, 3), (65_537, 1))
+        prepared = prepare_algorithm(CenterOfGravityF32,
+            CenterOfGravityF32Configuration(pixel_count=count, initial_coordinates=nothing))
+        replace_parameter!(prepared, :coordinates, hcat(fill(2f0, count), fill(-1f0, count)))
+        pixels = ones(Float32, count)
+        expected = (zeros(Float32, 2), zeros(Float32, 1), Bool[false])
+        @test process!(expected..., prepared, pixels) === nothing
+
+        outputs = map(values -> CUDA.CuArray(zero(values)), expected)
+        status = CUDA.zeros(Int32, 1)
+        adapter = extension._prepare_center_of_gravity(
+            CUDA.device(), prepared, outputs, (CUDA.CuArray(pixels),), status; ordered=false,
+        )
+        @test length(adapter.kernels) == kernel_count
+        FilterGraphAlgorithms.enqueue!(adapter)
+        CUDA.synchronize()
+        @test only(Array(status)) == 0
+        @test map(Array, outputs) == expected
+    end
+end
+
 test_resident_llowfs_normalization(CUDA.device(), CUDA.CuArray, CUDA.synchronize, record_cuda)

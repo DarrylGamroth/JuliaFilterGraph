@@ -49,22 +49,26 @@ end
 
 function _scope_controllers(status, scope)
     scope.plural || return status
-    indices = ntuple(i -> i <= length(scope.controller_indices) ? scope.controller_indices[i] : 0, 16)
+    indices = ntuple(_RECOVERY_CONTROLLER_LIMIT) do slot
+        slot <= length(scope.controller_indices) ? scope.controller_indices[slot] : 0
+    end
     guards = status.status in (:pending, :applied, :release_pending, :release_refused, :released) ?
-        (UInt16(1) << length(scope.controller_indices)) - UInt16(1) : UInt16(0)
+        (_RecoveryGuardMask(1) << length(scope.controller_indices)) - _RecoveryGuardMask(1) :
+        _RecoveryGuardMask(0)
     return GraphRecoveryStatus(status.scope_id, status.controller_index, status.requested_generation,
         status.active_generation, status.status, status.closure_inhibited, status.reference_supported,
         status.native, status.close_guarded, indices, length(scope.controller_indices), guards)
 end
-_controller_guarded(status, slot) = !iszero(status.close_guard_mask & (UInt16(1) << (slot - 1)))
+_controller_guarded(status, slot) = !iszero(status.close_guard_mask & (_RecoveryGuardMask(1) << (slot - 1)))
 
 function _prepare_composition_recovery(owner, controllers, participants, timeout)
     composition = owner.join
     composition isa FilterGraphs.PreparedComposition && !owner.defer_first_input &&
         !FilterGraphs._captured_composition(composition) ||
         throw(ArgumentError("plural recovery requires a CPU complete-frame composition"))
-    1 <= timeout <= 60000 || throw(ArgumentError("reference_timeout_ms must lie in 1:60000"))
-    2 <= length(controllers) <= 16 || throw(ArgumentError("plural recovery requires 2:16 controllers"))
+    _check_recovery_reference_timeout(timeout)
+    2 <= length(controllers) <= _RECOVERY_CONTROLLER_LIMIT || throw(
+        ArgumentError("plural recovery requires 2:$_RECOVERY_CONTROLLER_LIMIT controllers"))
     length(controllers) == length(composition.branches) || throw(ArgumentError("recover every composition branch together"))
     graph, nodes = owner.graph, owner.graph.nodes
     names = (controllers..., participants...)
@@ -293,7 +297,7 @@ function _composition_control_observation(owner)
         timestamp_ns = owner.recovery_observation_timestamp_ns[]
         reached = owner.recovery_reference_reached[]
         coherent = owner.recovery_command_coherent[]
-        branches = ntuple(16) do slot
+        branches = ntuple(_RECOVERY_CONTROLLER_LIMIT) do slot
             (; generation, sequence=owner.recovery_branch_sequences[slot][],
                 timestamp_ns=owner.recovery_branch_timestamps[slot][], ready=owner.recovery_branch_ready[slot][],
                 coherent, command_timestamp=timestamp_ns)
@@ -344,7 +348,7 @@ function _composition_property_recovery_state(status, transaction)
     mask = status.close_guard_mask
     for slot in 1:status.controller_count
         index = status.controllers[slot]
-        transaction.touched[index] && transaction.closed[index] && (mask &= ~(UInt16(1) << (slot - 1)))
+        transaction.touched[index] && transaction.closed[index] && (mask &= ~(_RecoveryGuardMask(1) << (slot - 1)))
     end
     return GraphRecoveryStatus(status.scope_id, status.controller_index, status.requested_generation, status.active_generation,
         status.status, status.closure_inhibited, status.reference_supported, status.native, !iszero(mask),
