@@ -140,6 +140,19 @@ This trait grants no permission to reuse storage for arbitrary arithmetic.
 """
 alias_input(adapter, ::Val) = nothing
 
+public validation_bindings
+
+"""
+    validation_bindings(adapter)
+
+Return the fixed `(; inputs, outputs, status)` bindings when validation proofs
+depend on their identity. Inputs and outputs are tuples in capture port order.
+The graph checks these identities against its routes and shared frame status
+before reusing a proof. The default `nothing` leaves the ordinary
+[`prepare_capture`](@ref) binding contract in effect.
+"""
+validation_bindings(adapter) = nothing
+
 """
     finite_output(adapter, ::Val{OutputIndex}) -> Bool
 

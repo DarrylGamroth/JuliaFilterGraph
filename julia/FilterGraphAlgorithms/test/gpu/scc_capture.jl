@@ -244,7 +244,6 @@ function _check_scc_reconstruction_guards(device, allocate, checked, captured)
     residual, reconstruction = captured.nodes
     adapter = reconstruction.adapter
     algorithms = parentmodule(typeof(adapter))
-    backend = parentmodule(typeof(captured.context))
     output = (adapter.output,)
     input = (adapter.input,)
     function dense_node(status)
@@ -257,20 +256,15 @@ function _check_scc_reconstruction_guards(device, allocate, checked, captured)
     buffers = ((residual.adapter.selected_residuals, residual.adapter.selected_validity,
         residual.adapter.valid_fraction), output)
     routes = checked.input_routes
-    refine(nodes, routes, stage_outputs, outputs) = backend._reuse_scc_residual_validation(
-        nodes, eachindex(nodes), routes, stage_outputs, captured.device_inputs, outputs)
+    refine(nodes, routes, stage_outputs, outputs; status=adapter.frame_status) =
+        FilterGraphs._prepare_captured_validation(
+            device, nodes, routes, stage_outputs, captured.device_inputs, outputs, status)
     nodes = (residual, original)
     @test refine(nodes, routes, buffers, buffers)[2].adapter.validate_input! isa algorithms._FiniteInput
 
     shifted_routes = (routes[1], (FilterGraphs.NodeOutput{3, 1}(),))
     global_outputs = ((), (), buffers...)
-    shifted = if backend === Base.get_extension(FilterGraphs, :FilterGraphsCUDAExt)
-        FilterGraphs._prepare_captured_validation(device, nodes, shifted_routes,
-            buffers, captured.device_inputs, global_outputs; indices=3:4)
-    else
-        backend._reuse_scc_residual_validation(nodes, 3:4, shifted_routes,
-            buffers, captured.device_inputs, global_outputs)
-    end
+    shifted = refine(nodes, shifted_routes, buffers, global_outputs)
     @test shifted[2].adapter.validate_input! isa algorithms._FiniteInput
 
     alias_output = @view adapter.input[1:length(adapter.output)]
@@ -285,7 +279,9 @@ function _check_scc_reconstruction_guards(device, allocate, checked, captured)
     wrong_port = (routes[1], (FilterGraphs.NodeOutput{1, 2}(),))
     @test refine(nodes, wrong_port, buffers, buffers)[2] === original
 
-    separate_status = dense_node(allocate(Int32, 1))
+    other_status = allocate(Int32, 1)
+    @test refine(nodes, routes, buffers, buffers; status=other_status)[2] === original
+    separate_status = dense_node(other_status)
     @test refine((residual, separate_status), routes, buffers, buffers)[2] === separate_status
 end
 

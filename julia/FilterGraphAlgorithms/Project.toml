@@ -1,7 +1,7 @@
 name = "FilterGraphAlgorithms"
 uuid = "8914fa96-dfe6-4d3c-aced-40e6da1f6420"
 authors = ["Darryl Gamroth <dgamroth@rubus.ca>"]
-version = "0.13.6"
+version = "0.13.7"
 
 [deps]
 AdaptiveOpticsCalibration = "3c8b5851-926e-4ebb-af30-f8544b98d45f"

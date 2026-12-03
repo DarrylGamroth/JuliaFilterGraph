@@ -180,23 +180,21 @@ end
     return value
 end
 
-# Older compatible FilterGraphAlgorithms releases use their Cartesian selector.
-if isdefined(FilterGraphAlgorithms, :_select_pixels!)
-    @inline function FilterGraphAlgorithms._select_pixels!(
-        output::Vector{Float32}, plan::PixelSelectionPlan, image::RowMajorBorrowedArray{Float32,2},
-    )
-        # The graph owns the borrowed payload for the duration of this call.
-        runs = plan._row_major_runs
-        if !isnothing(runs) && length(image) == prod(size(image)) &&
-           FilterGraphAlgorithms._can_copy_pixel_selection_runs(output, plan, image, runs)
-            GC.@preserve output begin
-                return FilterGraphAlgorithms._copy_selected_pixel_runs!(
-                    pointer(output), image.data, runs,
-                )
-            end
-        end
-        return FilterGraphAlgorithms._select_pixels_cartesian!(output, plan, image)
-    end
+function FilterGraphAlgorithms.row_major_pixels(image::RowMajorBorrowedArray{T,2}) where {T}
+    length(image) == prod(size(image)) || return nothing
+    return BorrowedArray{T,1,false}(image.data, (length(image),), length(image))
+end
+
+function Base.copyto!(destination::Vector{T}, offset::Integer, source::BorrowedArray{T,1},
+        start::Integer, count::Integer) where {T}
+    iszero(count) && return destination
+    count > 0 || throw(ArgumentError("copy length must be nonnegative"))
+    1 <= start <= length(source) && count <= length(source) - start + 1 ||
+        throw(BoundsError(source, start))
+    1 <= offset <= length(destination) && count <= length(destination) - offset + 1 ||
+        throw(BoundsError(destination, offset))
+    GC.@preserve destination unsafe_copyto!(destination, Int(offset),
+        UnsafeArray(source.data, size(source)), Int(start), Int(count))
 end
 
 mutable struct LeakyIntegratorOwner{P}

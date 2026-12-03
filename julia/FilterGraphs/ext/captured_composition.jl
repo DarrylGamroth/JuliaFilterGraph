@@ -83,10 +83,9 @@ function _prepare_composition_stage(context, graph, stage, input_names, inputs, 
             device, status.value, Int32(index), FG.CapturedWorkgroupProfile())
     end
     stage_outputs = FG._composition_select(outputs, stage.indices)
-    nodes = _reuse_composition_validation(nodes, stage, stage_outputs, inputs, outputs, extension)
-    if isempty(input_names)
-        nodes = _reuse_shared_dm_validation(nodes, stage, stage_outputs, inputs, outputs, extension)
-    end
+    # Each stage starts with no finite-input facts from earlier camera or DM replays.
+    nodes = FG._reuse_captured_validation(nodes, stage.routes, stage_outputs, inputs, outputs;
+        frame_status=status.value)
     if camera_metadata !== nothing
         nodes = _fuse_captured_scc_pixels(nodes, stage.routes, stage.indices)
         position = findfirst(==(camera_metadata.node), stage.indices)
@@ -126,80 +125,6 @@ function _prepare_composition_stage(context, graph, stage, input_names, inputs, 
     return CapturedCompositionStage(context, executable, nodes, host_inputs, device_inputs,
         (device=NamedTuple{names}(copied), destination=destinations), NamedTuple{names}(staging),
         stage_outputs, camera_metadata, filter(!isnothing, controls))
-end
-
-function _reuse_shared_dm_validation(nodes, stage, stage_outputs, inputs, outputs, extension)
-    isdefined(extension, :_dense_output_is_finite) || return nodes
-    # Dense projection preserves its input and still checks its full output.
-    # Use that guarantee only in the shared stage, with no incoming facts from
-    # camera corrections or delayed feedback.
-    dense(adapter) = adapter isa extension.DenseVectorReconstruction
-    preserves_inputs(adapter) = dense(adapter) ?
-        extension._dense_output_is_finite(adapter) : FGA.preserves_inputs(adapter)
-    finite_output(adapter, port) = dense(adapter) ?
-        port isa Val{1} && extension._dense_output_is_finite(adapter) : FGA.finite_output(adapter, port)
-    function prepare_validation(adapter, proofs)
-        if dense(adapter) && only(proofs)
-            return extension._without_dense_input_scan(adapter)
-        elseif adapter isa extension.VdmToPdm
-            return FGA.prepare_validation(adapter, proofs)
-        end
-        return adapter
-    end
-    validation = (; preserves_inputs, finite_output, prepare_validation)
-    return FG._reuse_captured_validation(nodes, stage.routes, stage_outputs, inputs, outputs; validation)
-end
-
-function _reuse_composition_validation(nodes, stage, stage_outputs, inputs, outputs, extension)
-    isdefined(extension, :_without_dense_input_scan) || return nodes
-    return _reuse_adjacent_validation(nodes, stage.indices, stage.routes, stage_outputs,
-        inputs, outputs) do producer, consumer, input
-        refined = _reuse_scc_residual_validation(producer, consumer, input, extension)
-        return _reuse_modal_reference_validation(producer, refined, extension)
-    end
-end
-
-function _reuse_adjacent_validation(refine, nodes, indices, routes, stage_outputs, inputs, outputs)
-    return ntuple(length(nodes)) do i
-        consumer = nodes[i]
-        i > 1 || return consumer
-        node_routes = routes[i]
-        length(node_routes) == 1 && only(node_routes) isa FG.NodeOutput{indices[i-1],1} ||
-            return consumer
-        routed = FG._route_inputs(node_routes, inputs, outputs)
-        FG._captured_safe_overlap(consumer.adapter, stage_outputs[i], routed) || return consumer
-        return refine(nodes[i-1], consumer, only(routed))
-    end
-end
-
-function _reuse_scc_residual_validation(nodes, indices, routes, stage_outputs, inputs, outputs)
-    extension = Base.get_extension(FGA, algorithm_extension)
-    extension !== nothing && isdefined(extension, :_without_dense_input_scan) || return nodes
-    return _reuse_adjacent_validation(nodes, indices, routes, stage_outputs,
-        inputs, outputs) do producer, consumer, input
-        return _reuse_scc_residual_validation(producer, consumer, input, extension)
-    end
-end
-
-function _reuse_scc_residual_validation(producer, consumer, input, extension)
-    producer isa FG.CapturedNode{FGA.SccPixelResidualF32} || return consumer
-    residual, reconstruction = producer.adapter, consumer.adapter
-    # This residual gather writes either a checked subtraction or zero at every
-    # selected index. The shared status retains pair and valid-count failures.
-    residual isa extension.SccPixelResidual && reconstruction isa extension.DenseVectorReconstruction &&
-        residual.selected_residuals === input === reconstruction.input &&
-        residual.frame_status === reconstruction.frame_status || return consumer
-    return FG._captured_node_with_adapter(consumer, extension._without_dense_input_scan(reconstruction))
-end
-
-function _reuse_modal_reference_validation(producer, consumer, extension)
-    consumer isa FG.CapturedNode{FGA.VectorOffsetF32} &&
-        producer.adapter isa extension.DenseVectorReconstruction &&
-        isdefined(extension, :_dense_output_is_finite) &&
-        extension._dense_output_is_finite(producer.adapter) &&
-        FGA.preserves_inputs(consumer.adapter) || return consumer
-    adapter = FGA.prepare_validation(consumer.adapter, (true,))
-    return FG._captured_node_with_adapter(consumer, adapter)
 end
 
 function _prepare_captured_composition(composition, device, extension, prepare_node)
