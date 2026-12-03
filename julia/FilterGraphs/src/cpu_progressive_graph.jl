@@ -87,7 +87,7 @@ mutable struct CpuDenseRowExecutor{
     copied_columns::UInt64
 end
 
-function _cpu_pack_dense_shard(matrix::Matrix{T}, rows::UnitRange{Int}) where {T}
+function _cpu_pack_dense_shard(matrix::AbstractMatrix{T}, rows::UnitRange{Int}) where {T}
     shard = Matrix{T}(undef, length(rows), size(matrix, 2))
     first_row = first(rows)
     @inbounds for column in axes(matrix, 2), local_row in axes(shard, 1)
@@ -97,7 +97,7 @@ function _cpu_pack_dense_shard(matrix::Matrix{T}, rows::UnitRange{Int}) where {T
 end
 
 function _cpu_dense_matrix_layout(
-    ::Val{:sharded}, matrix::Matrix{T}, ranges::Vector{UnitRange{Int}},
+    ::Val{:sharded}, matrix::AbstractMatrix{T}, ranges::Vector{UnitRange{Int}},
     worker_thread_ids::Union{Nothing,Vector{Int}},
 ) where {T}
     tasks = map(eachindex(ranges)) do index
@@ -112,17 +112,17 @@ function _cpu_dense_matrix_layout(
 end
 
 _cpu_dense_matrix_layout(
-    ::Val{:shared}, matrix::Matrix, ranges::Vector{UnitRange{Int}},
+    ::Val{:shared}, matrix::AbstractMatrix, ranges::Vector{UnitRange{Int}},
     worker_thread_ids::Union{Nothing,Vector{Int}},
 ) = CpuSharedMatrix()
 
 _cpu_dense_replacement_layout(
-    ::CpuSharedMatrix, matrix::Matrix, ranges::Vector{UnitRange{Int}},
+    ::CpuSharedMatrix, matrix::AbstractMatrix, ranges::Vector{UnitRange{Int}},
     worker_thread_ids::Union{Nothing,Vector{Int}},
 ) = CpuSharedMatrix()
 
 _cpu_dense_replacement_layout(
-    ::CpuShardedMatrix, matrix::Matrix, ranges::Vector{UnitRange{Int}},
+    ::CpuShardedMatrix, matrix::AbstractMatrix, ranges::Vector{UnitRange{Int}},
     worker_thread_ids::Union{Nothing,Vector{Int}},
 ) = _cpu_dense_matrix_layout(Val(:sharded), matrix, ranges, worker_thread_ids)
 
@@ -879,6 +879,59 @@ function reset!(prepared::PreparedCpuDenseReconstructor)
     return prepared
 end
 
+function FilterGraphAlgorithms.synchronize_incremental_dense_reconstruction!(
+    executor::CpuDenseRowExecutor, cancel::Bool, clear::Bool,
+)
+    if executor.active || executor.synchronous
+        fault = _join_cpu_dense_rows!(executor; cancel)
+        isnothing(fault) || throw(fault.cause)
+    end
+    executor.synchronous = !clear
+    executor.safe_bound = 0.0
+    return nothing
+end
+
+function FilterGraphAlgorithms.accumulate_incremental_dense_block!(
+    executor::CpuDenseRowExecutor,
+    candidate,
+    matrix,
+    measurements,
+    columns,
+    block_count::Int,
+    terminal::Bool,
+)
+    if terminal && executor.active
+        completed_before_terminal = minimum(
+            _cpu_progress(executor, index) for index in eachindex(executor.row_ranges)
+        )
+        if completed_before_terminal > 0
+            executor.preterminal_frames += UInt64(1)
+            executor.preterminal_columns += UInt64(completed_before_terminal)
+        end
+    end
+    safe = !executor.synchronous && _cpu_dense_safe_block!(
+        executor, matrix, measurements, columns, block_count,
+    )
+    if !safe
+        fault = _join_cpu_dense_rows!(executor)
+        isnothing(fault) || throw(fault.cause)
+        !executor.synchronous && (executor.numerical_fallbacks += UInt64(1))
+        executor.synchronous = true
+        FilterGraphAlgorithms._accumulate_incremental_dense_reconstruction_columns!(
+            candidate, matrix, measurements, columns, 1:block_count,
+        )
+        return true
+    end
+
+    _append_cpu_dense_rows!(
+        executor, matrix, measurements, columns, block_count,
+    )
+    terminal || return false
+    fault = _join_cpu_dense_rows!(executor)
+    isnothing(fault) || throw(fault.cause)
+    return true
+end
+
 function FilterGraphAlgorithms._process_admitted!(
     reconstructed::AbstractArray,
     prepared::PreparedCpuDenseReconstructor,
@@ -889,138 +942,16 @@ function FilterGraphAlgorithms._process_admitted!(
     ::FilterGraphAlgorithms.AdmittedSampleMetadata,
     ::FilterGraphAlgorithms.AdmittedSampleMetadata,
 )
-    FGA = FilterGraphAlgorithms
-    workspace = prepared.workspace.source
-    executor = prepared.workspace.executor
-    sample = FGA._sample_metadata(measurement_metadata)
-    isnothing(sample) && return FGA.IncrementalDenseReconstructionMetadataMissing
-    FGA._validate_incremental_dense_reconstruction_storage(
+    return FilterGraphAlgorithms.process_incremental_dense_reconstruction!(
         reconstructed,
+        prepared.workspace.source,
+        prepared.plan,
         measurements,
         columns,
         count,
-        workspace,
-        prepared.plan,
+        FilterGraphAlgorithms._sample_metadata(measurement_metadata),
+        prepared.workspace.executor,
     )
-    UInt64(count[1]) <= UInt64(length(measurements)) ||
-        return FGA.IncrementalDenseReconstructionCountOutOfRange
-
-    # _accept_incremental_dense_reconstruction_block! may clear the candidate.
-    # A superseding sample drains the prior frame first; invalid continuations
-    # cancel outstanding work before the source Workspace can abandon it.
-    if (executor.active || executor.synchronous) && (
-        sample.corrupted || iszero(sample.offset) || !workspace.active ||
-        !FGA._same_row_block_metadata(workspace.metadata,sample) || sample.discontinuity ||
-        sample.offset <= workspace.last_offset
-    )
-        fault = _join_cpu_dense_rows!(executor; cancel=sample.corrupted || !iszero(sample.offset))
-        isnothing(fault) || throw(fault.cause)
-        executor.synchronous = false
-        executor.safe_bound = 0.0
-    end
-    accepted = FGA._accept_incremental_dense_reconstruction_block!(workspace, sample)
-    accepted || return FGA.AlgorithmProcessDeferred()
-    if iszero(sample.offset)
-        executor.safe_bound = 0.0
-        executor.synchronous = false
-    end
-
-    block_count = Int(count[1])
-    column_count = size(prepared.plan.matrix, 2)
-    @inbounds for index in 1:block_count
-        column_offset = columns[index]
-        if UInt64(column_offset) >= UInt64(column_count)
-            _join_cpu_dense_rows!(executor; cancel=true)
-            FGA._abandon_incremental_dense_reconstruction!(workspace)
-            return FGA.IncrementalDenseReconstructionColumnOutOfRange
-        end
-        column = Int(column_offset) + 1
-        if workspace.seen[column]
-            _join_cpu_dense_rows!(executor; cancel=true)
-            FGA._abandon_incremental_dense_reconstruction!(workspace)
-            return FGA.IncrementalDenseReconstructionDuplicateColumn
-        end
-        if !isfinite(measurements[index])
-            _join_cpu_dense_rows!(executor; cancel=true)
-            FGA._abandon_incremental_dense_reconstruction!(workspace)
-            return FGA.IncrementalDenseReconstructionNonFiniteInput
-        end
-        workspace.seen[column] = true
-        workspace.seen_count += 1
-    end
-    if sample.terminal && executor.active
-        completed_before_terminal = minimum(
-            _cpu_progress(executor, index) for index in eachindex(executor.row_ranges)
-        )
-        if completed_before_terminal > 0
-            executor.preterminal_frames += UInt64(1)
-            executor.preterminal_columns += UInt64(completed_before_terminal)
-        end
-    end
-    safe = executor.synchronous || _cpu_dense_safe_block!(
-        executor,
-        prepared.plan.matrix,
-        measurements,
-        columns,
-        block_count,
-    )
-    if executor.synchronous || !safe
-        fault = _join_cpu_dense_rows!(executor)
-        isnothing(fault) || throw(fault.cause)
-        !executor.synchronous && (executor.numerical_fallbacks += UInt64(1))
-        executor.synchronous = true
-        candidate = workspace.candidate_reconstructed
-        if Base.mightalias(columns, candidate)
-            @inbounds for index in 1:block_count
-                FGA._accumulate_incremental_dense_reconstruction_rows!(
-                    candidate, prepared.plan.matrix, Int(columns[index]) + 1,
-                    measurements[index], eachindex(candidate),
-                )
-            end
-        else
-            FGA._accumulate_incremental_dense_reconstruction_columns!(
-                candidate, prepared.plan.matrix, measurements, columns, 1:block_count,
-            )
-        end
-        for value in candidate
-            if !isfinite(value)
-                FGA._abandon_incremental_dense_reconstruction!(workspace)
-                return FGA.IncrementalDenseReconstructionNonFiniteOutput
-            end
-        end
-    else
-        _append_cpu_dense_rows!(
-            executor,
-            prepared.plan.matrix,
-            measurements,
-            columns,
-            block_count,
-        )
-    end
-    sample.terminal || return FGA.AlgorithmProcessDeferred()
-
-    fault = _join_cpu_dense_rows!(executor)
-    isnothing(fault) || throw(fault.cause)
-    for value in workspace.candidate_reconstructed
-        if !isfinite(value)
-            FGA._abandon_incremental_dense_reconstruction!(workspace)
-            return FGA.IncrementalDenseReconstructionNonFiniteOutput
-        end
-    end
-    if workspace.seen_count != length(workspace.seen)
-        FGA._abandon_incremental_dense_reconstruction!(workspace)
-        return FGA.IncrementalDenseReconstructionIncompleteSample
-    end
-
-    copyto!(reconstructed, workspace.candidate_reconstructed)
-    workspace.terminal_candidate = true
-    metadata = FGA.SampleMetadata(
-        sample;
-        offset=0,
-        terminal=true,
-        discontinuity=workspace.current_discontinuity,
-    )
-    return FGA.AlgorithmProcessComplete(metadata)
 end
 
 function _cpu_progressive_node(
@@ -1315,6 +1246,8 @@ processing joins them once before publication. Call `close` after use. Caller
 operations on this owner remain serialized. A conservative output bound keeps
 ordinary blocks asynchronous and switches numerically risky frames to serial
 accumulation before an expected nonfinite-output failure can be delayed.
+A shared matrix retains the configured coefficient storage. Sharded workers
+store decoded coefficients in contiguous row shards at accumulation precision.
 The optional `filter.graph.execution.cpu` section supplies `row_workers`,
 `worker_thread_ids`, and `matrix_layout` (`shared` or `sharded`). Explicit
 keywords override that section. Zero workers

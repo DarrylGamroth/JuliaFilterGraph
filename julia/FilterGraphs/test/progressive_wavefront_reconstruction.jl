@@ -593,9 +593,8 @@ end
     end
 end
 
-@testset "CPU progressive batches preserve ordered FMA across row shards and fallback" begin
-    rows, columns, capacity = 65, 11, 6
-    graph_text = """
+function progressive_dense_graph_text(rows, columns, capacity; coefficient_storage="fp32")
+    return """
         filter.graph = {
             nodes = [{ type=ndarray name=reconstruct label=incremental-dense-reconstructor-f32
                 config={measurement_count=$columns measurement_block_capacity=$capacity
@@ -604,12 +603,18 @@ end
                     column_indices_schema=$PROGRESSIVE_COLUMNS_SCHEMA
                     measurement_count_schema=$PROGRESSIVE_COUNT_SCHEMA
                     reconstructed_schema=$CONTROLLER_RESIDUAL_ERROR_V1
-                    reconstructor_schema=$PWFS_RECONSTRUCTOR_V1} }]
+                    reconstructor_schema=$PWFS_RECONSTRUCTOR_V1
+                    coefficient_storage=$coefficient_storage} }]
             inputs=["reconstruct:measurements" "reconstruct:columns" "reconstruct:count"
                 "reconstruct:reconstructor"]
             outputs=["reconstruct:reconstructed"]
         }
         """
+end
+
+@testset "CPU progressive batches preserve ordered FMA across row shards and fallback" begin
+    rows, columns, capacity = 65, 11, 6
+    graph_text = progressive_dense_graph_text(rows, columns, capacity)
     matrix = Float32[sin(0.17row + 0.31column) for row in 1:rows, column in 1:columns]
     matrix[end, end] = floatmax(Float32) / 8f0
     first_block = (measurements=Float32[0.2, -0.4, 0.1, 3, 5, 19],
@@ -651,6 +656,125 @@ end
                 0 < record.timestamp_ns <= record.worker_terminal_timestamp_ns, records)
         finally
             close(graph)
+        end
+    end
+end
+
+@testset "Serial and worker reconstruction share admission and publication" begin
+    coefficient = 2f0^125
+    matrix = Float32[1 2 3 4; 1 -2 3 -4; 2 1 4 3; 0 0 0 coefficient]
+    expected = [10f0, -2f0, 10f0, coefficient]
+    deferred = (reconstructed=false,)
+    complete = (reconstructed=true,)
+    first_block = (measurements=ones(Float32, 4), columns=UInt32[0, 1, 9, 9], count=UInt32[2])
+    last_block = (measurements=ones(Float32, 4), columns=UInt32[2, 3, 9, 9], count=UInt32[2])
+    full_block = (measurements=ones(Float32, 4), columns=UInt32[0, 1, 2, 3], count=UInt32[4])
+    acquisition = SampleAcquisitionIdentity(ntuple(_ -> UInt8(5), 16), 3, 81)
+    first_sample = SampleMetadata(100; acquisition_identity=acquisition)
+    last_sample = SampleMetadata(101, 1; acquisition_identity=acquisition,
+        timestamp_nanoseconds=789, terminal=true)
+
+    for coefficient_storage in ("fp32", "fp16"), matrix_layout in (:shared, :sharded)
+        text = progressive_dense_graph_text(4, 4, 4; coefficient_storage)
+        algorithms = (IncrementalDenseReconstructorF32,)
+        serial = prepare_cpu_progressive_graph_text(text; algorithms, workers=0)
+        parallel = prepare_cpu_progressive_graph_text(text; algorithms, workers=2, matrix_layout)
+        executor = FilterGraphs._cpu_dense_executor(only(parallel.graph.nodes))
+        outputs = ((reconstructed=fill(17f0, 4),), (reconstructed=fill(17f0, 4),))
+        owners = (serial, parallel)
+
+        function check_block!(
+            inputs, sample, status; worker_active=false, reconstructed=nothing, discontinuity=false,
+        )
+            metadata = (measurements=sample, columns=nothing, count=nothing)
+            for (owner, output) in zip(owners, outputs)
+                retained = copy(output.reconstructed)
+                previous_metadata = FilterGraphs.output_metadata(owner)
+                @test process!(output, owner, inputs, metadata) === status
+                if status === complete
+                    @test output.reconstructed == reconstructed
+                    @test FilterGraphs.output_metadata(owner).reconstructed ==
+                        SampleMetadata(sample; offset=0, terminal=true, discontinuity)
+                else
+                    @test output.reconstructed == retained
+                    @test FilterGraphs.output_metadata(owner) == previous_metadata
+                end
+            end
+            @test executor.active == worker_active
+        end
+
+        try
+            for owner in owners
+                replace_parameters!(owner, :reconstructor => matrix)
+                reset!(owner)
+            end
+            check_block!(first_block, first_sample, deferred; worker_active=true)
+            check_block!(last_block, last_sample, complete; reconstructed=expected)
+            @test (executor.matrix isa Matrix) == (coefficient_storage == "fp32")
+            if matrix_layout == :sharded
+                @test reduce(vcat, executor.matrix_layout.shards) == matrix
+            end
+
+            check_block!(first_block, SampleMetadata(2), deferred; worker_active=true)
+            check_block!(last_block, nothing, IncrementalDenseReconstructionMetadataMissing)
+            check_block!(first_block, SampleMetadata(3), deferred; worker_active=true)
+            check_block!(merge(last_block, (count=UInt32[5],)),
+                SampleMetadata(3, 1; corrupted=true), IncrementalDenseReconstructionCountOutOfRange)
+
+            check_block!(first_block, SampleMetadata(4), deferred; worker_active=true)
+            check_block!(merge(last_block, (columns=UInt32[1, 9, 9, 9], measurements=fill(NaN32, 4))),
+                SampleMetadata(4, 1; terminal=true), IncrementalDenseReconstructionDuplicateColumn)
+            check_block!(merge(last_block, (columns=fill(UInt32(9), 4), measurements=fill(NaN32, 4))),
+                SampleMetadata(5), IncrementalDenseReconstructionColumnOutOfRange)
+            check_block!(merge(full_block, (columns=UInt32[3, 2, 9, 9], count=UInt32[2],
+                    measurements=Float32[8, NaN, 0, 0])),
+                SampleMetadata(6), IncrementalDenseReconstructionNonFiniteInput)
+
+            check_block!(first_block, SampleMetadata(7), deferred; worker_active=true)
+            partial = merge(last_block, (columns=UInt32[3, 9, 9, 9], count=UInt32[1]))
+            check_block!(merge(partial, (measurements=Float32[8, 0, 0, 0],)),
+                SampleMetadata(7, 1; terminal=true), IncrementalDenseReconstructionNonFiniteOutput)
+            check_block!(first_block, SampleMetadata(8), deferred; worker_active=true)
+            check_block!(partial, SampleMetadata(8, 1; terminal=true),
+                IncrementalDenseReconstructionIncompleteSample)
+
+            check_block!(first_block, SampleMetadata(9), deferred; worker_active=true)
+            check_block!(last_block, SampleMetadata(9, 1; corrupted=true), deferred)
+            check_block!(first_block, SampleMetadata(10), deferred; worker_active=true)
+            check_block!(last_block, SampleMetadata(11, 1; terminal=true), deferred)
+            check_block!(first_block, SampleMetadata(12), deferred; worker_active=true)
+            check_block!(last_block, SampleMetadata(12, 1; discontinuity=true), deferred)
+            check_block!(first_block, SampleMetadata(13), deferred; worker_active=true)
+            check_block!(full_block, SampleMetadata(14; terminal=true), complete;
+                reconstructed=expected, discontinuity=true)
+            check_block!(full_block, SampleMetadata(15; terminal=true), complete;
+                reconstructed=expected)
+
+            check_block!(first_block, SampleMetadata(16), deferred; worker_active=true)
+            for owner in owners
+                replace_parameters!(owner, :reconstructor => (matrix ./ 2f0))
+            end
+            @test !executor.active
+            check_block!(last_block, SampleMetadata(16, 1; terminal=true), deferred)
+            check_block!(full_block, SampleMetadata(17; terminal=true), complete;
+                reconstructed=expected ./ 2f0, discontinuity=true)
+
+            check_block!(first_block, SampleMetadata(18), deferred; worker_active=true)
+            for (owner, output) in zip(owners, outputs)
+                workspace = only(owner.graph.nodes).prepared.workspace
+                source = owner === parallel ? workspace.source : workspace
+                indices = reinterpret(UInt32, source.candidate_reconstructed)
+                aliased = merge(last_block, (columns=indices,))
+                metadata = (measurements=SampleMetadata(18, 1; terminal=true),
+                    columns=nothing, count=nothing)
+                @test process!(output, owner, aliased, metadata) ===
+                    IncrementalDenseReconstructionColumnOutOfRange
+                @test output.reconstructed == expected ./ 2f0
+            end
+            @test !executor.active
+        finally
+            close(parallel)
+            close(serial)
         end
     end
 end

@@ -130,20 +130,38 @@ function _start_incremental_dense_reconstruction!(
     return workspace
 end
 
+public synchronize_incremental_dense_reconstruction!
+
+"""
+    synchronize_incremental_dense_reconstruction!(executor, cancel, clear)
+
+Retire the current worker epoch before block admission changes the Workspace.
+When `cancel` is true, discard pending work. Otherwise finish it and write
+the result to the candidate. When `clear` is true, the Workspace will start a
+new sample or abandon the previous one. When `clear` is false, columns alias
+the Workspace. Finish pending work and keep subsequent accumulation serial
+for that sample.
+"""
+synchronize_incremental_dense_reconstruction!(::Nothing, cancel::Bool, clear::Bool) = nothing
+
 function _accept_incremental_dense_reconstruction_block!(
     workspace::IncrementalDenseReconstructionWorkspace,
     sample::SampleMetadata,
+    executor=nothing,
 )
     if sample.corrupted
+        synchronize_incremental_dense_reconstruction!(executor, true, true)
         _abandon_incremental_dense_reconstruction!(workspace)
         return false
     end
     if iszero(sample.offset)
+        synchronize_incremental_dense_reconstruction!(executor, false, true)
         _start_incremental_dense_reconstruction!(workspace, sample)
     elseif !workspace.active ||
            !_same_row_block_metadata(workspace.metadata,sample) ||
            sample.discontinuity ||
            sample.offset <= workspace.last_offset
+        synchronize_incremental_dense_reconstruction!(executor, true, true)
         _abandon_incremental_dense_reconstruction!(workspace)
         return false
     end
@@ -299,17 +317,39 @@ function _can_batch_incremental_dense_columns(
         !_incremental_dense_reconstruction_aliases_workspace(columns, workspace)
 end
 
+public accumulate_incremental_dense_block!
+
+"""
+    accumulate_incremental_dense_block!(
+        executor, candidate, matrix, measurements, columns, block_count, terminal,
+    ) -> Bool
+
+Accumulate `block_count` already-admitted measurements with zero-based
+column indices in their original order. Return `true` once the candidate
+includes this block and can be checked for finite output, or `false` while a
+nonterminal block is still pending. A terminal block must return `true`.
+
+Pending workers use executor-owned scratch and may only read block inputs
+whose storage the executor controls until synchronization. Copy borrowed
+inputs before returning. Pending workers must not access the candidate or
+the Workspace's seen mask. The coordinator can clear them on rejection
+before the caller cancels pending work.
+"""
+function accumulate_incremental_dense_block! end
+
 function _accumulate_incremental_dense_reconstruction!(
     workspace::IncrementalDenseReconstructionWorkspace{T},
     plan::DenseReconstructorPlan{T},
     measurements::AbstractVector{T},
     columns::AbstractVector{UInt32},
     block_count::Int,
+    terminal::Bool,
+    executor,
 ) where {T}
     matrix = plan.matrix
     candidate = workspace.candidate_reconstructed
     measurement_count = size(matrix, 2)
-    batch = _can_batch_incremental_dense_columns(
+    batch = !isnothing(executor) || _can_batch_incremental_dense_columns(
         matrix, measurements, columns, workspace, block_count,
     )
     output_rows = eachindex(candidate)
@@ -331,7 +371,15 @@ function _accumulate_incremental_dense_reconstruction!(
         workspace.seen[column] = true
         workspace.seen_count += 1
     end
-    if batch
+    if !isnothing(executor)
+        ready = accumulate_incremental_dense_block!(
+            executor, candidate, matrix, measurements, columns, block_count, terminal,
+        )
+        if !ready
+            terminal && throw(ArgumentError("terminal reconstruction block is still pending"))
+            return nothing
+        end
+    elseif batch
         _accumulate_incremental_dense_reconstruction_columns!(
             candidate, matrix, measurements, columns, 1:block_count,
         )
@@ -342,15 +390,33 @@ function _accumulate_incremental_dense_reconstruction!(
     return nothing
 end
 
-function _process_incremental_dense_reconstruction!(
+public process_incremental_dense_reconstruction!
+
+"""
+    process_incremental_dense_reconstruction!(
+        reconstructed, workspace, plan, measurements, columns, count, sample[, executor],
+    )
+
+Run the CPU incremental dense reconstructor's block admission and terminal
+publication. The caller applies the usual Workspace commit or discard to
+the returned process result.
+
+An optional executor implements [`accumulate_incremental_dense_block!`](@ref)
+and [`synchronize_incremental_dense_reconstruction!`](@ref). On rejection,
+the executor's caller must cancel pending work before reusing its input
+storage. Omitting the executor runs the serial implementation.
+"""
+function process_incremental_dense_reconstruction!(
     reconstructed::AbstractVector{T},
     workspace::IncrementalDenseReconstructionWorkspace{T},
     plan::DenseReconstructorPlan{T},
     measurements::AbstractVector{T},
     columns::AbstractVector{UInt32},
     count::AbstractVector{UInt32},
-    sample::SampleMetadata,
+    sample::Union{Nothing,SampleMetadata},
+    executor=nothing,
 ) where {T}
+    isnothing(sample) && return IncrementalDenseReconstructionMetadataMissing
     _validate_incremental_dense_reconstruction_storage(
         reconstructed,
         measurements,
@@ -361,15 +427,24 @@ function _process_incremental_dense_reconstruction!(
     )
     UInt64(count[1]) <= UInt64(length(measurements)) ||
         return IncrementalDenseReconstructionCountOutOfRange
-    accepted = _accept_incremental_dense_reconstruction_block!(workspace, sample)
+    accepted = _accept_incremental_dense_reconstruction_block!(workspace, sample, executor)
     accepted || return AlgorithmProcessDeferred()
 
+    # A validated column must stay unchanged while a bulk backend rereads it.
+    # For columns over Workspace storage, preserve the serial read/update order.
+    if !isnothing(executor) &&
+       _incremental_dense_reconstruction_aliases_workspace(columns, workspace)
+        synchronize_incremental_dense_reconstruction!(executor, false, false)
+        executor = nothing
+    end
     failure = _accumulate_incremental_dense_reconstruction!(
         workspace,
         plan,
         measurements,
         columns,
         Int(count[1]),
+        sample.terminal,
+        executor,
     )
     if !isnothing(failure)
         _abandon_incremental_dense_reconstruction!(workspace)
@@ -482,9 +557,7 @@ the number of valid entries in the current block.
     end
 
     process!(plan, workspace) = begin
-        isnothing(measurement_sample) &&
-            return IncrementalDenseReconstructionMetadataMissing
-        _process_incremental_dense_reconstruction!(
+        process_incremental_dense_reconstruction!(
             reconstructed,
             workspace,
             plan,
