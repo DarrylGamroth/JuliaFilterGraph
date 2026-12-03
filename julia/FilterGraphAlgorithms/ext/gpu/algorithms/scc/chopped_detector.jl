@@ -9,16 +9,12 @@ mutable struct DeviceChoppedDetector{D,A}
     difference::A
 end
 
-_chopped_detector_pair(plan) = plan.pair
-_chopped_detector_pair(plan::ChoppedImageDifferencePlan) = plan
-
 function prepare_algorithm(p::PreparedAlgorithm{ChoppedDetectorDifferenceF32}, device::DeviceType)
     return _with_eager_device(device) do
         shape = first(p.formats).shape
         history = _capture_zeros(device, Float32, shape...)
         ws = DeviceChoppedDetector(device, ChoppedPairMetadata(), history, similar(history), similar(history))
-        plan = _chopped_detector_pair(p.plan)
-        PreparedAlgorithm(ChoppedDetectorDifferenceF32, plan, ws, p.formats)
+        PreparedAlgorithm(ChoppedDetectorDifferenceF32, p.plan, ws, p.formats)
     end
 end
 

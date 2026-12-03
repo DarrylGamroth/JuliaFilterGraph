@@ -210,6 +210,8 @@ function test_resident_detector_chop(device, upload, synchronize)
         cfg = ChoppedDetectorDifferenceF32Configuration(image_size=(2,3),input_schema="raw-f32/1")
         cpu = prepare_algorithm(ChoppedDetectorDifferenceF32,cfg)
         gpu = prepare_algorithm(ChoppedDetectorDifferenceF32,cfg,device)
+        independent = prepare_algorithm(gpu, device)
+        @test independent.plan === gpu.plan
         outputs = (zeros(Float32,2,3),UInt8[0])
         out = map(upload,outputs)
         raw = upload(zeros(Float32,2,3))
@@ -227,6 +229,13 @@ function test_resident_detector_chop(device, upload, synchronize)
                 @test_throws ArgumentError F.process!(out...,gpu,gpu.workspace.candidate,(image=sample,))
             end
             expected = F.process!(outputs...,cpu,data,(image=sample,))
+            if sequence == 2 && kind == ChoppedImageUnfringed
+                # This workspace sees its first frame while the original already has a pair.
+                @test F.process!(out...,independent,raw,(image=sample,)).complete
+                synchronize()
+                @test only(Array(out[2])) == UInt8(ChoppedImagePriming)
+                @test all(isnan, Array(out[1]))
+            end
             actual = F.process!(out...,gpu,raw,(image=sample,))
             synchronize()
             @test isequal(actual,expected)
