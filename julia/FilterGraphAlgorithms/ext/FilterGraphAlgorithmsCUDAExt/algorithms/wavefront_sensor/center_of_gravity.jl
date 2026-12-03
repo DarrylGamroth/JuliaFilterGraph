@@ -114,8 +114,8 @@ function _prepare_parallel_center_of_gravity(device::CUDA.CuDevice, backend, exa
 end
 
 # If all intermediates are comfortably finite, the standard Float32 summation
-# bound γₙΣ|term| applies to either addition order. For n ≤ 65,536 the two
-# orders together, including rounding of the computed absolute sum, are
+# bound γₙΣ|term| applies to either addition order. Up to COG_PARALLEL_MAX_SAMPLES,
+# the two orders together, including rounding of the computed absolute sum, are
 # bounded by 2n*eps(Float32)*absolute_flux plus the subnormal allowance.
 # Use the ordered kernel if this interval touches either flux boundary or
 # if the ordered moments, centroid, or reference subtraction could overflow.

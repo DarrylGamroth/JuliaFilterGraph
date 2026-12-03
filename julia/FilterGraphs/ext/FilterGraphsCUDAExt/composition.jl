@@ -2,14 +2,16 @@ const CapturedContext = CUDACapturedContext
 const algorithm_extension = :FilterGraphAlgorithmsCUDAExt
 include("../captured_composition.jl")
 
+# Smaller windows do not benefit from the additional reduction launches.
+const _PARALLEL_COG_MIN_SAMPLES = 4_096
+
 _prepare_composition_node(args...) = FG._prepare_captured_node(args...)
 
 function _prepare_composition_node(node::FG.PreparedNode{FGA.CenterOfGravityF32},
         outputs, routes, device_inputs, node_outputs, device, status, index, workgroups)
     inputs = FG._route_inputs(routes, device_inputs, node_outputs)
     extension = Base.get_extension(FGA, :FilterGraphAlgorithmsCUDAExt)
-    count = length(only(inputs))
-    ordered = !(4096 <= count <= 65_536)
+    ordered = length(only(inputs)) < _PARALLEL_COG_MIN_SAMPLES
     adapter = extension._prepare_center_of_gravity(device, node.prepared,
         outputs, inputs, status; ordered)
     return FG.CapturedNode{FGA.CenterOfGravityF32,typeof(adapter)}(adapter)

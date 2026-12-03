@@ -23,6 +23,15 @@ _recovery_workspace_supported(::Union{
     FilterGraphAlgorithms.PdmCommandWorkspace{T,Vector{T}} where T,
 }) = true
 
+const _DEFAULT_RECOVERY_REFERENCE_TIMEOUT_MS = 5_000
+const _MAX_RECOVERY_REFERENCE_TIMEOUT_MS = 60_000
+
+function _check_recovery_reference_timeout(timeout_ms)
+    1 <= timeout_ms <= _MAX_RECOVERY_REFERENCE_TIMEOUT_MS || throw(ArgumentError(
+        "reference_timeout_ms must lie in 1:$_MAX_RECOVERY_REFERENCE_TIMEOUT_MS"))
+    return nothing
+end
+
 """
     prepare_recovery(node_or_owner; controller::Symbol, participants=(), reference_timeout_ms=5000)
     prepare_recovery(node_or_owner; controllers::Tuple, participants=(), reference_timeout_ms=5000)
@@ -47,14 +56,13 @@ slot; the ordinary serialized processing callback owns all scientific mutation.
 function prepare_recovery(owner::PreparedGraphOwner;
     controller::Union{Nothing,Symbol}=nothing, controllers::Union{Nothing,Tuple{Vararg{Symbol}}}=nothing,
     participants::Tuple{Vararg{Symbol}}=(),
-    reference_timeout_ms::Integer=5000)
+    reference_timeout_ms::Integer=_DEFAULT_RECOVERY_REFERENCE_TIMEOUT_MS)
     if controllers !== nothing
         controller === nothing || throw(ArgumentError("declare controller or controllers, never both"))
         return _prepare_composition_recovery(owner, controllers, participants, reference_timeout_ms)
     end
     controller === nothing && throw(ArgumentError("recovery requires a controller declaration"))
-    1 <= reference_timeout_ms <= 60000 || throw(ArgumentError(
-        "reference_timeout_ms must lie in 1:60000"))
+    _check_recovery_reference_timeout(reference_timeout_ms)
     owner.join === nothing && !owner.defer_first_input || throw(
         ArgumentError("recovery requires an ordinary complete-frame Graph owner"))
     nodes = owner.graph.nodes

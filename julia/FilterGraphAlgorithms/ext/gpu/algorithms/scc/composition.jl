@@ -6,6 +6,8 @@ import FilterGraphAlgorithms: PixelSelectionF32, PixelValidityF32, CenterOfGravi
 include("pixel_selection.jl")
 
 const COG_TILE = 256
+# Maximum sample count covered by the CUDA parallel reduction's rounding bound.
+const COG_PARALLEL_MAX_SAMPLES = 65_536
 
 @kernel unsafe_indices=true function _center_of_gravity!(
         centroid, flux, validity, pixels, x, y, settings, status, fallback)
@@ -84,6 +86,7 @@ function _prepare_center_of_gravity(device, prepared, outputs, inputs, status; o
     _require_cog_workgroup(device)
     plan = prepared.plan
     pixels = only(inputs)
+    ordered = ordered || length(pixels) > COG_PARALLEL_MAX_SAMPLES
     backend = KernelAbstractions.get_backend(first(outputs))
     settings = _capture_array(device, collect(_cog_settings(plan)))
     x = _capture_array(device, plan.x_coordinates)

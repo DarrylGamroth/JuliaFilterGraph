@@ -440,6 +440,9 @@ const _DOCRIME_CLOSED_LOOP_PROPERTY_NAMES = (
     Symbol("minimum-factorization-pivot-ratio"),
 )
 
+const _DOCRIME_DEFAULT_MAXIMUM_CORRELATION = 0.9
+const _DOCRIME_DEFAULT_MINIMUM_PIVOT_RATIO = 0.01
+
 function property_schema(
     ::Type{DocrimeOpenLoopInteractionMatrixPlan{T}},
 ) where {T<:Union{Float32,Float64}}
@@ -448,7 +451,7 @@ function property_schema(
             DOCRIME_OPEN_LOOP_MAXIMUM_CORRELATION_PROPERTY,
             Symbol("maximum-absolute-corrector-correlation"),
             T;
-            default=T(0.9),
+            default=T(_DOCRIME_DEFAULT_MAXIMUM_CORRELATION),
             description="Largest accepted absolute corrector correlation",
             unit="1",
             constraint=PropertyRange(zero(T), prevfloat(one(T))),
@@ -457,7 +460,7 @@ function property_schema(
             DOCRIME_OPEN_LOOP_MINIMUM_PIVOT_PROPERTY,
             Symbol("minimum-factorization-pivot-ratio"),
             T;
-            default=T(0.01),
+            default=T(_DOCRIME_DEFAULT_MINIMUM_PIVOT_RATIO),
             description="Smallest accepted factorization pivot ratio",
             unit="1",
             constraint=PropertyRange(nextfloat(zero(T)), one(T)),
@@ -516,7 +519,7 @@ function property_schema(
             DOCRIME_CLOSED_LOOP_MAXIMUM_CORRELATION_PROPERTY,
             Symbol("maximum-absolute-corrector-correlation"),
             T;
-            default=T(0.9),
+            default=T(_DOCRIME_DEFAULT_MAXIMUM_CORRELATION),
             description="Largest accepted absolute corrector correlation",
             unit="1",
             constraint=PropertyRange(zero(T), prevfloat(one(T))),
@@ -525,7 +528,7 @@ function property_schema(
             DOCRIME_CLOSED_LOOP_MINIMUM_PIVOT_PROPERTY,
             Symbol("minimum-factorization-pivot-ratio"),
             T;
-            default=T(0.01),
+            default=T(_DOCRIME_DEFAULT_MINIMUM_PIVOT_RATIO),
             description="Smallest accepted factorization pivot ratio",
             unit="1",
             constraint=PropertyRange(nextfloat(zero(T)), one(T)),
@@ -1206,8 +1209,8 @@ end
         )
         criteria = DocrimeConditioningCriteria{Float32}(
             configuration.minimum_corrector_variance,
-            0.9f0,
-            0.01f0,
+            _DOCRIME_DEFAULT_MAXIMUM_CORRELATION,
+            _DOCRIME_DEFAULT_MINIMUM_PIVOT_RATIO,
         )
         plan = DocrimeOpenLoopInteractionMatrixPlan(
             configuration.measurement_count,
@@ -1347,8 +1350,8 @@ end
         )
         criteria = DocrimeConditioningCriteria{Float32}(
             configuration.minimum_corrector_variance,
-            0.9f0,
-            0.01f0,
+            _DOCRIME_DEFAULT_MAXIMUM_CORRELATION,
+            _DOCRIME_DEFAULT_MINIMUM_PIVOT_RATIO,
         )
         plan = DocrimeClosedLoopInteractionMatrixPlan(
             configuration.measurement_count,
