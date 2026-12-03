@@ -550,6 +550,93 @@ end
     @test status == [1]
 end
 
+# Run the other detector exactly when the first one publishes an invalid pixel.
+# This makes overlapping publication deterministic without relying on thread timing.
+struct InterleavedDetectorOutput{F} <: AbstractMatrix{Float32}
+    pixels::Matrix{Float32}
+    on_first_invalid::F
+end
+Base.size(out::InterleavedDetectorOutput) = size(out.pixels)
+Base.IndexStyle(::Type{<:InterleavedDetectorOutput}) = IndexLinear()
+Base.getindex(out::InterleavedDetectorOutput, i::Int) = out.pixels[i]
+function Base.setindex!(out::InterleavedDetectorOutput, value, i::Int)
+    out.pixels[i] = value
+    if i == 1 && isnan(value)
+        out.on_first_invalid()
+    end
+    return value
+end
+
+function detector_sample(sequence, kind)
+    return (image=SampleMetadata(sequence; terminal=true, chopped_image_kind=kind,
+        exposure_duration_nanoseconds=10,
+        acquisition_identity=SampleAcquisitionIdentity(ntuple(UInt8, 16), 1, sequence)),)
+end
+
+@testset "two chopped detectors share a plan and publish independently" begin
+    cfg = ChoppedDetectorDifferenceF32Configuration(image_size=(2, 2), input_schema="test.detector/1")
+    a = prepare_algorithm(ChoppedDetectorDifferenceF32, cfg)
+    b = FilterGraphAlgorithms.PreparedAlgorithm(ChoppedDetectorDifferenceF32, a.plan,
+        prepare_algorithm(ChoppedDetectorDifferenceF32, cfg).workspace, a.formats)
+    @test a.plan === b.plan
+    a_pixels, b_pixels = zeros(Float32, 2, 2), zeros(Float32, 2, 2)
+    a_status, b_status = UInt8[99], UInt8[99]
+    a_first, b_first = detector_sample(1, ChoppedImageFringed), detector_sample(8, ChoppedImageUnfringed)
+    a_next, b_next = detector_sample(2, ChoppedImageUnfringed), detector_sample(9, ChoppedImageFringed)
+    @test process!(a_pixels, a_status, a, Float32[NaN 8; NaN 6], a_first).complete
+    @test process!(b_pixels, b_status, b, Float32[1 2; 3 4], b_first).complete
+    @test all(isnan, a_pixels) && all(isnan, b_pixels)
+    @test only(a_status) == only(b_status) == UInt8(ChoppedImagePriming)
+
+    b_image = Float32[5 8; 12 14]
+    b_published = Ref(false)
+    a_output = InterleavedDetectorOutput(a_pixels, () -> begin
+        result = process!(b_pixels, b_status, b, b_image, b_next)
+        b_published[] = result.complete && sample_acquisition_identity(result.metadata) == sample_acquisition_identity(b_next.image)
+    end)
+    a_image = ones(Float32, 2, 2)
+    result = process!(a_output, a_status, a, a_image, a_next)
+    @test result.complete && sample_acquisition_identity(result.metadata) == sample_acquisition_identity(a_next.image)
+    @test b_published[]
+    @test only(a_status) == only(b_status) == UInt8(ChoppedImageComplete)
+    @test isequal(a_pixels, Float32[NaN 7; NaN 5])
+    @test b_pixels == Float32[4 6; 9 10]
+    @test process!(b_pixels, b_status, b, b_image, b_next) === ChoppedImageSequenceInvalid
+    reset!(a)
+    @test process!(b_pixels, b_status, b, a_image, detector_sample(10, ChoppedImageUnfringed)).complete
+    @test only(b_status) == UInt8(ChoppedImageComplete)
+    @test b_pixels == b_image .- a_image
+
+    first = detector_sample(20, ChoppedImageFringed)
+    second = detector_sample(21, ChoppedImageUnfringed)
+    for _ in 1:2
+        reset!(a)
+        @test chopped_checked_allocation_bytes((a_pixels, a_status), a, (b_image,), first) == 0
+        @test chopped_checked_allocation_bytes((a_pixels, a_status), a, (a_image,), second) == 0
+        @test chopped_checked_allocation_bytes((a_pixels, a_status), a, (a_image,), second) == 0
+    end
+end
+
+@testset "chopped detector publishes to a strided image in place" begin
+    prepared = prepare_algorithm(ChoppedDetectorDifferenceF32,
+        ChoppedDetectorDifferenceF32Configuration(image_size=(2, 2), input_schema="test.detector/1"))
+    storage = fill(-99f0, 4, 4)
+    image = @view storage[1:2:4, 2:2:4]
+    status = UInt8[99]
+    image .= Float32[1 4; 6 2]
+    process!(image, status, prepared, image, detector_sample(1, ChoppedImageUnfringed))
+    @test all(isnan, image)
+    image .= Float32[7 NaN; 5 3]
+    second = detector_sample(2, ChoppedImageFringed)
+    retained = reshape(prepared.workspace.staged_difference, 2, 2)
+    @test_throws ArgumentError process!(retained, status, prepared, image, second)
+    @test_throws ArgumentError process!(image, status, prepared, retained, second)
+    @test process!(image, status, prepared, image, second).complete
+    @test only(status) == UInt8(ChoppedImageComplete)
+    @test isequal(image, Float32[6 NaN; -1 1])
+    @test count(==(-99f0), storage) == 12
+end
+
 @testset "acquisition-aware chopped continuity stages real exposures" begin
     prepared = prepare_algorithm(ChoppedImageDifferenceF32,
         ChoppedImageDifferenceF32Configuration(pixel_count=2, trigger_high_is_fringed=true,

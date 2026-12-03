@@ -25,6 +25,7 @@ const TEST_FILES = (
         "leaky_integrator_properties.jl",
         "lowpass_design.jl",
         "pixel_validity.jl",
+        "chopped_image_difference.jl",
         "scc_reconstructor_preparation.jl",
         "thin_plate_vdm_completion.jl",
         "pdm_command.jl",

@@ -95,10 +95,10 @@ ChoppedImageDifferencePlan(
 """
     ChoppedImageDifferenceWorkspace(plan)
 
-Own the committed preceding chopped image, its candidate replacement, and
-fixed output staging for one Node. Processing never changes committed history.
-[`commit!`](@ref) advances the retained image after this Algorithm succeeds;
-[`discard!`](@ref) abandons the candidate after its rejection or abort.
+Own one Node's preceding image, candidate replacement, staged difference and
+per-pixel validity. Separate Workspaces can share the same Plan.
+[`commit!`](@ref) advances this Workspace's retained image after success.
+[`discard!`](@ref) abandons the candidate after rejection or abort.
 """
 mutable struct ChoppedImageDifferenceWorkspace{T<:AbstractFloat}
     committed_primed::Bool
@@ -267,49 +267,36 @@ function _chopped_aliases_workspace(
            Base.mightalias(values, workspace.staged_validity)
 end
 
-function _check_chopped_image_storage(
-    difference::AbstractVector,
-    output_validity::AbstractVector,
-    pair_status::AbstractVector,
-    workspace::ChoppedImageDifferenceWorkspace,
-    plan::ChoppedImageDifferencePlan,
-    image::AbstractVector,
-    input_validity::AbstractVector,
-)
-    Base.require_one_based_indexing(
-        difference,
-        output_validity,
-        pair_status,
-        image,
-        input_validity,
-    )
+function _check_chopped_image_storage(difference, output_validity, pair_status, workspace,
+        plan, image, input_validity)
+    Base.require_one_based_indexing(difference, pair_status, image)
     expected = plan.pixel_count
     length(image) == expected ||
         throw(DimensionMismatch("chopped image extent is invalid"))
-    length(input_validity) == expected ||
-        throw(DimensionMismatch("chopped-image input validity extent is invalid"))
     length(difference) == expected ||
         throw(DimensionMismatch("chopped-image difference extent is invalid"))
-    length(output_validity) == expected ||
-        throw(DimensionMismatch("chopped-image output validity extent is invalid"))
     length(pair_status) == 1 ||
         throw(DimensionMismatch("chopped-image pair-status extent is invalid"))
     _chopped_workspace_extent_is_valid(workspace, plan) ||
         throw(DimensionMismatch("chopped-image Workspace extent is invalid"))
-    (
-        Base.mightalias(difference, output_validity) ||
-        Base.mightalias(difference, pair_status) ||
-        Base.mightalias(output_validity, pair_status)
-    ) && throw(ArgumentError("chopped-image outputs must not overlap"))
-    (
-        _chopped_aliases_workspace(difference, workspace) ||
-        _chopped_aliases_workspace(output_validity, workspace) ||
-        _chopped_aliases_workspace(pair_status, workspace) ||
-        _chopped_aliases_workspace(image, workspace) ||
-        _chopped_aliases_workspace(input_validity, workspace)
-    ) && throw(
-        ArgumentError("chopped-image arrays must not alias Workspace storage"),
-    )
+    Base.mightalias(difference, pair_status) &&
+        throw(ArgumentError("chopped-image outputs must not overlap"))
+    if !isnothing(output_validity)
+        Base.require_one_based_indexing(output_validity, input_validity)
+        length(input_validity) == expected ||
+            throw(DimensionMismatch("chopped-image input validity extent is invalid"))
+        length(output_validity) == expected ||
+            throw(DimensionMismatch("chopped-image output validity extent is invalid"))
+        (Base.mightalias(difference, output_validity) || Base.mightalias(output_validity, pair_status)) &&
+            throw(ArgumentError("chopped-image outputs must not overlap"))
+        (_chopped_aliases_workspace(output_validity, workspace) ||
+         _chopped_aliases_workspace(input_validity, workspace)) &&
+            throw(ArgumentError("chopped-image arrays must not alias Workspace storage"))
+    end
+    (_chopped_aliases_workspace(difference, workspace) ||
+     _chopped_aliases_workspace(pair_status, workspace) ||
+     _chopped_aliases_workspace(image, workspace)) &&
+        throw(ArgumentError("chopped-image arrays must not alias Workspace storage"))
     return nothing
 end
 
@@ -326,9 +313,13 @@ end
     return iszero(magnitude) | ((magnitude >= 0x0c000000) & (magnitude < 0x7f000000))
 end
 
+# The full detector has no upstream validity port. Finiteness still applies.
+@inline _chopped_input_valid(::Nothing, index) = true
+@inline _chopped_input_valid(mask::AbstractVector{Bool}, index) = mask[index]
+
 function _stage_chopped_pair!(workspace, image, input_validity, current_is_fringed, indices)
     @inbounds for index in indices
-        current_valid = input_validity[index] && isfinite(image[index])
+        current_valid = _chopped_input_valid(input_validity, index) && isfinite(image[index])
         valid = current_valid && workspace.committed_validity[index]
         if valid
             fringed = current_is_fringed ? image[index] : workspace.committed_image[index]
@@ -350,7 +341,7 @@ function _stage_chopped_candidate!(workspace, image, input_validity, indices)
         value = image[index]
         workspace.candidate_image[index] = value
         workspace.candidate_validity[index] =
-            input_validity[index] && isfinite(value)
+            _chopped_input_valid(input_validity, index) && isfinite(value)
     end
     return nothing
 end
@@ -367,8 +358,8 @@ end
 
 function _stage_chopped_pair!(
     workspace::ChoppedImageDifferenceWorkspace,
-    image::AbstractVector,
-    input_validity::AbstractVector{Bool},
+    image::AbstractArray,
+    input_validity,
     current_is_fringed::Bool,
 )
     indices = eachindex(workspace.staged_difference)
@@ -452,6 +443,25 @@ function process!(
     trigger_high::Bool;
     adjacent::Bool=true,
 ) where {T<:AbstractFloat}
+    return _process_chopped_pair!(difference, output_validity, pair_status, workspace, plan,
+        image, input_validity, trigger_high, adjacent, nothing)
+end
+
+function _publish_chopped_pixels!(difference, output_validity, workspace)
+    copyto!(difference, workspace.staged_difference)
+    copyto!(output_validity, workspace.staged_validity)
+    return nothing
+end
+
+function _publish_chopped_pixels!(difference::AbstractMatrix, ::Nothing, workspace)
+    @inbounds for i in eachindex(workspace.staged_difference)
+        difference[i] = workspace.staged_validity[i] ? workspace.staged_difference[i] : NaN32
+    end
+    return nothing
+end
+
+function _process_chopped_pair!(difference, output_validity, pair_status, workspace,
+        plan, image, input_validity, trigger_high, adjacent, image_sample)
     _check_chopped_image_storage(
         difference,
         output_validity,
@@ -474,7 +484,7 @@ function process!(
     if complete
         _stage_chopped_pair!(workspace, image, input_validity, current_is_fringed)
     else
-        fill!(workspace.staged_difference, zero(T))
+        fill!(workspace.staged_difference, zero(eltype(image)))
         fill!(workspace.staged_validity, false)
         _stage_chopped_candidate!(workspace, image, input_validity, eachindex(workspace.staged_difference))
     end
@@ -482,8 +492,17 @@ function process!(
     workspace.candidate_primed = true
     workspace.candidate_identity = nothing
     workspace.candidate_duration = UInt64(0)
-    copyto!(difference, workspace.staged_difference)
-    copyto!(output_validity, workspace.staged_validity)
+    if !isnothing(image_sample) && plan.require_acquisition_identity
+        workspace.candidate_identity = sample_acquisition_identity(image_sample)
+        workspace.candidate_duration = sample_exposure_duration_nanoseconds(image_sample)
+        if sample_chopped_image_kind(image_sample) == ChoppedImageMixed || image_sample.corrupted
+            workspace.candidate_primed = false
+            fill!(workspace.staged_difference, zero(eltype(image)))
+            fill!(workspace.staged_validity, false)
+            complete = false
+        end
+    end
+    _publish_chopped_pixels!(difference, output_validity, workspace)
     pair_status[1] = UInt8(
         complete ? ChoppedImageComplete : ChoppedImagePriming,
     )
@@ -616,21 +635,8 @@ function _process_chopped_image!(
     admission = _chopped_image_admission(plan, workspace, image_sample)
     admission isa ChoppedImageDifferenceFailure && return admission
     (; adjacent, trigger_high) = admission
-    process!(
-        difference, output_validity, pair_status, workspace, plan, image,
-        input_validity, trigger_high; adjacent,
-    )
-    if plan.require_acquisition_identity
-        workspace.candidate_identity = sample_acquisition_identity(image_sample)
-        workspace.candidate_duration = sample_exposure_duration_nanoseconds(image_sample)
-        if sample_chopped_image_kind(image_sample) == ChoppedImageMixed || image_sample.corrupted
-            workspace.candidate_primed = false
-            fill!(difference, 0f0)
-            fill!(output_validity, false)
-            pair_status[1] = UInt8(ChoppedImagePriming)
-        end
-    end
-    return nothing
+    return _process_chopped_pair!(difference, output_validity, pair_status, workspace, plan,
+        image, input_validity, trigger_high, adjacent, image_sample)
 end
 
 """
@@ -664,21 +670,15 @@ optical role, trigger, or exposure clock describes the combined image.
             throw(ArgumentError("chopped detector dimensions must be positive"))
         count = Base.checked_mul(configuration.image_size...)
         # Strict admission reads only the explicit optical classification.
-        pair = ChoppedImageDifferencePlan(Float32, count, true; require_acquisition_identity=true)
-        plan = (; pair, input_validity=trues(count), output_validity=falses(count))
-        (; plan, workspace=ChoppedImageDifferenceWorkspace(pair))
+        plan = ChoppedImageDifferencePlan(Float32, count, true; require_acquisition_identity=true)
+        (; plan, workspace=ChoppedImageDifferenceWorkspace(plan))
     end
 
     process!(plan, workspace) = begin
-        pixels = vec(difference)
         result = _process_chopped_image!(
-            pixels, plan.output_validity, pair_status, workspace, plan.pair, vec(image),
-            plan.input_validity, image_sample,
+            difference, nothing, pair_status, workspace, plan, image, nothing, image_sample,
         )
         result === nothing || return result
-        for index in eachindex(pixels, plan.output_validity)
-            plan.output_validity[index] || (pixels[index] = NaN32)
-        end
         return AlgorithmProcessComplete(SampleMetadata(
             image_sample;
             trigger_high=nothing,
