@@ -110,7 +110,7 @@ function FilterGraphs._prepare_gpu_readout_backend(graph, device::CUDA.CuDevice,
             )
             nodes = FilterGraphs._prepare_captured_validation(
                 device, nodes, graph.input_routes[3:end], node_outputs[3:end],
-                device_inputs, node_outputs; indices=3:length(node_outputs),
+                device_inputs, node_outputs, status.value,
             )
             push!(roots, nodes)
             FilterGraphs._require_captured_methods(graph.nodes[3:end], device, nodes)

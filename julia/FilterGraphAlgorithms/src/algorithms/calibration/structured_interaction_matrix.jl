@@ -197,23 +197,6 @@ discard!(workspace::StructuredInteractionMatrixWorkspace) = workspace
 
 reset!(workspace::StructuredInteractionMatrixWorkspace) = workspace
 
-@inline function _structured_result(
-    status::_AOCInteractionMatrices.StructuredInteractionMatrixStatus,
-)
-    if status === _AOCInteractionMatrices.StructuredValid
-        return nothing
-    elseif status === _AOCInteractionMatrices.StructuredNonFiniteResponse
-        return StructuredNonFiniteResponse
-    elseif status === _AOCInteractionMatrices.StructuredNonFiniteCalculation
-        return StructuredNonFiniteCalculation
-    end
-    throw(
-        ArgumentError(
-            "AdaptiveOpticsCalibration direct structured-estimation status is unsupported by the FGA integration contract: $status",
-        ),
-    )
-end
-
 @inline function _process_structured!(
     output::AbstractMatrix{T},
     workspace::StructuredInteractionMatrixWorkspace{T},
@@ -226,7 +209,7 @@ end
         plan.calibration_plan,
         responses,
     )
-    return _structured_result(status)
+    return CalibrationAdapters.process_result(status)
 end
 
 """

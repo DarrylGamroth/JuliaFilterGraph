@@ -146,22 +146,34 @@ function _can_copy_pixel_selection_runs(output::Vector{Float32}, plan, image, ru
     )
 end
 
-@inline _select_pixels!(output, plan::PixelSelectionPlan, image) =
-    _select_pixels_cartesian!(output, plan, image)
+public row_major_pixels
 
-@inline function _select_pixels_cartesian!(output, plan::PixelSelectionPlan, image)
+"""
+    row_major_pixels(image)
+
+Return a one-based read-only vector view of the image in detector row order,
+or `nothing` to use Cartesian indexing. An adapter providing such a view
+must keep its complete payload valid for the duration of processing.
+"""
+row_major_pixels(image) = nothing
+
+@inline function _gather_pixels!(output, plan, image, storage)
     @inbounds for selected in eachindex(plan.selected_rows)
         output[selected] = image[plan.selected_rows[selected], plan.selected_columns[selected]]
     end
     return nothing
 end
 
-function _copy_selected_pixel_runs!(
-    output::Ptr{Float32}, image::Ptr{Float32}, runs::Vector{UnitRange{Int}},
-)
+function _gather_pixels!(output::Vector{Float32}, plan, image, storage::AbstractVector{Float32})
+    runs = plan._row_major_runs
+    if isnothing(runs) || axes(storage, 1) != Base.OneTo(length(image)) ||
+            !_can_copy_pixel_selection_runs(output, plan, image, runs)
+        return _gather_pixels!(output, plan, image, nothing)
+    end
+    offset = 1
     for run in runs
-        unsafe_copyto!(output, image + (first(run) - 1) * sizeof(Float32), length(run))
-        output += length(run) * sizeof(Float32)
+        copyto!(output, offset, storage, first(run), length(run))
+        offset += length(run)
     end
     return nothing
 end
@@ -224,6 +236,6 @@ the prepared mask order. Selected values retain the image pixel's units.
         Base.mightalias(selected_pixels, image) && throw(
             ArgumentError("selected-pixels output must not alias the detector image"),
         )
-        _select_pixels!(selected_pixels, plan, image)
+        _gather_pixels!(selected_pixels, plan, image, row_major_pixels(image))
     end
 end

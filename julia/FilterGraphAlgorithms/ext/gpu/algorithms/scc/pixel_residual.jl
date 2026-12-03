@@ -204,6 +204,14 @@ function _prepare_capture(
     )
 end
 
+FilterGraphAlgorithms.validation_bindings(c::SccPixelResidual) =
+    (; inputs=(c.difference, c.difference_validity, c.pair_status),
+       outputs=(c.selected_residuals, c.selected_validity, c.valid_fraction), status=c.frame_status)
+
+# Each selected value is either a finite subtraction or zero on both GPU backends.
+FilterGraphAlgorithms.preserves_inputs(::SccPixelResidual) = true
+FilterGraphAlgorithms.finite_output(::SccPixelResidual, ::Val{1}) = true
+
 preflight(::SccPixelResidual) = nothing
 
 function enqueue!(captured::SccPixelResidual)

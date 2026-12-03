@@ -6,7 +6,8 @@ include("pdm_command_policies.jl")
                    dither_seed=nothing)
 
 Prepare physical-deformable-mirror (PDM) range and optional per-tick slew
-conditioning. Slew limits apply independently to each actuator.
+conditioning. Each actuator moves as close to its target as the configured
+slew limit and command representation allow.
 Set the legacy quantization keywords to `nothing` or omit them. The legacy
 `dither_seed` keyword is accepted for compatibility and has no effect. Configure
 DAC quantization and dither in the device driver.
@@ -53,9 +54,9 @@ function PdmCommandPlan(
     all(isfinite, lower) && all(isfinite, upper) &&
         (isnothing(slew) || all(isfinite, slew)) ||
         throw(ArgumentError("PDM command configuration must be finite"))
-    all(index -> lower[index] <= upper[index], eachindex(lower, upper)) ||
+    all(index -> _pdm_order(lower[index]) <= _pdm_order(upper[index]), eachindex(lower, upper)) ||
         throw(ArgumentError("PDM lower limits must not exceed upper limits"))
-    isnothing(slew) || all(limit -> limit >= zero(T), slew) ||
+    isnothing(slew) || all(limit -> _pdm_order(limit) >= 0, slew) ||
         throw(ArgumentError("PDM slew limits must be nonnegative"))
 
     return PdmCommandPlan{T}(lower, upper, slew, _pdm_slew_policy(slew))
@@ -88,7 +89,8 @@ function PdmCommandWorkspace(
         value = initial[index]
         isfinite(value) ||
             throw(ArgumentError("initial PDM command must be finite"))
-        plan.lower_limits[index] <= value <= plan.upper_limits[index] || throw(
+        _pdm_order(plan.lower_limits[index]) <= _pdm_order(value) <=
+            _pdm_order(plan.upper_limits[index]) || throw(
             ArgumentError("initial PDM command violates actuator limits"),
         )
     end
@@ -143,14 +145,26 @@ end
 @doc "Stroke or slew conditioning produced a non-finite command or feedback." PdmCommandNonFiniteOutput
 
 @inline function _move_toward(current::T, target::T, limit::T) where {T}
-    if target > current
-        limited = current + limit
-        return !isfinite(limited) || limited >= target ? target : limited
-    elseif target < current
-        limited = current - limit
-        return !isfinite(limited) || limited <= target ? target : limited
+    iszero(limit) && return current
+    increasing = target > current
+    increasing || target < current || return current
+    step = increasing ? limit : -limit
+    limited = current + step
+    # If the rounded sum passes the representable target, the exact sum is
+    # at least as far as the target. This also handles overflow.
+    (increasing ? limited > target : limited < target) && return target
+
+    # In FastTwoSum, subtracting the larger-magnitude addend from the finite
+    # rounded sum is exact. Compare the recovered and original smaller addends
+    # to tell whether the rounded bound crossed the exact bound.
+    larger, smaller = abs(current) >= limit ? (current, step) : (step, current)
+    rounded_smaller = limited - larger
+    if increasing
+        rounded_smaller > smaller && return prevfloat(limited)
+    else
+        rounded_smaller < smaller && return nextfloat(limited)
     end
-    return current
+    return limited == target ? target : limited
 end
 
 function process!(
@@ -198,12 +212,12 @@ function _process_pdm_command!(
 
     return _process_pdm_command!(
         demanded, constraint_feedback, workspace, plan, requested,
-        plan.slew, Val(CheckInput), check_output,
+        _pdm_cpu_slew(plan.slew), Val(CheckInput), check_output,
     )
 end
 
 _pdm_slew_limit(::NoSlew, plan, index) = zero(eltype(plan.lower_limits))
-_pdm_slew_limit(::IndependentSlew, plan, index) =
+_pdm_slew_limit(::Union{IndependentSlew,_FlushedSlew}, plan, index) =
     (plan.slew_limits::Vector)[index]
 
 function _process_pdm_command!(
@@ -247,7 +261,8 @@ function _process_pdm_command!(
         workspace.candidate_demanded,
         workspace.candidate_constraint_feedback,
     )
-        safe_target = clamp(
+        safe_target = _pdm_clamp(
+            slew,
             requested[index],
             plan.lower_limits[index],
             plan.upper_limits[index],
@@ -259,7 +274,7 @@ function _process_pdm_command!(
         isfinite(current) || return PdmCommandNonFiniteOutput
         workspace.candidate_current[index] = current
 
-        value = clamp(current, plan.lower_limits[index], plan.upper_limits[index])
+        value = _pdm_clamp(slew, current, plan.lower_limits[index], plan.upper_limits[index])
         feedback = requested[index] - value
         isfinite(value) && isfinite(feedback) ||
             return PdmCommandNonFiniteOutput

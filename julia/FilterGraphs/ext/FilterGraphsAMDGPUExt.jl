@@ -243,9 +243,9 @@ include("captured_composition.jl")
 include("captured_scc_pixels.jl")
 
 function FG._prepare_captured_validation(
-    ::AMDGPU.HIPDevice, nodes, routes, outputs, device_inputs, node_outputs,
+    ::AMDGPU.HIPDevice, nodes, routes, outputs, device_inputs, node_outputs, frame_status,
 )
-    return _reuse_scc_residual_validation(nodes, eachindex(nodes), routes, outputs, device_inputs, node_outputs)
+    return FG._reuse_captured_validation(nodes, routes, outputs, device_inputs, node_outputs; frame_status)
 end
 
 FG._prepare_captured_fusion(::AMDGPU.HIPDevice, nodes, routes) =

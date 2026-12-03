@@ -1,7 +1,7 @@
 name = "FilterGraphPipeWire"
 uuid = "0366a544-13dd-48a3-a3d6-bd2ba4547294"
 authors = ["Darryl Gamroth <dgamroth@rubus.ca>"]
-version = "0.5.16"
+version = "0.5.17"
 
 [deps]
 Libdl = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
@@ -14,7 +14,7 @@ UnsafeArrays = "c4a57d5a-5b31-53a6-b365-19f8c011fbd6"
 [compat]
 Libdl = "1"
 ForwardDiff = "0.10, 1"
-FilterGraphAlgorithms = "0.13.6"
+FilterGraphAlgorithms = "0.13.7"
 FilterGraphs = "0.11"
 LinearAlgebra = "1.13"
 PipeWireAO = "0.9.7"

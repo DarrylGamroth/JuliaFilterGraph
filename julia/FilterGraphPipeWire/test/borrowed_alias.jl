@@ -67,7 +67,14 @@ end
         format = first(algorithm_formats(prepared))
         binding = fgpw.PortBinding(format, fgpw.RowMajorLayout())
         borrowed = fgpw._borrow_pointer(binding, pointer(buffer), Val(false))
+        raw = FilterGraphAlgorithms.row_major_pixels(borrowed)
+        @test Base.mightalias(raw, borrowed)
+        @test axes(raw) == (Base.OneTo(length(buffer)),)
+        @test reinterpret(UInt32, raw[36]) == bits[36]
+        @test_throws Base.CanonicalIndexError setindex!(raw, 3f0, 36)
         output = zeros(Float32, count(mask))
+        @test_throws BoundsError copyto!(output, 1, raw, typemax(Int), 2)
+        @test_throws BoundsError copyto!(output, typemax(Int), raw, 1, 2)
         @test FilterGraphAlgorithms.process!(output, prepared, borrowed) === nothing
         @test reinterpret(UInt32, output) == bits[mask]
 

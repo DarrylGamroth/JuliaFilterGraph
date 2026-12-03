@@ -179,6 +179,35 @@ end
     @test optical_gain_estimator_frame(estimate) == 0
 end
 
+@testset "an interrupted dither window cannot contribute to the next estimate" begin
+    graph = prepare_graph_text(
+        OPTICAL_GAIN_ESTIMATOR_GRAPH_TEXT;
+        algorithms=(OpticalGainDitherF32, OpticalGainEstimatorF32),
+    )
+    outputs = estimator_graph_outputs()
+    dither, estimate = optical_gain_node_workspaces(graph)
+
+    for response in Float32[0.5, 0]
+        @test process!(outputs, graph, estimator_graph_inputs(response)) isa NamedTuple
+    end
+    retained = map(copy, outputs)
+    @test process!(outputs, graph, estimator_graph_inputs(NaN32)) ===
+          OpticalGainEstimatorNonFiniteResponse
+    @test process!(outputs, graph, estimator_graph_inputs(0f0)) ===
+          OpticalGainEstimatorWindowFrameMismatch
+    @test outputs == retained
+    @test optical_gain_dither_phases(dither) == [0]
+    @test optical_gain_estimator_frame(estimate) == 2
+
+    for (frame, response) in enumerate(Float32[1.5, 0, -1.5, 0])
+        @test process!(outputs, graph, estimator_graph_inputs(response)) isa NamedTuple
+        @test only(outputs[Symbol("estimate-complete")]) == (frame == 4)
+    end
+    @test only(outputs.valid)
+    @test only(outputs[Symbol("optical-gains")]) ≈ 3f0
+    @test optical_gain_estimator_frame(estimate) == 0
+end
+
 @testset "estimator calibration replaces atomically at the Graph boundary" begin
     graph = prepare_graph_text(
         OPTICAL_GAIN_ESTIMATOR_GRAPH_TEXT;

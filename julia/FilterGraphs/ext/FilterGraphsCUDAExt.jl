@@ -11,15 +11,11 @@ function FilterGraphs._prepare_captured_aliases(
 end
 
 function FilterGraphs._prepare_captured_validation(
-    ::CUDA.CuDevice, nodes, routes, outputs, device_inputs, node_outputs;
-    indices=eachindex(nodes),
+    ::CUDA.CuDevice, nodes, routes, outputs, device_inputs, node_outputs, frame_status,
 )
     refined = FilterGraphs._reuse_captured_validation(
-        nodes, routes, outputs, device_inputs, node_outputs,
+        nodes, routes, outputs, device_inputs, node_outputs; frame_status,
     )
-    # SCC residual is ineligible for either CUDA fork branch. An adjacent
-    # reconstruction therefore runs after it and uses the same status storage.
-    refined = _reuse_scc_residual_validation(refined, indices, routes, outputs, device_inputs, node_outputs)
     return _reuse_captured_bounds(refined, routes, outputs, device_inputs, node_outputs)
 end
 

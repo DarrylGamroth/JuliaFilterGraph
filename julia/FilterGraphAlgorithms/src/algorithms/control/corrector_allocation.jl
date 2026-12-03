@@ -37,7 +37,7 @@ function CorrectorStagePlan(P::AbstractMatrix{T}, H::AbstractMatrix{T};
     end
     conditioner = PdmCommandPlan(lower_limits, upper_limits, slew_limits)
     length(lower_limits) == n || throw(DimensionMismatch("corrector limits have invalid length"))
-    all(i -> lower_limits[i] <= zero(T) <= upper_limits[i], eachindex(lower_limits)) ||
+    all(i -> _pdm_order(lower_limits[i]) <= 0 <= _pdm_order(upper_limits[i]), eachindex(lower_limits)) ||
         throw(ArgumentError("corrector limits must contain zero"))
     return CorrectorStagePlan{T}(Matrix{T}(P), Matrix{T}(H), BiquadCascadePlan(bank, n), conditioner, Int(update_period))
 end

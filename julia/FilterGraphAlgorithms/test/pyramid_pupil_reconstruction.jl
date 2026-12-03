@@ -306,6 +306,29 @@ end
     @test checked_allocation_bytes(output_view, prepared, pixel_view) == 0
 end
 
+@testset "packed pupil reconstruction accumulates repeated destination indices" begin
+    matrix = zeros(Float32, 128, 2048)
+    matrix[1, 1] = 1f0
+    matrix[2, 1] = 2f0
+    prepared = prepared_matrix(matrix)
+    @test prepared.plan.execution isa FilterGraphAlgorithms._PackedReconstructorRows{Float32}
+    pixels = ones(Float32, 4, 512)
+    indices = [1; 1:127]
+    output = view(zeros(Float32, 127), indices)
+    reference = view(zeros(Float32, 127), indices)
+    @test dense_reference!(reference, matrix, pixels) === nothing
+    @test process!(output, prepared, pixels) === nothing
+    @test reference[1] == 3f0
+    @test output == reference
+
+    storage = Float32[29]
+    zero_stride = view(storage, Base.StepRangeLen(1, 0, 128))
+    @test zero_stride isa StridedVector && stride(zero_stride, 1) == 0
+    @test_throws ArgumentError dense_reference!(zero_stride, matrix, pixels)
+    @test_throws ArgumentError process!(zero_stride, prepared, pixels)
+    @test storage == Float32[29]
+end
+
 @testset "pupil row classification uses stored coefficient bits" begin
     matrix = zeros(Float32, 128, 2048)
     matrix[5, 1] = 1f0

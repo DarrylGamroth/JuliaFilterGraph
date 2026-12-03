@@ -630,6 +630,7 @@ function prepare_captured_graph(
         try
             nodes = _prepare_captured_validation(
                 device, nodes, graph.input_routes, node_outputs, device_inputs, node_outputs,
+                frame_status.value,
             )
             unfused_nodes = nodes
             nodes = _prepare_captured_fusion(device, nodes, graph.input_routes)

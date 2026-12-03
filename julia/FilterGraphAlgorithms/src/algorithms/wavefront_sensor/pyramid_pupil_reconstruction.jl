@@ -73,17 +73,20 @@ function _multiply_pyramid_pupil_reconstructor!(
     reconstructed::AbstractVector,
     workspace,
     plan,
-    ::Union{Nothing,_RowMajorPupilReconstruction},
+    ::Union{Nothing,_PackedReconstructorRows,_RowMajorPupilReconstruction},
     safe,
 )
     return _multiply_dense_reconstructor!(reconstructed, workspace, plan)
 end
 
+# Indexed destinations can repeat a storage location. The packed scatter
+# requires a strided vector with a nonzero stride.
 function _multiply_pyramid_pupil_reconstructor!(
-    reconstructed, workspace, plan, execution::_PackedReconstructorRows, safe,
+    reconstructed::StridedVector{Float32}, workspace, plan,
+    execution::_PackedReconstructorRows{Float32}, safe,
 )
     scratch = workspace.packed_output
-    _use_packed_rows(safe) ||
+    (_use_packed_rows(safe) && !iszero(stride(reconstructed, 1))) ||
         return _multiply_dense_reconstructor!(reconstructed, workspace, plan)
     return _multiply_packed_rows!(reconstructed, execution.active_rows, execution.coefficients, workspace.ordered_input, scratch)
 end

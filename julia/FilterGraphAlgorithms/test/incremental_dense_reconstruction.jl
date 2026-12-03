@@ -106,7 +106,7 @@ end
     }
 
     reconstructed = Float64[71, 72]
-    first = FilterGraphAlgorithms._process_incremental_dense_reconstruction!(
+    first = FilterGraphAlgorithms.process_incremental_dense_reconstruction!(
         reconstructed,
         workspace,
         plan,
@@ -119,7 +119,7 @@ end
     result = @inferred Union{
         AlgorithmProcessResult,
         IncrementalDenseReconstructionFailure,
-    } FilterGraphAlgorithms._process_incremental_dense_reconstruction!(
+    } FilterGraphAlgorithms.process_incremental_dense_reconstruction!(
         reconstructed,
         workspace,
         plan,
@@ -420,14 +420,14 @@ end
         plan = DenseReconstructorPlan(reshape(T[-maximum, maximum], 1, 2))
         workspace = IncrementalDenseReconstructionWorkspace(plan)
         output = T[71]
-        status = FilterGraphAlgorithms._process_incremental_dense_reconstruction!(
+        status = FilterGraphAlgorithms.process_incremental_dense_reconstruction!(
             output, workspace, plan, T[1, 2], UInt32[0, 1], UInt32[2],
             SampleMetadata(80, 0; terminal=true))
         @test status isa AlgorithmProcessResult && status.complete
         @test output == T[maximum]
         commit!(workspace)
         @test !workspace.active && all(iszero, workspace.candidate_reconstructed)
-        status = FilterGraphAlgorithms._process_incremental_dense_reconstruction!(
+        status = FilterGraphAlgorithms.process_incremental_dense_reconstruction!(
             output, workspace, plan, T[2, 1], UInt32[1, 0], UInt32[2],
             SampleMetadata(81, 0; terminal=true))
         @test status === IncrementalDenseReconstructionNonFiniteOutput

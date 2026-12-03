@@ -181,13 +181,19 @@ end
 
 reset!(captured::DenseVectorReconstruction) = captured
 
-function _without_dense_input_scan(c::DenseVectorReconstruction)
+FilterGraphAlgorithms.validation_bindings(c::DenseVectorReconstruction) =
+    (; inputs=(c.input,), outputs=(c.output,), status=c.frame_status)
+
+FilterGraphAlgorithms.preserves_inputs(::DenseVectorReconstruction) = true
+
+# CUDA qualifies using the validated dense output as a proof for later nodes.
+FilterGraphAlgorithms.finite_output(c::DenseVectorReconstruction, ::Val{1}) =
+    _supports_validation_reuse(KernelAbstractions.get_backend(c.frame_status))
+
+function FilterGraphAlgorithms.prepare_validation(c::DenseVectorReconstruction, proofs::Tuple{Bool})
+    only(proofs) || return c
     return DenseVectorReconstruction(
         _FiniteInput(), c.reconstruct, c.validate_output!, c.output, c.frame_status,
         c.reconstructor, c.input, c.input_failure, c.output_failure,
     )
 end
-
-# The retained output validator gates publication even when GEMV can overflow.
-_dense_output_is_finite(c::DenseVectorReconstruction) =
-    _supports_validation_reuse(KernelAbstractions.get_backend(c.frame_status))

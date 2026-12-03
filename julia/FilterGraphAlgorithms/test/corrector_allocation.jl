@@ -65,6 +65,33 @@ end
     end
 end
 
+@testset "Corrector slew preserves stored subnormals with flushing enabled" begin
+    original = get_zero_subnormals()
+    try
+        if set_zero_subnormals(true)
+            for (T, U) in ((Float32, UInt32), (Float64, UInt64))
+                limit = floatmin(T)
+                target = prevfloat(2limit)
+                projection = ones(T, 1, 1)
+                plan = CorrectorAllocationPlan([stage(projection, projection; slew=limit)])
+                workspace = CorrectorAllocationWorkspace(plan)
+                commands, feedback = zeros(T, 1), zeros(T, 1)
+                for (request, expected) in ((target, limit), (target, target),
+                    (zero(T), prevfloat(limit)))
+                    @test tick!(commands, feedback, workspace, plan, T[request]) === nothing
+                    @test reinterpret(U, only(commands)) == reinterpret(U, expected)
+                end
+                @test_throws ArgumentError CorrectorStagePlan(projection, projection;
+                    lower_limits=T[nextfloat(zero(T))], upper_limits=T[1])
+            end
+        else
+            @test_skip "Subnormal flushing is unavailable on this host"
+        end
+    finally
+        set_zero_subnormals(original)
+    end
+end
+
 @testset "Explicit base-rate filtering before slower updates" begin
     p=CorrectorAllocationPlan([stage(ones(1,1),ones(1,1);limit=10,period=2,coefficients=identitybank(Float64,0.5,0.5))])
     w=CorrectorAllocationWorkspace(p);out=zeros(1);fb=zeros(1)

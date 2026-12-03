@@ -244,6 +244,32 @@ function run_gpi2_vector_capture_tests(device, to_device, device_zeros, synchron
         @test Array(c.committed_current) == sample
     end
 
+    @testset "Physical DM capture bounds the representable step" begin
+        quantum, tiny, bound = eps(Float32), nextfloat(0f0), floatmax(Float32)
+        for n in (10, 513)
+            initial = zeros(Float32, n)
+            initial[1:10] .= Float32[1, -1, 1, -1, -tiny, tiny, -0.0, 0.0, -bound, bound / 2]
+            limits = zeros(Float32, n)
+            limits[1:10] .= Float32[5quantum / 8, 5quantum / 8, 13quantum / 8, 13quantum / 8,
+                1, 1, 0, 0, bound, bound]
+            requested = zeros(Float32, n)
+            requested[1:10] .= Float32[nextfloat(1f0), -nextfloat(1f0), nextfloat(1f0, 3),
+                -nextfloat(1f0, 3), 1, -1, 1, -1, bound, bound]
+            config = PdmCommandF32Configuration(actuator_count=n, command_limits=(-bound, bound),
+                slew_limit=limits, initial_current=initial)
+            case = fixture(prepare_algorithm(PdmCommandF32, config), (n, n), (n,))
+            for tick in 1:3
+                @test step!(case, (requested,)) === nothing
+                progress = nextfloat(1f0, tick)
+                crossing = tick == 1 ? prevfloat(1f0) : 1f0
+                expected = Float32[1, -1, progress, -progress, crossing, -crossing, -0.0, 0.0,
+                    tick == 1 ? 0f0 : bound, bound]
+                @test isequal(Array(case.outputs[1])[1:10], expected)
+                @test isequal(Array(case.captured.committed_current)[1:10], expected)
+            end
+        end
+    end
+
     @testset "vector validation reuses only qualified finite input proofs (extent=$n)" for n in (256, 277)
         qualified = FilterGraphAlgorithms._supports_validation_reuse(
             KernelAbstractions.get_backend(device_zeros(Int32,1)))

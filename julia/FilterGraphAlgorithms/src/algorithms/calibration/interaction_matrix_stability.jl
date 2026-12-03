@@ -365,7 +365,7 @@ function _publish_stability_diagnostics!(
     output::InteractionMatrixStabilityDiagnostics{T},
     diagnostics::AdaptiveOpticsCalibration.Diagnostics.InteractionMatrixStabilityProduct{T},
 ) where {T<:AbstractFloat}
-    output.status = _fga_stability_status(diagnostics.status)
+    output.status = InteractionMatrixStabilityStatus(diagnostics.status)
     output.status_corrector_coordinate =
         diagnostics.status_corrector_coordinate
     output.minimum_first_window_column_norm =
@@ -379,23 +379,6 @@ function _publish_stability_diagnostics!(
     output.relative_frobenius_difference =
         diagnostics.relative_frobenius_difference
     return output
-end
-
-function _fga_stability_status(
-    status::AdaptiveOpticsCalibration.Diagnostics.StabilityStatus,
-)
-    if status === AdaptiveOpticsCalibration.Diagnostics.Stable
-        return InteractionMatrixStabilityValid
-    elseif status === AdaptiveOpticsCalibration.Diagnostics.InsufficientColumnNorm
-        return InteractionMatrixStabilityInsufficientColumnNorm
-    elseif status ===
-           AdaptiveOpticsCalibration.Diagnostics.ExcessiveRelativeColumnDifference
-        return InteractionMatrixStabilityExcessiveRelativeColumnDifference
-    elseif status ===
-           AdaptiveOpticsCalibration.Diagnostics.ExcessiveRelativeFrobeniusDifference
-        return InteractionMatrixStabilityExcessiveRelativeFrobeniusDifference
-    end
-    throw(ArgumentError("unexpected Calibration stability status"))
 end
 
 """Delegate stability arithmetic to the Calibration-owned numerical plan."""
@@ -568,7 +551,7 @@ function _process_interaction_matrix_stability!(
     )
     result isa InteractionMatrixStabilityFailure && return result
 
-    status[1] = UInt8(_fga_stability_status(result.status))
+    status[1] = UInt8(InteractionMatrixStabilityStatus(result.status))
     status_coordinate[1] = if iszero(result.status_corrector_coordinate)
         zero(UInt64)
     else

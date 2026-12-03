@@ -296,8 +296,60 @@ end
     commit!(workspace)
     @test optical_gain_estimator_frame(workspace) == 2
 
+    set_estimator_frame!(inputs, 2, schedule, Float32[-1], Float32[-0.5])
+    @test process_estimator!(outputs, workspace, plan, inputs) === nothing
+    commit!(workspace)
+    set_estimator_frame!(inputs, 3, schedule, Float32[0], Float32[0])
+    @test process_estimator!(outputs, workspace, plan, inputs) === nothing
+    @test only(outputs.estimate_complete)
+    @test only(outputs.optical_gains) ≈ 0.5f0
+
     reset!(workspace)
     @test optical_gain_estimator_frame(workspace) == 0
+end
+
+@testset "estimator waits for frame zero after a detectable interruption" begin
+    schedule = OpticalGainDitherSchedule([OpticalGainDitherMode(1f0, 4, 1)])
+    plan = OpticalGainEstimatorPlan(schedule, Float32[1])
+    workspace = OpticalGainEstimatorWorkspace(plan)
+    outputs = estimator_outputs(Float32, 1)
+    inputs = estimator_inputs(Float32, 1)
+    for (missed_frame, response, phase, completes, failure) in (
+        (2, -1f0, 2, false, OpticalGainEstimatorWindowFrameMismatch),
+        (0, NaN32, 0, false, OpticalGainEstimatorNonFiniteResponse),
+        (0, 1f0, 1, false, OpticalGainEstimatorPhaseIndexMismatch),
+        (0, 1f0, 0, true, OpticalGainEstimatorWindowCompletionMismatch),
+        (2, 1f0, 1, false, OpticalGainEstimatorWindowFrameMismatch),
+    )
+        reset!(workspace)
+        set_estimator_frame!(inputs, 0, schedule, Float32[1], Float32[1])
+        @test process_estimator!(outputs, workspace, plan, inputs) === nothing
+        commit!(workspace)
+        retained = map(copy, outputs)
+
+        set_estimator_frame!(inputs, missed_frame, schedule, Float32[1], [response])
+        inputs.phase_indices[1] = phase
+        inputs.completes_window[1] = completes
+        @test process_estimator!(outputs, workspace, plan, inputs) === failure
+        discard!(workspace)
+        @test isequal(outputs, retained)
+        @test optical_gain_estimator_frame(workspace) == 1
+
+        # A later cycle can present the same modulo frame without its frame zero.
+        set_estimator_frame!(inputs, 1, schedule, Float32[0], Float32[0])
+        @test process_estimator!(outputs, workspace, plan, inputs) ===
+              OpticalGainEstimatorWindowFrameMismatch
+        @test isequal(outputs, retained)
+
+        for (frame, command) in enumerate(Float32[1, 0, -1, 0])
+            set_estimator_frame!(inputs, frame - 1, schedule, [command], [3 * command])
+            @test process_estimator!(outputs, workspace, plan, inputs) === nothing
+            commit!(workspace)
+            @test only(outputs.estimate_complete) == (frame == 4)
+        end
+        @test only(outputs.valid)
+        @test only(outputs.optical_gains) ≈ 3f0
+    end
 end
 
 @testset "estimator rejects synchronization and numerical failures atomically" begin

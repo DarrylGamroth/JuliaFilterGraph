@@ -295,6 +295,20 @@ end
         plan,
         wrong_fixed,
     )
+
+    overflow = VdmCompletionCalibration(
+        fixed_partition,
+        [0.0 0.0; 1.0 0.0; 0.0 1.0; 3.0 0.0],
+        [floatmax(Float64)],
+    )
+    fill!(fixed_output.extrapolated_from_controlled, 7.0)
+    fill!(fixed_output.full_vdm_offset, 8.0)
+    fixed_output.diagnostics = VdmCompletionDiagnostics(1.0, 2.0, 3.0)
+    saved_diagnostics = fixed_output.diagnostics
+    @test_throws ArgumentError process!(fixed_output, fixed_workspace, plan, overflow)
+    @test fixed_output.extrapolated_from_controlled == fill(7.0, 1, 2)
+    @test fixed_output.full_vdm_offset == fill(8.0, 4)
+    @test fixed_output.diagnostics === saved_diagnostics
 end
 
 @testset "VDM completion public API exports" begin
