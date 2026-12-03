@@ -133,7 +133,7 @@ end
 
 function _validate_failure_type(declaration::Type{<:AbstractAlgorithmDeclaration})
     failure_type = algorithm_failure_type(declaration)
-    failure_type === Union{} || (failure_type isa DataType && failure_type <: Enum) ||
+    failure_type === Union{} || (failure_type isa Type && isconcretetype(failure_type) && failure_type <: Enum) ||
         throw(ArgumentError("algorithm failure must be a concrete Enum type"))
     return failure_type
 end

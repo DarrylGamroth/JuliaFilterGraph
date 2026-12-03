@@ -39,6 +39,7 @@ end
     prepare(configuration) = TestGatePlan(configuration.extent)
 
     process!(plan) = begin
+        isnan(input[1]) && return TestMetadataMissing
         input[1] < 0.0f0 && return TestGateRejected
         copyto!(output, input)
         return nothing
@@ -61,6 +62,9 @@ end
     prepare(configuration) = TestGatePlan(configuration.extent)
     process!(plan) = nothing
 end
+
+struct AbstractFailureNode <: AbstractAlgorithmDeclaration end
+FilterGraphAlgorithms.algorithm_failure_type(::Type{AbstractFailureNode}) = Enum{UInt8}
 
 @algorithm ConditionalGateF32 begin
     label = "conditional-gate-f32"
@@ -299,6 +303,9 @@ end
         InvalidFailureF32,
         InvalidFailureF32Configuration(extent=3),
     )
+
+    @test_throws ArgumentError FilterGraphAlgorithms._validate_failure_type(AbstractFailureNode)
+    @test_throws ArgumentError process!(output, prepared, fill(NaN32, 3))
 
     metadata_echo = prepare_algorithm(
         MetadataEchoF32,

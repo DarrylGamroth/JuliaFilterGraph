@@ -551,6 +551,8 @@ function _solve_thin_plate_completion(
                 support_weights[target, support] * fixed_values[fixed]
         end
     end
+    all(isfinite, full_offset) ||
+        throw(ArgumentError("thin-plate VDM completion offset is non-finite"))
 
     solver_denominator = max(norm(right_hand_side), eps(T))
     solver_relative_residual =
