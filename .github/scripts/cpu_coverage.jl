@@ -12,6 +12,10 @@ const TEST_FILES = (
         "ka_cpu.jl",
         "exposure_mean.jl",
         "dense_vector_reconstruction.jl",
+        "incremental_dense_reconstruction.jl",
+        "process_result.jl",
+        "optical_gain_estimator.jl",
+        "docrime_interaction_matrix.jl",
         "ml_llowfs.jl",
         "pyramid_pupil_reconstruction.jl",
         "pyramid_row_reconstruction.jl",
@@ -26,6 +30,7 @@ const TEST_FILES = (
         "pdm_command.jl",
     ),
     FilterGraphs=(
+        "captured_validation.jl",
         "cpu_loans.jl",
         "chopped_pixel_controller.jl",
         "cred2_fits_replay.jl",
