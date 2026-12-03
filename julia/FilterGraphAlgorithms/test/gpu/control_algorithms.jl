@@ -137,6 +137,23 @@ function run_control_algorithm_tests(device, to_device, device_zeros, synchroniz
             reset!(allocation.adapter)
             @test check(allocation, Float32[0.2]) === nothing
 
+            slew = capture(prepare_algorithm(CorrectorAllocationF32,
+                CorrectorAllocationF32Configuration(
+                    controller_command_count=1, stage_command_counts=[1], update_periods=[1],
+                    command_projection=Float32[1], realization_projection=Float32[1],
+                    section_count=1, initial_coefficients=nothing,
+                    command_limits=(Float32[-2], Float32[2]), slew_limits=Float32[1],
+                    command_schema="test.allocated-command/1")))
+            for direction in (1f0, -1f0)
+                reset!(slew.cpu)
+                reset!(slew.adapter)
+                @test check(slew, Float32[direction * prevfloat(1f0)]) === nothing
+                @test check(slew, Float32[direction * 2f0]) === nothing
+                @test only(Array(slew.outputs[1])) == direction * prevfloat(2f0)
+                @test check(slew, Float32[direction * 2f0]) === nothing
+                @test only(Array(slew.outputs[1])) == direction * 2f0
+            end
+
             fixture = TOML.parsefile(joinpath(@__DIR__, "..", "data", "algorithms",
                 "pseudo_open_loop_reconstruction.toml"))["cases"][1]
             pseudo = capture(prepare_algorithm(PseudoOpenLoopReconstructionF32,

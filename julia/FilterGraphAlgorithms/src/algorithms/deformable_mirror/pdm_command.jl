@@ -6,7 +6,8 @@ include("pdm_command_policies.jl")
                    dither_seed=nothing)
 
 Prepare physical-deformable-mirror (PDM) range and optional per-tick slew
-conditioning. Slew limits apply independently to each actuator.
+conditioning. Each actuator moves as close to its target as the configured
+slew limit and command representation allow.
 Set the legacy quantization keywords to `nothing` or omit them. The legacy
 `dither_seed` keyword is accepted for compatibility and has no effect. Configure
 DAC quantization and dither in the device driver.
@@ -143,14 +144,26 @@ end
 @doc "Stroke or slew conditioning produced a non-finite command or feedback." PdmCommandNonFiniteOutput
 
 @inline function _move_toward(current::T, target::T, limit::T) where {T}
-    if target > current
-        limited = current + limit
-        return !isfinite(limited) || limited >= target ? target : limited
-    elseif target < current
-        limited = current - limit
-        return !isfinite(limited) || limited <= target ? target : limited
+    iszero(limit) && return current
+    increasing = target > current
+    increasing || target < current || return current
+    step = increasing ? limit : -limit
+    limited = current + step
+    # If the rounded sum passes the representable target, the exact sum is
+    # at least as far as the target. This also handles overflow.
+    (increasing ? limited > target : limited < target) && return target
+
+    # In FastTwoSum, subtracting the larger-magnitude addend from the finite
+    # rounded sum is exact. Compare the recovered and original smaller addends
+    # to tell whether the rounded bound crossed the exact bound.
+    larger, smaller = abs(current) >= limit ? (current, step) : (step, current)
+    rounded_smaller = limited - larger
+    if increasing
+        rounded_smaller > smaller && return prevfloat(limited)
+    else
+        rounded_smaller < smaller && return nextfloat(limited)
     end
-    return current
+    return limited == target ? target : limited
 end
 
 function process!(

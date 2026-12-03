@@ -201,6 +201,87 @@ end
     end
 end
 
+@testset "PDM slew bounds the representable command on every commit" begin
+    for T in (Float32, Float64)
+        unit, quantum, tiny, bound = one(T), eps(T), nextfloat(zero(T)), floatmax(T)
+        initial = T[unit, unit, -tiny, -zero(T), -bound, bound / 2]
+        limits = T[5quantum / 8, 13quantum / 8, unit, 0, bound, bound]
+        requested = T[nextfloat(unit), nextfloat(unit, 3), unit, unit, bound, bound]
+        # Mirror the same settings to cover upward and downward motion together.
+        append!(initial, -initial)
+        append!(limits, limits)
+        append!(requested, -requested)
+        plan = PdmCommandPlan(fill(-bound, length(initial)), fill(bound, length(initial)), limits)
+        workspace = PdmCommandWorkspace(plan, initial)
+        demanded, feedback = similar(initial), similar(initial)
+        for tick in 1:3
+            previous = copy(pdm_command_state(workspace))
+            @test process!(demanded, feedback, workspace, plan, requested) === nothing
+            @test pdm_command_state(workspace) == previous
+            commit!(workspace)
+            @test pdm_command_state(workspace) == demanded
+            @test feedback == requested - demanded
+            for i in eachindex(demanded)
+                value, current, target, limit = demanded[i], previous[i], requested[i], limits[i]
+                @test min(current, target) <= value <= max(current, target)
+                exact_current = Rational{BigInt}(current)
+                @test abs(Rational{BigInt}(value) - exact_current) <= Rational{BigInt}(limit)
+                if value != target
+                    further = value < target ? nextfloat(value) : prevfloat(value)
+                    @test abs(Rational{BigInt}(further) - exact_current) > Rational{BigInt}(limit)
+                end
+            end
+            @test isequal(demanded[4], initial[4])
+            @test isequal(demanded[10], initial[10])
+            @test demanded[2] == nextfloat(unit, tick)
+            @test demanded[8] == -nextfloat(unit, tick)
+        end
+    end
+end
+
+@testset "PDM slew preserves stored subnormals with flushing enabled" begin
+    original = get_zero_subnormals()
+    try
+        if set_zero_subnormals(true)
+            for (T, U) in ((Float32, UInt32), (Float64, UInt64))
+                tiny, smallest_normal, bound = nextfloat(zero(T)), floatmin(T), floatmax(T)
+                current = T[prevfloat(2smallest_normal), 0, 0, -tiny, 1, tiny, -bound,
+                    zero(T), smallest_normal]
+                limit = T[smallest_normal, tiny, smallest_normal, 1, tiny, 1, bound,
+                    smallest_normal, 0]
+                requested = T[0, smallest_normal, tiny, 1, nextfloat(one(T)), one(T), bound,
+                    tiny, tiny]
+                expected = T[prevfloat(smallest_normal), tiny, tiny, prevfloat(one(T)), 1,
+                    1, 0, -tiny, smallest_normal]
+                lower, upper = fill(-bound, length(current)), fill(bound, length(current))
+                upper[8] = -tiny
+                current[8] = -nextfloat(zero(T), 2)
+                current = [current; -current]
+                requested = [requested; -requested]
+                expected = [expected; -expected]
+                expected[length(limit) + 7] = zero(T)
+                plan = PdmCommandPlan([lower; -upper], [upper; -lower], [limit; limit])
+                workspace = PdmCommandWorkspace(plan, current)
+                demanded, feedback = similar(current), similar(current)
+                @test process!(demanded, feedback, workspace, plan, requested) === nothing
+                @test reinterpret(U, demanded) == reinterpret(U, expected)
+                commit!(workspace)
+                @test reinterpret(U, pdm_command_state(workspace)) == reinterpret(U, expected)
+                pdm_command_core_bytes(demanded, feedback, workspace, plan, requested)
+                @test pdm_command_core_bytes(demanded, feedback, workspace, plan, requested) == 0
+
+                @test_throws ArgumentError PdmCommandPlan(T[tiny], T[-tiny])
+                @test_throws ArgumentError PdmCommandPlan(T[-1], T[1], T[-tiny])
+                @test_throws ArgumentError PdmCommandWorkspace(plan, zeros(T, length(current)))
+            end
+        else
+            @test_skip "Subnormal flushing is unavailable on this host"
+        end
+    finally
+        set_zero_subnormals(original)
+    end
+end
+
 @testset "PDM plan accepts legacy disabled DAC settings and rejects grids" begin
     lower, upper, slew = [-0.5], [0.5], [0.02]
     for keywords in (NamedTuple(),
