@@ -69,7 +69,7 @@ function run_control_algorithm_tests(device, to_device, device_zeros, synchroniz
                 @test check(dither) === nothing
                 command, frame, phases, complete = dither.expected
                 response = command .* Float32[0.5, 0.25]
-                if tick == 3
+                if tick == 1
                     @test check(estimator, command, response, UInt64[typemax(UInt64)], phases, complete) ===
                         OpticalGainEstimatorWindowFrameOutOfRange
                     @test check(estimator, command, response, frame .+ UInt64(1), phases, complete) ===
@@ -87,6 +87,29 @@ function run_control_algorithm_tests(device, to_device, device_zeros, synchroniz
             @test update.expected[1] ≈ Float32[0.625, 0.4, 0.5]
             @test check(update, Float32[0.5, NaN], Float32[0.25, 0.25], Float32[0.5, 0.5],
                 zeros(Float32, 2), Bool[true, true], Bool[true]) === OpticalGainUpdateNonFiniteInput
+
+            function estimate_frame(frame, gain)
+                phases = UInt64[frame % mode.frames_per_period for mode in modes]
+                command = Float32[mode.amplitude * cospi(2 * phase / mode.frames_per_period)
+                    for (mode, phase) in zip(modes, phases)]
+                response = gain .* command .* Float32[1, 0.5]
+                return check(estimator, command, response, UInt64[frame], phases, Bool[frame == 7])
+            end
+            @test estimate_frame(3, 1f0) === OpticalGainEstimatorWindowFrameMismatch
+            @test estimate_frame(1, 3f0) === OpticalGainEstimatorWindowFrameMismatch
+            @test estimate_frame(0, NaN32) === OpticalGainEstimatorNonFiniteResponse
+            @test estimate_frame(1, 3f0) === OpticalGainEstimatorWindowFrameMismatch
+            for frame in 0:7
+                @test estimate_frame(frame, 3f0) === nothing
+                @test Array(estimator.outputs[6]) == Bool[frame == 7]
+            end
+            @test Array(estimator.outputs[3]) ≈ Float32[3, 3]
+            @test Array(estimator.outputs[5]) == Bool[true, true]
+            @test estimate_frame(0, 1f0) === nothing
+            @test check(estimator, Float32[0, 0], Float32[0, 0], UInt64[0],
+                UInt64[1, 0], Bool[false]) === OpticalGainEstimatorPhaseIndexMismatch
+            @test estimate_frame(1, 3f0) === OpticalGainEstimatorWindowFrameMismatch
+
             for case in (dither, estimator, update)
                 reset!(case.cpu)
                 reset!(case.adapter)

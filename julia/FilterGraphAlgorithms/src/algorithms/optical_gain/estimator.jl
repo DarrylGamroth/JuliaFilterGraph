@@ -57,6 +57,8 @@ optical_gain_calibration_responses(plan::OpticalGainEstimatorPlan) =
 
 Own committed and candidate synchronous quadrature history plus fixed output
 staging. One sample enters committed history when this Algorithm commits.
+An observed interruption prevents that history from contributing to another
+estimate. Accumulation resumes with a valid frame zero.
 """
 mutable struct OpticalGainEstimatorWorkspace{T<:AbstractFloat}
     committed_frame::Int
@@ -75,6 +77,7 @@ mutable struct OpticalGainEstimatorWorkspace{T<:AbstractFloat}
     staged_phase_lags::Vector{T}
     staged_valid::Vector{Bool}
     candidate_ready::Bool
+    window_interrupted::Bool
 end
 
 function OpticalGainEstimatorWorkspace(plan::OpticalGainEstimatorPlan{T}) where {T}
@@ -86,13 +89,15 @@ function OpticalGainEstimatorWorkspace(plan::OpticalGainEstimatorPlan{T}) where 
         floats...,
         falses(mode_count),
         false,
+        false,
     )
 end
 
 """
     optical_gain_estimator_frame(workspace::OpticalGainEstimatorWorkspace)
 
-Return the committed zero-based frame expected by the estimator.
+Return the zero-based next frame of the committed history. After an observed
+interruption the estimator requires frame zero to start new history.
 """
 optical_gain_estimator_frame(workspace::OpticalGainEstimatorWorkspace) =
     workspace.committed_frame
@@ -117,6 +122,7 @@ function commit!(workspace::OpticalGainEstimatorWorkspace)
         workspace.committed_response_sines
     workspace.committed_frame = workspace.candidate_frame
     workspace.candidate_ready = false
+    workspace.window_interrupted = false
     return workspace
 end
 
@@ -146,6 +152,7 @@ function reset!(workspace::OpticalGainEstimatorWorkspace{T}) where {T}
     end
     fill!(workspace.staged_valid, false)
     workspace.candidate_ready = false
+    workspace.window_interrupted = false
     return workspace
 end
 
@@ -163,7 +170,7 @@ end
 
 @doc "The supplied dither-window frame cannot be represented by `Int`."
 OpticalGainEstimatorWindowFrameOutOfRange
-@doc "The supplied dither-window frame is not the next estimator frame."
+@doc "The supplied dither-window frame cannot continue or start an estimate window."
 OpticalGainEstimatorWindowFrameMismatch
 @doc "A supplied modal phase disagrees with the prepared dither schedule."
 OpticalGainEstimatorPhaseIndexMismatch
@@ -177,6 +184,38 @@ OpticalGainEstimatorNonFiniteResponse
 OpticalGainEstimatorNonFiniteAccumulation
 @doc "Window completion produced a non-finite amplitude or phase."
 OpticalGainEstimatorNonFiniteEstimate
+
+@inline _optical_gain_estimator_period(mode::OpticalGainDitherMode) =
+    mode.frames_per_period
+@inline _optical_gain_estimator_period(period::Int) = period
+
+@inline function _optical_gain_estimator_window_admission(
+    supplied::UInt64, expected::Int, interrupted::Bool,
+    phase_indices, completes::Bool, periods, window::Int,
+)
+    supplied <= UInt64(typemax(Int)) ||
+        return OpticalGainEstimatorWindowFrameOutOfRange, interrupted
+    frame = Int(supplied)
+    frame < window || return OpticalGainEstimatorWindowFrameMismatch, interrupted
+    mismatch = !iszero(frame) && (interrupted || frame != expected)
+    # An unexpected in-range index breaks continuity, including when another
+    # field is malformed. A rejection on the expected index can still be retried.
+    interrupted |= frame != expected
+    @inbounds for i in eachindex(periods)
+        period = _optical_gain_estimator_period(periods[i])
+        if phase_indices[i] != UInt64(frame % period)
+            failure = mismatch ? OpticalGainEstimatorWindowFrameMismatch :
+                                 OpticalGainEstimatorPhaseIndexMismatch
+            return failure, interrupted
+        end
+    end
+    if completes != (frame + 1 == window)
+        failure = mismatch ? OpticalGainEstimatorWindowFrameMismatch :
+                             OpticalGainEstimatorWindowCompletionMismatch
+        return failure, interrupted
+    end
+    return (mismatch ? OpticalGainEstimatorWindowFrameMismatch : nothing), interrupted
+end
 
 @inline _optical_gain_estimator_any_alias(::AbstractArray, ::Tuple{}) = false
 
@@ -411,20 +450,15 @@ function process!(
     )
     workspace.candidate_ready = false
     supplied_frame = window_frame[1]
-    supplied_frame <= UInt64(typemax(Int)) ||
-        return OpticalGainEstimatorWindowFrameOutOfRange
-    frame = workspace.committed_frame
-    Int(supplied_frame) == frame ||
-        return OpticalGainEstimatorWindowFrameMismatch
+    completes = completes_window[1]
+    failure, workspace.window_interrupted = _optical_gain_estimator_window_admission(
+        supplied_frame, workspace.committed_frame, workspace.window_interrupted,
+        phase_indices, completes, plan.schedule.modes, plan.schedule.frames_per_estimate,
+    )
+    isnothing(failure) || return failure
+    frame = Int(supplied_frame)
+    starts_window = iszero(frame)
     mode_count = length(plan.schedule.modes)
-    @inbounds for mode in 1:mode_count
-        expected_phase = frame % plan.schedule.modes[mode].frames_per_period
-        phase_indices[mode] == UInt64(expected_phase) ||
-            return OpticalGainEstimatorPhaseIndexMismatch
-    end
-    completes = frame + 1 == plan.schedule.frames_per_estimate
-    completes_window[1] == completes ||
-        return OpticalGainEstimatorWindowCompletionMismatch
     @inbounds for mode in 1:mode_count
         isfinite(realized_command_modes[mode]) ||
             return OpticalGainEstimatorNonFiniteCommand
@@ -438,16 +472,16 @@ function process!(
         cosine = plan.schedule.cosines[plan.schedule.offsets[mode] + phase]
         sine = plan.schedule.sines[plan.schedule.offsets[mode] + phase]
         workspace.candidate_command_cosines[mode] =
-            workspace.committed_command_cosines[mode] +
+            (starts_window ? zero(T) : workspace.committed_command_cosines[mode]) +
             realized_command_modes[mode] * cosine
         workspace.candidate_command_sines[mode] =
-            workspace.committed_command_sines[mode] +
+            (starts_window ? zero(T) : workspace.committed_command_sines[mode]) +
             realized_command_modes[mode] * sine
         workspace.candidate_response_cosines[mode] =
-            workspace.committed_response_cosines[mode] +
+            (starts_window ? zero(T) : workspace.committed_response_cosines[mode]) +
             reconstructed_response_modes[mode] * cosine
         workspace.candidate_response_sines[mode] =
-            workspace.committed_response_sines[mode] +
+            (starts_window ? zero(T) : workspace.committed_response_sines[mode]) +
             reconstructed_response_modes[mode] * sine
         (isfinite(workspace.candidate_command_cosines[mode]) &&
          isfinite(workspace.candidate_command_sines[mode]) &&

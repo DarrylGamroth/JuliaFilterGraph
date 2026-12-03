@@ -2,62 +2,54 @@ import FilterGraphAlgorithms: OpticalGainEstimatorF32, OpticalGainEstimatorWindo
     OpticalGainEstimatorWindowFrameMismatch, OpticalGainEstimatorPhaseIndexMismatch,
     OpticalGainEstimatorWindowCompletionMismatch, OpticalGainEstimatorNonFiniteCommand,
     OpticalGainEstimatorNonFiniteResponse, OpticalGainEstimatorNonFiniteAccumulation,
-    OpticalGainEstimatorNonFiniteEstimate, _optical_gain_estimate
+    OpticalGainEstimatorNonFiniteEstimate, _optical_gain_estimate,
+    _optical_gain_estimator_window_admission
 
-@kernel function _admit_optical_gain_estimate!(status, frame, command, response, window_frame,
-        phase_indices, completes_window, periods, window, failures)
+@kernel function _admit_optical_gain_estimate!(status, expected_frame, interrupted, admitted_frame,
+        command, response, window_frame, phase_indices, completes_window, periods, window, failures)
     if @inbounds iszero(status[1])
         @inbounds begin
             supplied = window_frame[1]
-            expected = frame[1]
-            if supplied > UInt64(typemax(Int))
-                status[1] = failures[1]
-            elseif supplied != UInt64(expected)
-                status[1] = failures[2]
-            else
-                for i in eachindex(periods)
-                    if phase_indices[i] != UInt64(expected % periods[i])
-                        status[1] = failures[3]
+            failure, interrupted[1] = _optical_gain_estimator_window_admission(
+                supplied, expected_frame[1], interrupted[1], phase_indices,
+                completes_window[1], periods, window)
+            if isnothing(failure)
+                admitted_frame[1] = Int(supplied)
+                for i in eachindex(command)
+                    if !isfinite(command[i])
+                        status[1] = failures[5]
+                        break
+                    elseif !isfinite(response[i])
+                        status[1] = failures[6]
                         break
                     end
                 end
-                if iszero(status[1])
-                    if completes_window[1] != (expected + 1 == window)
-                        status[1] = failures[4]
-                    else
-                        for i in eachindex(command)
-                            if !isfinite(command[i])
-                                status[1] = failures[5]
-                                break
-                            elseif !isfinite(response[i])
-                                status[1] = failures[6]
-                                break
-                            end
-                        end
-                    end
-                end
+            else
+                status[1] = failures[Int(failure)]
             end
         end
     end
 end
 
 @kernel function _stage_optical_gain_estimate!(accumulation, estimates, accepted, status,
-        committed, command, response, phase_indices, completes_window,
+        committed, command, response, phase_indices, admitted_frame, window,
         offsets, cosines, sines, calibrations, two_over_window)
     i = @index(Global, Linear)
     if @inbounds iszero(status[1])
         @inbounds begin
+            frame = admitted_frame[1]
+            starts_window = iszero(frame)
             index = offsets[i] + Int(phase_indices[i])
             cosine, sine = cosines[index], sines[index]
-            cc = committed[1, i] + command[i] * cosine
-            cs = committed[2, i] + command[i] * sine
-            rc = committed[3, i] + response[i] * cosine
-            rs = committed[4, i] + response[i] * sine
+            cc = (starts_window ? 0f0 : committed[1, i]) + command[i] * cosine
+            cs = (starts_window ? 0f0 : committed[2, i]) + command[i] * sine
+            rc = (starts_window ? 0f0 : committed[3, i]) + response[i] * cosine
+            rs = (starts_window ? 0f0 : committed[4, i]) + response[i] * sine
             accumulation[1, i] = cc
             accumulation[2, i] = cs
             accumulation[3, i] = rc
             accumulation[4, i] = rs
-            if completes_window[1]
+            if frame + 1 == window
                 a, b, gain, phase, valid = _optical_gain_estimate(
                     cc * two_over_window, cs * two_over_window,
                     rc * two_over_window, rs * two_over_window, calibrations[i])
@@ -71,8 +63,8 @@ end
     end
 end
 
-@kernel function _check_optical_gain_estimates!(status, results, completes_window, failure)
-    if @inbounds iszero(status[1]) && completes_window[1]
+@kernel function _check_optical_gain_estimates!(status, results, admitted_frame, window, failure)
+    if @inbounds iszero(status[1]) && admitted_frame[1] + 1 == window
         @inbounds for i in axes(results, 2)
             if !isfinite(results[4, i])
                 status[1] = failure
@@ -83,11 +75,13 @@ end
 end
 
 @kernel function _finish_optical_gain_estimate!(command, response, optical_gains, phase_lags,
-        valid, complete, status, committed, frame, accumulation, estimates, accepted, completes_window)
+        valid, complete, status, committed, expected_frame, interrupted, accumulation,
+        estimates, accepted, admitted_frame, window)
     i = @index(Global, Linear)
     if @inbounds iszero(status[1])
         @inbounds begin
-            finishes = completes_window[1]
+            next_frame = admitted_frame[1] + 1
+            finishes = next_frame == window
             if finishes
                 command[i] = estimates[1, i]
                 response[i] = estimates[2, i]
@@ -100,7 +94,8 @@ end
             end
             if i == 1
                 complete[1] = finishes
-                frame[1] = finishes ? 0 : frame[1] + 1
+                expected_frame[1] = finishes ? 0 : next_frame
+                interrupted[1] = false
             end
         end
     end
@@ -116,7 +111,9 @@ function prepare_capture(::CompleteTransition, device::DeviceType,
     FilterGraphAlgorithms._check_optical_gain_estimator_storage(outputs..., ws, plan, inputs...)
     schedule = plan.schedule
     modes = length(schedule.modes)
-    frame = _capture_array(device, [ws.committed_frame])
+    expected_frame = _capture_array(device, [ws.committed_frame])
+    interrupted = _capture_array(device, [ws.window_interrupted])
+    admitted_frame = _capture_zeros(device, Int, 1)
     committed = _capture_array(device, permutedims(hcat(ws.committed_command_cosines,
         ws.committed_command_sines, ws.committed_response_cosines, ws.committed_response_sines)))
     accumulation = similar(committed)
@@ -134,19 +131,20 @@ function prepare_capture(::CompleteTransition, device::DeviceType,
         OpticalGainEstimatorNonFiniteEstimate))
     codes = map(first, failures)
     command, response, window_frame, phases, completion = inputs
-    completes_window = similar(completion)
+    window = schedule.frames_per_estimate
     kernels = (
-        _control_kernel(_admit_optical_gain_estimate!, (status, frame, command, response,
-            window_frame, phases, completion, periods, schedule.frames_per_estimate, codes), 1; lanes=1),
-        _control_copy(completes_window, status, completion),
+        _control_kernel(_admit_optical_gain_estimate!, (status, expected_frame, interrupted,
+            admitted_frame, command, response, window_frame, phases, completion,
+            periods, window, codes), 1; lanes=1),
         _control_kernel(_stage_optical_gain_estimate!, (accumulation, estimates, accepted,
-            status, committed, command, response, phases, completes_window, offsets, cosines,
+            status, committed, command, response, phases, admitted_frame, window, offsets, cosines,
             sines, calibrations, plan.two_over_window), modes),
         _control_validate(status, accumulation, codes[7]),
         _control_kernel(_check_optical_gain_estimates!,
-            (status, estimates, completes_window, codes[8]), 1; lanes=1),
+            (status, estimates, admitted_frame, window, codes[8]), 1; lanes=1),
         _control_kernel(_finish_optical_gain_estimate!, (outputs..., status, committed,
-            frame, accumulation, estimates, accepted, completes_window), modes),
+            expected_frame, interrupted, accumulation, estimates, accepted, admitted_frame, window), modes),
     )
-    return ControlCapture(kernels, failures, ((committed, nothing), (frame, nothing)))
+    return ControlCapture(kernels, failures,
+        ((committed, nothing), (expected_frame, nothing), (interrupted, nothing)))
 end
