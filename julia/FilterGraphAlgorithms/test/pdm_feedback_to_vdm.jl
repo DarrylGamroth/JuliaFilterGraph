@@ -74,7 +74,7 @@ workspace_reset_allocation_bytes(workspace) = @allocated reset!(workspace)
     @test map(
         field -> field.name,
         algorithm_configuration(PdmFeedbackToVdmF32),
-    ) == (:active_vdm_count, :full_vdm_count, :physical_actuator_count, :sparse_feedback)
+    ) == (:active_vdm_count, :full_vdm_count, :physical_actuator_count, :sparse_feedback, :feedback_schema)
     @test PdmFeedbackToVdmF32Configuration(2, 3, 2).sparse_feedback === false
 
     ports = algorithm_ports(PdmFeedbackToVdmF32)
@@ -390,6 +390,17 @@ end
     @test sparse.workspace === workspace
     reset!(workspace)
     compare_feedback(valid, true)
+end
+
+@testset "Projection format follows the declared physical units" begin
+    for schema in (FilterGraphAlgorithms.PDM_CONSTRAINT_FEEDBACK_OPD_M_V1,
+        FilterGraphAlgorithms.NATIVE_PDM_CONSTRAINT_FEEDBACK_V1)
+        configuration = PdmFeedbackToVdmF32Configuration(
+            active_vdm_count=2, full_vdm_count=3, physical_actuator_count=2, feedback_schema=schema,
+        )
+        prepared = prepare_algorithm(PdmFeedbackToVdmF32, configuration)
+        @test algorithm_formats(prepared)[1].schema == schema
+    end
 end
 
 end
