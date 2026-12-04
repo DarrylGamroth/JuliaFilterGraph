@@ -63,12 +63,16 @@ pdm_command_core_bytes(demanded, feedback, workspace, plan, requested) =
 @testset "Command limits preserve calibrated units and coordinates" begin
     bounds = (-1f-6, 1f-6)
     requested = Float32[2f-6, -0.75f-6]
-    for schema in (DEMANDED_PDM_COMMAND_V1, ACTUATOR_COMMAND_OPD_M_V1, NATIVE_PDM_COMMAND_V1)
+    for (schema, input, feedback_schema) in (
+        (DEMANDED_PDM_COMMAND_V1, REQUESTED_PDM_COMMAND_V1, PDM_CONSTRAINT_FEEDBACK_V1),
+        (ACTUATOR_COMMAND_OPD_M_V1, REQUESTED_PDM_COMMAND_OPD_M_V1, PDM_CONSTRAINT_FEEDBACK_OPD_M_V1),
+        (NATIVE_PDM_COMMAND_V1, REQUESTED_NATIVE_PDM_COMMAND_V1, NATIVE_PDM_CONSTRAINT_FEEDBACK_V1),
+    )
         config = PdmCommandF32Configuration(; actuator_count=2, demanded_schema=schema,
             command_limits=bounds, slew_limit=nothing, initial_current=nothing)
         prepared = prepare_algorithm(PdmCommandF32, config)
         @test getproperty.(algorithm_formats(prepared), :schema) ==
-            (REQUESTED_PDM_COMMAND_V1, schema, PDM_CONSTRAINT_FEEDBACK_V1)
+            (input, schema, feedback_schema)
         demanded, feedback = similar(requested), similar(requested)
         @test isnothing(process!(demanded, feedback, prepared, requested))
         @test demanded == [bounds[2], requested[2]]

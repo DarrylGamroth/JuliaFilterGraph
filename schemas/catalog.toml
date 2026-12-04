@@ -107,7 +107,21 @@ constant = "REQUESTED_PDM_COMMAND_V1"
 name = "requested-pdm-command"
 element_type = "Float32"
 version = 1
-definition = "F32 requested command in concatenated physical-actuator order."
+definition = "F32 requested command in concatenated physical-actuator order, in µm of wavefront optical path difference."
+
+[[schemas]]
+constant = "REQUESTED_PDM_COMMAND_OPD_M_V1"
+name = "requested-pdm-command-opd-m"
+element_type = "Float32"
+version = 1
+definition = "F32 requested command in physical-actuator order, in metres of wavefront optical path difference."
+
+[[schemas]]
+constant = "REQUESTED_NATIVE_PDM_COMMAND_V1"
+name = "requested-native-pdm-command"
+element_type = "Float32"
+version = 1
+definition = "F32 requested command in physical-actuator order, in native actuator units."
 
 [[schemas]]
 constant = "PDM_SYSTEM_FLAT_V1"
@@ -170,7 +184,21 @@ constant = "PDM_CONSTRAINT_FEEDBACK_V1"
 name = "pdm-constraint-feedback"
 element_type = "Float32"
 version = 1
-definition = "F32 requested-minus-commanded PDM feedback in actuator order."
+definition = "F32 requested-minus-demanded PDM feedback in actuator order, in µm of wavefront optical path difference."
+
+[[schemas]]
+constant = "PDM_CONSTRAINT_FEEDBACK_OPD_M_V1"
+name = "pdm-constraint-feedback-opd-m"
+element_type = "Float32"
+version = 1
+definition = "F32 requested-minus-demanded PDM feedback in actuator order, in metres of wavefront optical path difference."
+
+[[schemas]]
+constant = "NATIVE_PDM_CONSTRAINT_FEEDBACK_V1"
+name = "native-pdm-constraint-feedback"
+element_type = "Float32"
+version = 1
+definition = "F32 requested-minus-demanded PDM feedback in actuator order, in native actuator units."
 
 [[schemas]]
 constant = "VDM_CONSTRAINT_FEEDBACK_V1"

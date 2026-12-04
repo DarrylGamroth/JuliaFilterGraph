@@ -13,6 +13,23 @@ commit_allocation_bytes(workspace) = @allocated commit!(workspace)
 discard_allocation_bytes(workspace) = @allocated discard!(workspace)
 reset_allocation_bytes(workspace) = @allocated reset!(workspace)
 
+@testset "standalone delay samples carry no acquisition into checked execution" begin
+    prepared = prepare_algorithm(FrameDelayF32, FrameDelayF32Configuration(;
+        extent=1, delay_frames=1, initial_value=-1f0, input_schema=CONTROLLER_COMMAND_V1,
+        output_schema=CONTROLLER_COMMAND_V1, metadata_mode="source-exposure"))
+    identity = SampleAcquisitionIdentity(ntuple(_ -> 0x01, 16), 1, 41)
+    output = zeros(Float32, 1)
+    metadata = SampleMetadata(1; acquisition_identity=identity)
+    @test process!(output, prepared, Float32[5], (input=metadata,)).metadata == SampleMetadata(1)
+    @test output == Float32[-1]
+    @test process!(output, prepared.workspace, prepared.plan, Float32[9]) === output
+    @test output == Float32[5]
+    commit!(prepared.workspace)
+    tick = SampleMetadata(3; acquisition_identity=identity)
+    @test process!(output, prepared, Float32[12], (input=tick,)).metadata == SampleMetadata(3)
+    @test output == Float32[9]
+end
+
 function prepare_delay(delay_frames; extent=2, initial_value=-1.0f0)
     return prepare_algorithm(
         FrameDelayF32,
@@ -34,10 +51,21 @@ end
         :initial_value,
         :input_schema,
         :output_schema,
+        :metadata_mode,
     )
     ports = algorithm_ports(FrameDelayF32)
     @test map(port -> port.name, ports) == (:input, :output)
     @test ports[2].metadata_source === :input
+    @test FrameDelayF32Configuration(2, 1, 0f0, CONTROLLER_COMMAND_V1,
+        CONTROLLER_COMMAND_V1).metadata_mode == "tick-aligned"
+    @test_throws ArgumentError prepare_algorithm(FrameDelayF32, FrameDelayF32Configuration(
+        extent=2, delay_frames=1, initial_value=0f0, input_schema=CONTROLLER_COMMAND_V1,
+        output_schema=CONTROLLER_COMMAND_V1, metadata_mode="unknown"))
+    frames = div(Int(typemax(UInt32)), sizeof(FilterGraphAlgorithms.AdmittedSampleMetadata) +
+        sizeof(Float32)) + 1
+    @test_throws ArgumentError prepare_algorithm(FrameDelayF32, FrameDelayF32Configuration(
+        extent=1, delay_frames=frames, initial_value=0f0, input_schema=CONTROLLER_COMMAND_V1,
+        output_schema=CONTROLLER_COMMAND_V1, metadata_mode="source-exposure"))
 
     prepared = prepare_delay(2)
     workspace = prepared.workspace

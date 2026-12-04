@@ -77,4 +77,7 @@ end
     end
 end
 
+include("frame_delay_eager.jl")
+run_frame_delay_eager_tests(CUDA.device(), CUDA.CuArray)
+
 end # module

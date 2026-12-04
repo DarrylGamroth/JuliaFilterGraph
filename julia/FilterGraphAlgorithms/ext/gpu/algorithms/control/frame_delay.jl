@@ -111,6 +111,9 @@ function _prepare_capture(
     frame_status,
     node_index::Int32,
 )
+    prepared.workspace.metadata_history === nothing || throw(ArgumentError(
+        "FrameDelayF32 with a positive source-exposure delay requires checked or eager processing",
+    ))
     length(outputs) == 1 || throw(
         ArgumentError("FrameDelayF32 capture requires one output"),
     )
@@ -136,14 +139,17 @@ function _prepare_capture(
     )
 
     backend = KernelAbstractions.get_backend(output)
-    history = _capture_array(device, prepared.workspace.history)
-    initial_history_host = similar(prepared.workspace.history)
+    workspace = prepared.workspace
+    history_host = workspace.backend === nothing ? workspace.history : Array(workspace.history)
+    initial = workspace.backend === nothing ? workspace.initial_state : Array(workspace.initial_state)
+    history = _capture_array(device, history_host)
+    initial_history_host = similar(history_host)
     for frame in axes(initial_history_host, 2),
-        index in eachindex(prepared.workspace.initial_state)
-        initial_history_host[index, frame] = prepared.workspace.initial_state[index]
+        index in eachindex(initial)
+        initial_history_host[index, frame] = initial[index]
     end
     initial_history = _capture_array(device, initial_history_host)
-    head = _capture_array(device, Int32[prepared.workspace.head])
+    head = _capture_array(device, Int32[workspace.head])
     return FrameDelay(
         _validate_projection_values!(
             backend,

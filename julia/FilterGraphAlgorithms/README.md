@@ -7,6 +7,19 @@ node, FilterGraphPipeWire reads and publishes transport buffers, and the PipeWir
 driver starts each processing cycle. An Algorithm may use several GPU kernels
 without becoming several scientific graph nodes.
 
+## Choose a processing interface
+
+Use `prepare_algorithm(Declaration, configuration)` for typed Algorithm
+execution. The prepared declaration handles port validation, sample metadata,
+and its Workspace lifecycle. Graphs manage this lifecycle for their nodes.
+
+Use the [standalone Plan reference](docs/standalone-plans.md) when calling a
+numerical operation directly. It lists the available methods, their results,
+and which Workspaces need an explicit commit or discard.
+
+The [mirror-command unit table](../../schemas/README.md#mirror-command-units)
+lists the matching port schemas and shows how to convert an actuator request.
+
 ## Reconstructor coefficient storage
 
 Set `coefficient_storage = "fp16"` in a node's `config` to store its
@@ -69,8 +82,8 @@ separate path.
 
 ## When an Algorithm rejects a frame
 
-Check the result of a direct `process!` call before using its output. A
-declared failure enum means the frame produced no usable sample. A dense
+Check the result of a `process!` call before using its output. A declared
+failure enum means the frame produced no usable sample. A dense
 reconstruction, for example, can detect overflow after writing its destination.
 If you need the last good sample, keep it in a separate buffer and replace it
 only on success. The same rule applies to buffers bound to a GPU capture
@@ -86,21 +99,24 @@ describes external outputs and sample metadata.
 
 ## Process device-resident buffers
 
-All 85 built-in Algorithm declarations have a numerical execution path for
-`CUDA.CuArray` and `AMDGPU.ROCArray`. Load KernelAbstractions and the selected
+Built-in GPU implementations accept `CUDA.CuArray` and `AMDGPU.ROCArray`.
+Load KernelAbstractions and the selected
 GPU package. The input and output buffers, working arrays and scientific
 history used during processing reside on the selected device. Configuration
 and sparse calibration can be prepared on the host. Sample metadata, admission
 and completion status can also live on the host.
 
-| Execution path | Declarations | When to use it |
-| --- | ---: | --- |
-| Fixed-address capture | 69 | Bind the input, output and status arrays once with `prepare_capture(CompleteTransition(), ...)`. The graph owner records the transition and publishes on success. |
-| Checked device execution | 16 | Use `prepare_algorithm(declaration, configuration, device)` and call `process!` with device arrays and the declaration's sample metadata. Packet assembly, conditional publication and per-exposure decisions retain their ordinary semantics. |
+| Execution path | When to use it |
+| --- | --- |
+| Fixed-address capture | Bind the input, output and status arrays once with `prepare_capture(CompleteTransition(), ...)`. The graph owner records the transition and publishes on success. |
+| Checked device execution | Use `prepare_algorithm(declaration, configuration, device)` and call `process!` with device arrays and the declaration's sample metadata. Packet assembly, conditional publication and per-exposure decisions retain their ordinary semantics. |
 
-`capture_support(D, device)` selects between these paths for the built-in
-catalog. Look for `SupportsCapture()` to record native CUDA/HIP graph work.
-The 16 with `NoCapture()` are the row and readout pixel calibrators, detector
+Check `capture_support(prepared, device)` for a particular configuration.
+Look for `SupportsCapture()` to record native CUDA/HIP graph work.
+A positive frame delay with `metadata_mode="source-exposure"` uses checked
+device execution so that each returned value carries the acquisition that
+produced it. Tick-aligned frame delays retain native capture support.
+Other declarations that use checked execution include the row and readout pixel calibrators, detector
 frame assembler, incremental dense reconstructor, five progressive Pyramid
 declarations, five progressive Shack–Hartmann declarations,
 `ChoppedDetectorDifferenceF32`, and `SccCorrectionF32`. Their device

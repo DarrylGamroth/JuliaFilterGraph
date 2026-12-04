@@ -60,8 +60,20 @@ const CONTROLLER_TO_VDM_PROJECTION_V1 = "pipewireao/controller-to-vdm-projection
 """F32 active-VDM to controller-coordinate feedback projection."""
 const VDM_TO_CONTROLLER_PROJECTION_V1 = "pipewireao/vdm-to-controller-projection-f32/1"
 
-"""F32 requested command in concatenated physical-actuator order."""
+"""
+F32 requested command in concatenated physical-actuator order, in µm of wavefront optical
+path difference.
+"""
 const REQUESTED_PDM_COMMAND_V1 = "pipewireao/requested-pdm-command-f32/1"
+
+"""
+F32 requested command in physical-actuator order, in metres of wavefront optical path
+difference.
+"""
+const REQUESTED_PDM_COMMAND_OPD_M_V1 = "pipewireao/requested-pdm-command-opd-m-f32/1"
+
+"""F32 requested command in physical-actuator order, in native actuator units."""
+const REQUESTED_NATIVE_PDM_COMMAND_V1 = "pipewireao/requested-native-pdm-command-f32/1"
 
 """F32 physical-DM system flat in concatenated actuator order."""
 const PDM_SYSTEM_FLAT_V1 = "pipewireao/pdm-system-flat-f32/1"
@@ -93,8 +105,20 @@ unit.
 """
 const NATIVE_PDM_COMMAND_V1 = "pipewireao/demanded-pdm-command-f32/1"
 
-"""F32 requested-minus-commanded PDM feedback in actuator order."""
+"""
+F32 requested-minus-demanded PDM feedback in actuator order, in µm of wavefront optical path
+difference.
+"""
 const PDM_CONSTRAINT_FEEDBACK_V1 = "pipewireao/pdm-constraint-feedback-f32/1"
+
+"""
+F32 requested-minus-demanded PDM feedback in actuator order, in metres of wavefront optical
+path difference.
+"""
+const PDM_CONSTRAINT_FEEDBACK_OPD_M_V1 = "pipewireao/pdm-constraint-feedback-opd-m-f32/1"
+
+"""F32 requested-minus-demanded PDM feedback in actuator order, in native actuator units."""
+const NATIVE_PDM_CONSTRAINT_FEEDBACK_V1 = "pipewireao/native-pdm-constraint-feedback-f32/1"
 
 """F32 constraint feedback in active VDM coordinate order."""
 const VDM_CONSTRAINT_FEEDBACK_V1 = "pipewireao/vdm-constraint-feedback-f32/1"
@@ -743,6 +767,8 @@ const _SCHEMA_ELEMENT_TYPES = Dict{String,DataType}(
     CONTROLLER_TO_VDM_PROJECTION_V1 => Float32,
     VDM_TO_CONTROLLER_PROJECTION_V1 => Float32,
     REQUESTED_PDM_COMMAND_V1 => Float32,
+    REQUESTED_PDM_COMMAND_OPD_M_V1 => Float32,
+    REQUESTED_NATIVE_PDM_COMMAND_V1 => Float32,
     PDM_SYSTEM_FLAT_V1 => Float32,
     PDM_ENGINEERING_OFFSET_V1 => Float32,
     INTER_ACTUATOR_STROKE_LIMIT_V1 => Float32,
@@ -752,6 +778,8 @@ const _SCHEMA_ELEMENT_TYPES = Dict{String,DataType}(
     DEMANDED_PDM_COMMAND_V1 => Float32,
     NATIVE_PDM_COMMAND_V1 => Float32,
     PDM_CONSTRAINT_FEEDBACK_V1 => Float32,
+    PDM_CONSTRAINT_FEEDBACK_OPD_M_V1 => Float32,
+    NATIVE_PDM_CONSTRAINT_FEEDBACK_V1 => Float32,
     VDM_CONSTRAINT_FEEDBACK_V1 => Float32,
     ACTIVE_TO_FULL_VDM_PROJECTION_V1 => Float32,
     FULL_TO_ACTIVE_VDM_PROJECTION_V1 => Float32,
