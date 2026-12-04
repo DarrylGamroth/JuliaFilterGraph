@@ -201,19 +201,32 @@ Graph or changes its generation. Returns `:accepted`, `:late`, `:duplicate`,
 """
 @inline function accept!(owner::PreparedScheduledInputs, port::Symbol, logical::SampleAcquisitionIdentity,
         input::AbstractArray, metadata::SampleMetadata, now_ns::Integer)
-    formats = owner.graph.input_formats
-    index = findfirst(==(port), keys(formats))
-    index === nothing && throw(ArgumentError("unknown scheduled Graph input Port '$port'"))
+    return _accept_scheduled_named!(owner, port, logical, input, metadata, now_ns,
+        keys(owner.graph.input_formats), Val(1))
+end
+
+@inline function _accept_scheduled_named!(owner, port, logical, input, metadata, now_ns,
+        ::Tuple{}, ::Val)
+    throw(ArgumentError("unknown scheduled Graph input Port '$port'"))
+end
+
+@inline function _accept_scheduled_named!(owner, port, logical, input, metadata, now_ns,
+        names::Tuple, ::Val{Index}) where {Index}
+    if port !== first(names)
+        return _accept_scheduled_named!(owner, port, logical, input, metadata, now_ns,
+            Base.tail(names), Val(Index + 1))
+    end
     now = _scheduled_now!(owner, now_ns)
     window = _scheduled_arrival_window(owner, logical, now)
     window isa Symbol && return window
 
-    sample_acquisition_identity(metadata) == window.expected[index] || return :wrong_identity
-    slot = getfield(window.metadata, index)
+    sample_acquisition_identity(metadata) == window.expected[Index] || return :wrong_identity
+    slot = getfield(window.metadata, Index)
     slot.present && return :duplicate
     metadata.corrupted && return :corrupted
-    FilterGraphAlgorithms._validate_declared_array(getfield(formats, index), input, ("Graph input", port))
-    copyto!(getfield(window.inputs, index), input)
+    format = getfield(owner.graph.input_formats, Index)
+    FilterGraphAlgorithms._validate_declared_array(format, input, ("Graph input", port))
+    copyto!(getfield(window.inputs, Index), input)
     _store_metadata!(slot, metadata)
     return :accepted
 end
@@ -270,9 +283,20 @@ end
     return nothing
 end
 
-@inline function _scheduled_decision(window, decision_ns, outcome, missing_ports, availability, failure)
-    return (; window.identity, window.close_ns, window.deadline_ns, decision_ns, outcome,
-        missing_ports, availability, failure)
+@inline function _scheduled_decision(
+        ::GraphResultTypes{Availability,Failure}, window, decision_ns, outcome,
+        missing_ports::MissingPorts, availability, failure) where {Availability,Failure,MissingPorts}
+    # A Graph can reject with any of its Algorithms' declared failure types.
+    # Keep those alternatives in one field so callers can service every decision
+    # with the same representation.
+    Decision = NamedTuple{
+        (:identity, :close_ns, :deadline_ns, :decision_ns, :outcome,
+            :missing_ports, :availability, :failure),
+        Tuple{SampleAcquisitionIdentity,UInt64,UInt64,UInt64,Symbol,
+            MissingPorts,Availability,Union{Nothing,Failure}},
+    }
+    return Decision((window.identity, window.close_ns, window.deadline_ns, decision_ns,
+        outcome, missing_ports, availability, failure))
 end
 
 @inline _scheduled_input_metadata(window) =
@@ -325,7 +349,7 @@ rejects its inputs.
     graph = owner.graph
     if expired && owner.prediction === nothing
         _retire_scheduled_exposure!(owner)
-        return _scheduled_decision(window, now, :hold_last, missing_ports,
+        return _scheduled_decision(graph.result_types, window, now, :hold_last, missing_ports,
             _unavailable_result(graph).availability, nothing)
     end
 
@@ -338,7 +362,7 @@ rejects its inputs.
     result = expired ? _process_scheduled_prediction!(outputs, graph, identity, owner.prediction, metadata) :
         _process_candidate_admitted!(outputs, graph, window.inputs, metadata)
     if !(result isa NamedTuple)
-        return _scheduled_decision(window, now, :rejected, missing_ports,
+        return _scheduled_decision(graph.result_types, window, now, :rejected, missing_ports,
             _unavailable_result(graph).availability, result)
     end
     result.terminal || error("a scheduled Graph produced deferred outputs")
@@ -347,7 +371,7 @@ rejects its inputs.
     any(values(availability)) && (owner.discontinuity_pending = false)
     outcome = expired ? :predict_only :
         _scheduled_measurement_outcome(owner.validity_route, window.inputs, graph.node_outputs)
-    return _scheduled_decision(window, now, outcome, missing_ports, availability, nothing)
+    return _scheduled_decision(graph.result_types, window, now, outcome, missing_ports, availability, nothing)
 end
 
 output_metadata(owner::PreparedScheduledInputs) = output_metadata(owner.graph)
