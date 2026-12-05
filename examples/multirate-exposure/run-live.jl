@@ -140,6 +140,7 @@ function workload(bank, samples, count, policy, phase_ns)
     graph = coefficient_graph(bank)
     owner = prepare_scheduled_inputs(graph; buffer_depth=4, deadline_policy=policy)
     outputs = (command=zeros(Float32, length(bank)),)
+    command = similar(outputs.command)
     plan = exposures(samples, count)
     events = arrivals(plan)
     proposed = zeros(Float32, length(bank), count)
@@ -152,8 +153,57 @@ function workload(bank, samples, count, policy, phase_ns)
     # At most one full booking per callback in addition to the final status of each exposure.
     bookings = Vector{Booking}(undef, count + cycle_count(count))
     attempts = Ref(0)
+    current_cycle, latest = Ref(0), Ref(0)
+    last_read, previous_read = Ref(UInt64(0)), Ref(UInt64(0))
 
-    function on_cycle(cycle, wake_ns, transport_buffer)
+    @inline function record(decision)
+        exposure = plan[ordinal(decision.identity, restart)]
+        exposure.outcome == :pending || error("decided exposure twice")
+        exposure.outcome = decision.outcome
+        exposure.cycle = current_cycle[]
+        exposure.decision_ns = decision.decision_ns
+        m = decision.missing_ports
+        exposure.missing = UInt8(m.left) | (UInt8(m.right) << 1) |
+            (UInt8(m.applied) << 2) | (UInt8(m.valid) << 3)
+        latest[] = exposure.ordinal
+    end
+    @inline function can_apply(decision, now)
+        exposure = plan[ordinal(decision.identity, restart)]
+        exposure.guard_ns = now
+        exposure.guard = if now - decision.close_ns > MAX_AGE_NS
+            :age
+        elseif !all(x -> isfinite(x) && abs(x) <= 0.2f0, outputs.command)
+            :range
+        else
+            :accepted
+        end
+        return exposure.guard == :accepted
+    end
+    @inline function stage(output, metadata, decision, now)
+        sample_acquisition_identity(metadata.command) == decision.identity || error("wrong command origin")
+        exposure = plan[latest[]]
+        exposure.staged_ns = now
+        copyto!(command, output.command)
+        copyto!(view(proposed, :, exposure.ordinal), output.command)
+        return true
+    end
+    @inline function clock_ns()
+        previous_read[] = last_read[]
+        return last_read[] = time_ns()
+    end
+
+    # Compile the handlers for an ordinary decision without stepping the graph.
+    missing = map(_ -> false, FilterGraphs.input_formats(graph))
+    availability = map(_ -> false, outputs)
+    decision = typeof(FilterGraphs._scheduled_decision(
+        graph.result_types, first(owner.windows), UInt64(0), :measurement, missing, availability, nothing))
+    precompile(values, (typeof(availability),))
+    precompile(any, (typeof(values(availability)),))
+    precompile(record, (decision,))
+    precompile(can_apply, (decision, UInt64))
+    precompile(stage, (typeof(outputs), @NamedTuple{command::SampleMetadata}, decision, UInt64))
+
+    function on_cycle(cycle, wake_ns)
         iszero(epoch[]) && (epoch[] = wake_ns + phase_ns)
         origin = epoch[]
         first_coalesced = count ÷ 4
@@ -207,43 +257,8 @@ function workload(bank, samples, count, policy, phase_ns)
             next_arrival[] += 1
         end
 
-        latest = Ref(0)
-        function record(decision)
-            e = plan[ordinal(decision.identity, restart)]
-            e.outcome == :pending || error("decided exposure twice")
-            e.outcome = decision.outcome
-            e.cycle = cycle
-            e.decision_ns = decision.decision_ns
-            m = decision.missing_ports
-            e.missing = UInt8(m.left) | (UInt8(m.right) << 1) | (UInt8(m.applied) << 2) | (UInt8(m.valid) << 3)
-            latest[] = e.ordinal
-        end
-        function can_apply(decision, now)
-            e = plan[ordinal(decision.identity, restart)]
-            e.guard_ns = now
-            e.guard = if now - decision.close_ns > MAX_AGE_NS
-                :age
-            elseif !all(x -> isfinite(x) && abs(x) <= 0.2f0, outputs.command)
-                :range
-            else
-                :accepted
-            end
-            return e.guard == :accepted
-        end
-        function stage(output, metadata, decision, now)
-            sample_acquisition_identity(metadata.command) == decision.identity || error("wrong command origin")
-            e = plan[latest[]]
-            e.staged_ns = now
-            copyto!(transport_buffer, output.command)
-            copyto!(view(proposed, :, e.ordinal), output.command)
-            return true
-        end
-        # Record the final empty poll separately from the fresh application check.
-        last_read, previous_read = Ref(UInt64(0)), Ref(UInt64(0))
-        function clock_ns()
-            previous_read[] = last_read[]
-            return last_read[] = time_ns()
-        end
+        current_cycle[] = cycle
+        latest[] = 0
         poll_start[cycle] = time_ns()
         status = service_scheduled_inputs!(outputs, owner, clock_ns, stage; can_apply, on_decision=record)
         checked = latest[] != 0 && plan[latest[]].guard != :not_checked
@@ -253,7 +268,7 @@ function workload(bank, samples, count, policy, phase_ns)
         e = plan[latest[]]
         return (; identity=UInt64(e.ordinal), valid_until_ns=origin + e.close_offset + MAX_AGE_NS + 1)
     end
-    return (; on_cycle, plan, events, epoch, proposed, poll_start, poll_end, final_poll, attempts, bookings)
+    return (; on_cycle, command, plan, events, epoch, proposed, poll_start, poll_end, final_poll, attempts, bookings)
 end
 
 function write_rows(path, header, rows)
@@ -267,13 +282,7 @@ end
 
 function run_trial(directory, bank, samples, count, policy, phase_ns)
     trial = workload(bank, samples, count, policy, phase_ns)
-    # Compile both graph paths and the concrete workload callback before timing.
-    probe = workload(bank, samples, 32, policy, UInt64(0))
-    scratch = zeros(Float32, length(bank))
-    workload(bank, samples, 32, policy, UInt64(0)).on_cycle(1, time_ns(), scratch)
-    # Run a complete unmeasured trial separately to exercise measured, expired and restart paths.
-    LiveDriver.run_live_driver(probe.on_cycle, cycle_count(32); extent=length(bank))
-    result = LiveDriver.run_live_driver(trial.on_cycle, cycle_count(count); extent=length(bank))
+    result = LiveDriver.run_live_driver(trial.on_cycle, trial.command, cycle_count(count))
     mkpath(directory)
     epoch = trial.epoch[]
     write_rows(joinpath(directory, "exposures.tsv"),
@@ -289,9 +298,11 @@ function run_trial(directory, bank, samples, count, policy, phase_ns)
         ((a.exposure, a.port, epoch + a.offset, a.delivered_ns, a.disposition, a.cycle,
           a.domain, a.generation, a.sequence) for a in trial.events))
     write_rows(joinpath(directory, "wakes.tsv"),
-        (:cycle, :driver_cycle, :scheduled_ns, :wake_ns, :xrun_ns, :poll_start_ns, :poll_end_ns, :final_poll_ns),
+        (:cycle, :driver_cycle, :scheduled_ns, :wake_ns, :xrun_ns, :poll_start_ns, :poll_end_ns,
+         :final_poll_ns, :sender_done_ns),
         ((i, result.driver_cycles[i], result.scheduled_ns[i], result.wakes_ns[i], result.driver_xruns[i],
-          trial.poll_start[i], trial.poll_end[i], trial.final_poll[i]) for i in eachindex(result.wakes_ns)))
+          trial.poll_start[i], trial.poll_end[i], trial.final_poll[i], result.sender_done_ns[i])
+          for i in eachindex(result.wakes_ns)))
     drain = result.drain
     write_rows(joinpath(directory, "drain.tsv"), keys(drain), (values(drain),))
     write_rows(joinpath(directory, "handoffs.tsv"), (:ordinal, :handoff_ns, :return_ns),

@@ -466,14 +466,16 @@ def summarize_outputs(exposures, handoffs, receipts, suppressions, dispositions)
     }
 
 
-def check(directory, policy, *, allow_unreceived=False):
+def check(directory, policy, *, allow_unreceived=False, require_first_receipt=False):
     exposures = read_trace(directory, "exposures", "ordinal generation sequence scenario close_ns deadline_ns "
                            "booking outcome cycle decision_ns missing staged_ns guard guard_ns",
                            ("scenario", "booking", "outcome", "guard"))
     bookings = read_trace(directory, "bookings", "ordinal cycle attempted_ns status", ("status",))
     arrivals = read_trace(directory, "arrivals", "ordinal port planned_ns observed_ns status cycle domain generation sequence",
                           ("port", "status"))
-    wakes = read_trace(directory, "wakes", "cycle driver_cycle scheduled_ns wake_ns xrun_ns poll_start_ns poll_end_ns final_poll_ns")
+    wakes = read_trace(directory, "wakes",
+                       "cycle driver_cycle scheduled_ns wake_ns xrun_ns poll_start_ns poll_end_ns final_poll_ns",
+                       optional=("sender_done_ns",))
     handoffs = read_trace(directory, "handoffs", "ordinal handoff_ns", optional=("return_ns",))
     receipts = read_trace(directory, "receipts", "ordinal receipt_ns checked_ns applied_ns cutoff_ns outcome payload_exact",
                           ("outcome", "payload_exact"))
@@ -484,6 +486,16 @@ def check(directory, policy, *, allow_unreceived=False):
     cancelled = replay(exposures, wakes, bookings, arrivals, intervals, policy)
     outputs = check_handoffs(exposures, wakes, handoffs, receipts, suppressions, cancelled,
                              allow_unreceived=allow_unreceived)
+    if require_first_receipt:
+        first = exposures[0]
+        require(first.booking == "scheduled" and first.outcome == "measurement"
+                and outputs[3][1] == "applied",
+                "the first exposure did not produce a measured command received and applied exactly once")
+        wake = wakes[first.cycle - 1]
+        require(wake.sender_done_ns is not None
+                and outputs[0][1].return_ns is not None
+                and outputs[0][1].return_ns <= wake.sender_done_ns < wake.scheduled_ns + FAST_NS,
+                "the first command sender exceeded its 500 µs cycle")
     drain = check_drain(directory, wakes[-1], exposures, *outputs[:3])
     return {"directory": str(directory), "policy": policy, "phase_ns": phase_ns,
             "allow_unreceived": allow_unreceived, "driver": wake_summary, "drain": drain,
@@ -497,13 +509,16 @@ def main():
                         help="expiry policy (hold_last or predict_only) and trace directory. Repeat for multiple runs.")
     parser.add_argument("--allow-unreceived", action="store_true",
                         help="count a handoff without a matching receipt as an unobserved delivery")
+    parser.add_argument("--require-first-receipt", action="store_true",
+                        help="require the first exposure's measured command and an on-time sender")
     args = parser.parse_args()
     summaries = []
     for policy, directory in args.run:
         if policy not in {"hold_last", "predict_only"}:
             parser.error(f"invalid expiry policy {policy!r}")
         try:
-            summaries.append(check(Path(directory), policy, allow_unreceived=args.allow_unreceived))
+            summaries.append(check(Path(directory), policy, allow_unreceived=args.allow_unreceived,
+                                   require_first_receipt=args.require_first_receipt))
         except (OSError, ValueError) as exc:
             parser.exit(1, f"{directory}: {exc}\n")
     json.dump(summaries, sys.stdout, indent=2)

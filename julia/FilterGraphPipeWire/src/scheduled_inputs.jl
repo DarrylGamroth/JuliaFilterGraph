@@ -30,9 +30,9 @@ has no output, `:inhibited` when either callback declines the handoff, or
 leave the scheduled owner untouched. Exceptions propagate to the host, and
 retired exposures stay consumed.
 """
-function service_scheduled_inputs!(outputs::NamedTuple,
-        owner::FilterGraphs.PreparedScheduledInputs, clock_ns, publish!;
-        can_apply, on_decision=Returns(nothing))
+@inline function service_scheduled_inputs!(outputs::NamedTuple,
+        owner::FilterGraphs.PreparedScheduledInputs, clock_ns::Clock, publish!::Publish;
+        can_apply::Guard, on_decision::Observe=Returns(nothing)) where {Clock,Publish,Guard,Observe}
     latest = nothing
     now_ns = clock_ns()
     while true
