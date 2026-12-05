@@ -2996,10 +2996,12 @@ function _pipewire_graph_node(
     )
 end
 
-function _pipewire_owned_graph_node(
-    owner;
+# Assembly runs on the control thread. Construct and precompile the concrete
+# callbacks without inferring the entire owner into this setup method.
+Base.@nospecializeinfer function _pipewire_owned_graph_node(
+    @nospecialize(owner);
     ports,
-    parameter_callback=nothing,
+    @nospecialize(parameter_callback=nothing),
     name::AbstractString="julia.filter-graph-island",
     remote::Union{Nothing,AbstractString}=nothing,
     connect::Bool=true,
@@ -3008,10 +3010,10 @@ function _pipewire_owned_graph_node(
     run_control::Bool=false,
     channel_units=NamedTuple(),
     progressive=nothing,
-    property_observer=nothing,
+    @nospecialize(property_observer=nothing),
     property_info=PipeWireAO.SPA.PropInfo[],
-    property_getter=nothing,
-    recovery=nothing,
+    @nospecialize(property_getter=nothing),
+    @nospecialize(recovery=nothing),
     reference_clock::PipeWireAO.MetadataClock=PipeWireAO.METADATA_CLOCK_REALTIME,
 )
     ports = _prepare_metadata_ports(ports,owner,reference_clock)
