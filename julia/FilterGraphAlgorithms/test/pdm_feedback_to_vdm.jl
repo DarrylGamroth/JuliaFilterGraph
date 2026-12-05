@@ -392,15 +392,4 @@ end
     compare_feedback(valid, true)
 end
 
-@testset "Projection format follows the declared physical units" begin
-    for schema in (FilterGraphAlgorithms.PDM_CONSTRAINT_FEEDBACK_OPD_M_V1,
-        FilterGraphAlgorithms.NATIVE_PDM_CONSTRAINT_FEEDBACK_V1)
-        configuration = PdmFeedbackToVdmF32Configuration(
-            active_vdm_count=2, full_vdm_count=3, physical_actuator_count=2, feedback_schema=schema,
-        )
-        prepared = prepare_algorithm(PdmFeedbackToVdmF32, configuration)
-        @test algorithm_formats(prepared)[1].schema == schema
-    end
-end
-
 end

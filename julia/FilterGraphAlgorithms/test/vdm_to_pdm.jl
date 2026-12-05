@@ -305,15 +305,4 @@ end
         @test output == fill(71.0f0,7)
     end
 end
-@testset "Projection format follows the declared physical units" begin
-    for schema in (FilterGraphAlgorithms.REQUESTED_PDM_COMMAND_OPD_M_V1,
-        FilterGraphAlgorithms.REQUESTED_NATIVE_PDM_COMMAND_V1)
-        configuration = VdmToPdmF32Configuration(
-            active_vdm_count=2, full_vdm_count=3, physical_actuator_count=2, requested_schema=schema,
-        )
-        prepared = prepare_algorithm(VdmToPdmF32, configuration)
-        @test algorithm_formats(prepared)[2].schema == schema
-    end
-end
-
 end

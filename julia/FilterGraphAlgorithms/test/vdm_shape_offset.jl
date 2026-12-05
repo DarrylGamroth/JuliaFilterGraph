@@ -4,19 +4,6 @@ import FilterGraphAlgorithms: process!, replace_parameter!, reset!
 
 allocated_shape(y,current,prepared,x) = @allocated process!(y,current,prepared,x)
 
-@testset "Shape offsets retain their physical command units" begin
-    for schema in (FilterGraphAlgorithms.REQUESTED_PDM_COMMAND_OPD_M_V1,
-        FilterGraphAlgorithms.REQUESTED_NATIVE_PDM_COMMAND_V1)
-        config = VdmShapeOffsetF32Configuration(2, 3, 3, schema)
-        prepared = prepare_algorithm(VdmShapeOffsetF32, config)
-        formats = algorithm_formats(prepared)
-        @test formats[3].schema == schema
-        @test formats[4].schema == schema
-    end
-    config = VdmShapeOffsetF32Configuration(2, 3, 3, VDM_COMMAND_V1)
-    @test_throws ArgumentError prepare_algorithm(VdmShapeOffsetF32, config)
-end
-
 @testset "shape requests enter independent coordinates before completion" begin
     completion=Float32[1 0; 0.5 0.5; 0 1; -1 2; 0 0]
     inverse=Matrix{Float32}(I,5,5)

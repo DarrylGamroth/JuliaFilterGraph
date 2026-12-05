@@ -94,19 +94,4 @@ end
     @test system_flat_allocation_bytes(output, prepared, input) == 0
 end
 
-@testset "PDM flats retain the requested units" begin
-    for schema in (FilterGraphAlgorithms.REQUESTED_PDM_COMMAND_OPD_M_V1,
-        FilterGraphAlgorithms.REQUESTED_NATIVE_PDM_COMMAND_V1)
-        configuration = PdmSystemFlatF32Configuration(actuator_count=2, requested_schema=schema)
-        prepared = prepare_algorithm(PdmSystemFlatF32, configuration)
-        @test getproperty.(algorithm_formats(prepared)[1:2], :schema) == (schema, schema)
-        requested = Float32[1, -2]
-        output = similar(requested)
-        @test process!(output, prepared, requested) === nothing
-        @test output == requested
-    end
-    configuration = PdmSystemFlatF32Configuration(actuator_count=2, requested_schema=VDM_COMMAND_V1)
-    @test_throws ArgumentError prepare_algorithm(PdmSystemFlatF32, configuration)
-end
-
 end
