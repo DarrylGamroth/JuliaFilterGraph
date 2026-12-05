@@ -53,7 +53,9 @@ The scope belongs to this exact owner incarnation. Do not retain it across owner
 replacement. Calls that stage controls use the owner's existing single control
 slot; the ordinary serialized processing callback owns all scientific mutation.
 """
-function prepare_recovery(owner::PreparedGraphOwner;
+# Scope admission uses runtime names and indices; keep the concrete owner
+# type in the returned scope for processing and adoption.
+Base.@nospecializeinfer function prepare_recovery(@nospecialize(owner::PreparedGraphOwner);
     controller::Union{Nothing,Symbol}=nothing, controllers::Union{Nothing,Tuple{Vararg{Symbol}}}=nothing,
     participants::Tuple{Vararg{Symbol}}=(),
     reference_timeout_ms::Integer=_DEFAULT_RECOVERY_REFERENCE_TIMEOUT_MS)
@@ -478,7 +480,9 @@ struct NativeRecoveryControl{Scope}
 end
 
 _native_recovery(owner, ::Nothing) = nothing
-function _native_recovery(owner::PreparedGraphOwner, configuration::NamedTuple)
+Base.@nospecializeinfer function _native_recovery(
+    @nospecialize(owner::PreparedGraphOwner), configuration::NamedTuple,
+)
     xor(haskey(configuration, :controller), haskey(configuration, :controllers)) && haskey(configuration, :participants) &&
         all(name -> name in (:controller, :controllers, :participants, :reference_timeout_ms), keys(configuration)) ||
         throw(ArgumentError("recovery must declare controller, participants and optional reference_timeout_ms"))

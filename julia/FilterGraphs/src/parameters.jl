@@ -86,7 +86,12 @@ function _parameter_transaction(graph::PreparedGraph, plans::Tuple, touched::Tup
     return PreparedParameterTransaction(plans, touched, derived)
 end
 
-function _prepare_parameter_transaction(graph::PreparedGraph, updates::Pair...)
+# This checked control path handles topology and wire array types dynamically.
+# Keep specialization at individual Parameter routes and in Plan adoption.
+Base.@nospecializeinfer function _prepare_parameter_transaction(
+    @nospecialize(graph::PreparedGraph), updates::Pair...,
+)
+    @nospecialize updates
     isempty(updates) && throw(
         ArgumentError("Parameter Port transaction must not be empty"),
     )
