@@ -68,6 +68,7 @@ expansion_format(prepared) = algorithm_format(prepared, Symbol("active-to-full")
         :active_vdm_count,
         :full_vdm_count,
         :physical_actuator_count,
+        :requested_schema,
     )
 
     ports = algorithm_ports(VdmToPdmF32)

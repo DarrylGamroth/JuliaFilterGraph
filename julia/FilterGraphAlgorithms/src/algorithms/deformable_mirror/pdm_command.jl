@@ -339,6 +339,14 @@ function _pdm_command_schemas(demanded)
     throw(ArgumentError("unsupported physical actuator command schema: $demanded"))
 end
 
+_pdm_port_schema(::Nothing, port) = getproperty(first(_PDM_COMMAND_SCHEMAS), port)
+
+function _pdm_port_schema(schema, port)
+    any(ports -> getproperty(ports, port) == schema, _PDM_COMMAND_SCHEMAS) ||
+        throw(ArgumentError("unsupported physical mirror $port schema: $schema"))
+    return schema
+end
+
 function _pdm_unit_schema(schema)
     schema in (PDM_ENGINEERING_OFFSET_V1, APPLIED_DM_COMMAND_OPD_UM_V1) &&
         return DEMANDED_PDM_COMMAND_V1

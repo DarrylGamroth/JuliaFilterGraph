@@ -83,23 +83,24 @@ Float32 addition of a configured physical-DM system flat to a requested command.
     label = "pdm-system-flat-f32"
     failure = PdmSystemFlatFailure
 
-    """Configuration for [`PdmSystemFlatF32`](@ref)."""
+    """Set the actuator count and the shared units of the command and flat."""
     @configuration PdmSystemFlatF32Configuration begin
         actuator_count::Int => construction
+        (requested_schema::Union{Nothing,String} = nothing) => graph_rebuild
     end
 
     ports(configuration) = (
         input(
             :requested,
-            schema_element_type(REQUESTED_PDM_COMMAND_V1),
+            Float32,
             (configuration.actuator_count,),
-            REQUESTED_PDM_COMMAND_V1,
+            _pdm_port_schema(configuration.requested_schema, :requested),
         ),
         output(
             :requested_with_system_flat,
-            schema_element_type(REQUESTED_PDM_COMMAND_V1),
+            Float32,
             (configuration.actuator_count,),
-            REQUESTED_PDM_COMMAND_V1;
+            _pdm_port_schema(configuration.requested_schema, :requested);
             name="requested-with-system-flat",
             metadata_from=:requested,
         ),
@@ -124,3 +125,6 @@ Float32 addition of a configured physical-DM system flat to a requested command.
         _process_pdm_system_flat!(requested_with_system_flat, plan, requested)
     end
 end
+
+PdmSystemFlatF32Configuration(actuator_count) =
+    PdmSystemFlatF32Configuration(actuator_count, nothing)

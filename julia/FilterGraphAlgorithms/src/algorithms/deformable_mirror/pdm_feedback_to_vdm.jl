@@ -363,7 +363,8 @@ coefficients determine any unit conversion between the two schemas.
     """
     Set active/full VDM vector lengths and physical-actuator extent. The matrix
     parameter ports map PDM feedback to full VDM space and then full to active
-    VDM space. Set `sparse_feedback=true` to use bounded sparse Float32
+    VDM space. The input has the units of `feedback_schema`.
+    Set `sparse_feedback=true` to use bounded sparse Float32
     feedback on eligible CPU and captured CUDA projections.
     """
     @configuration PdmFeedbackToVdmF32Configuration begin
@@ -371,14 +372,15 @@ coefficients determine any unit conversion between the two schemas.
         full_vdm_count::Int => graph_rebuild
         physical_actuator_count::Int => graph_rebuild
         (sparse_feedback::Bool = false) => graph_rebuild
+        (feedback_schema::Union{Nothing,String} = nothing) => graph_rebuild
     end
 
     ports(configuration) = (
         input(
             :pdm_constraint_feedback,
-            schema_element_type(PDM_CONSTRAINT_FEEDBACK_V1),
+            Float32,
             (configuration.physical_actuator_count,),
-            PDM_CONSTRAINT_FEEDBACK_V1;
+            _pdm_port_schema(configuration.feedback_schema, :feedback);
             name="pdm-constraint-feedback",
         ),
         output(
@@ -447,3 +449,9 @@ function PdmFeedbackToVdmF32Configuration(active_vdm_count, full_vdm_count, phys
         active_vdm_count, full_vdm_count, physical_actuator_count, false,
     )
 end
+
+PdmFeedbackToVdmF32Configuration(active_vdm_count, full_vdm_count, physical_actuator_count, sparse_feedback) =
+    PdmFeedbackToVdmF32Configuration(
+        active_vdm_count, full_vdm_count, physical_actuator_count, sparse_feedback,
+        nothing,
+    )

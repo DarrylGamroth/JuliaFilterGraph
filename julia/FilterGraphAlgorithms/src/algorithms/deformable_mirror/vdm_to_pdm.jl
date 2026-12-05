@@ -237,12 +237,14 @@ coordinate and unit mappings.
     """
     Set active/full VDM vector lengths and physical-actuator extent. The
     `active_to_full` matrix has shape `(full_vdm_count, active_vdm_count)`; the
-    `vdm_to_pdm` matrix maps full VDM to physical actuators.
+    `vdm_to_pdm` matrix maps full VDM to physical actuators in the units of
+    `requested_schema`.
     """
     @configuration VdmToPdmF32Configuration begin
         active_vdm_count::Int => graph_rebuild
         full_vdm_count::Int => graph_rebuild
         physical_actuator_count::Int => graph_rebuild
+        (requested_schema::Union{Nothing,String} = nothing) => graph_rebuild
     end
 
     ports(configuration) = (
@@ -255,9 +257,9 @@ coordinate and unit mappings.
         ),
         output(
             :requested_pdm_command,
-            schema_element_type(REQUESTED_PDM_COMMAND_V1),
+            Float32,
             (configuration.physical_actuator_count,),
-            REQUESTED_PDM_COMMAND_V1;
+            _pdm_port_schema(configuration.requested_schema, :requested);
             name="requested-pdm-command",
             metadata_from=:vdm_command,
         ),
@@ -353,3 +355,8 @@ end
 function process!(output::AbstractVector, prepared::PreparedAlgorithm{VdmToPdmF32}, input::AbstractVector)
     return _process_vdm_to_pdm!(output, prepared.workspace, prepared.plan, input)
 end
+
+VdmToPdmF32Configuration(active_vdm_count, full_vdm_count, physical_actuator_count) =
+    VdmToPdmF32Configuration(
+        active_vdm_count, full_vdm_count, physical_actuator_count, nothing,
+    )

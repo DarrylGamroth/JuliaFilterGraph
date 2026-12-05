@@ -92,17 +92,21 @@ clears scratch and retains the adopted shape and projections.
 @algorithm VdmShapeOffsetF32 begin
     label = "vdm-shape-offset-f32"
     failure = VectorLinearCombinationFailure
+    """Set the mirror extents and the units of the physical shape offset."""
     @configuration VdmShapeOffsetF32Configuration begin
         active_vdm_count::Int => graph_rebuild
         full_vdm_count::Int => graph_rebuild
         physical_actuator_count::Int => graph_rebuild
+        (requested_schema::Union{Nothing,String} = nothing) => graph_rebuild
     end
     ports(configuration) = (
         input(:requested, Float32, (configuration.active_vdm_count,), VDM_COMMAND_V1),
         output(:output, Float32, (configuration.active_vdm_count,), VDM_COMMAND_V1; metadata_from=:requested),
-        output(:current_offset, Float32, (configuration.physical_actuator_count,), REQUESTED_PDM_COMMAND_V1;
+        output(:current_offset, Float32, (configuration.physical_actuator_count,),
+            _pdm_port_schema(configuration.requested_schema, :requested);
             name="current-offset", metadata_from=:requested),
-        parameter(:shape_offset, Float32, (configuration.physical_actuator_count,), REQUESTED_PDM_COMMAND_V1;
+        parameter(:shape_offset, Float32, (configuration.physical_actuator_count,),
+            _pdm_port_schema(configuration.requested_schema, :requested);
             name="shape-offset", replace=_replace_shape_offset),
         parameter(:active_to_full, Float32, (configuration.full_vdm_count, configuration.active_vdm_count),
             ACTIVE_TO_FULL_VDM_PROJECTION_V1; name="active-to-full", replace=_replace_shape_completion),
@@ -124,3 +128,8 @@ clears scratch and retains the adopted shape and projections.
     end
     process!(plan, workspace) = _process_vdm_shape_offset!(output, current_offset, workspace, plan, requested)
 end
+
+VdmShapeOffsetF32Configuration(active_vdm_count, full_vdm_count, physical_actuator_count) =
+    VdmShapeOffsetF32Configuration(
+        active_vdm_count, full_vdm_count, physical_actuator_count, nothing,
+    )

@@ -74,7 +74,7 @@ workspace_reset_allocation_bytes(workspace) = @allocated reset!(workspace)
     @test map(
         field -> field.name,
         algorithm_configuration(PdmFeedbackToVdmF32),
-    ) == (:active_vdm_count, :full_vdm_count, :physical_actuator_count, :sparse_feedback)
+    ) == (:active_vdm_count, :full_vdm_count, :physical_actuator_count, :sparse_feedback, :feedback_schema)
     @test PdmFeedbackToVdmF32Configuration(2, 3, 2).sparse_feedback === false
 
     ports = algorithm_ports(PdmFeedbackToVdmF32)

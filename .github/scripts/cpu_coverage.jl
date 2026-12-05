@@ -30,6 +30,7 @@ const TEST_FILES = (
         "scc_reconstructor_preparation.jl",
         "thin_plate_vdm_completion.jl",
         "pdm_command.jl",
+        "physical_mirror_port_schemas.jl",
     ),
     FilterGraphs=(
         "captured_validation.jl",

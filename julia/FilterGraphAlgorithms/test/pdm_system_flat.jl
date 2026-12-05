@@ -20,7 +20,7 @@ system_flat_allocation_bytes(output, prepared, input) =
     @test FilterGraphAlgorithms.algorithm_failure_type(PdmSystemFlatF32) ===
           PdmSystemFlatFailure
     @test map(field -> field.name, algorithm_configuration(PdmSystemFlatF32)) ==
-          (:actuator_count,)
+          (:actuator_count, :requested_schema)
     @test first(algorithm_configuration(PdmSystemFlatF32)).update isa
           ConstructionConfiguration
 
