@@ -159,11 +159,7 @@ function reset!(workspace::PyramidReadoutReconstructionWorkspace)
     workspace.committed_gain = 0.0f0
     workspace.candidate_gain = 0.0f0
     workspace.candidate_mean = 0.0f0
-    workspace.frame.active = false
-    workspace.frame.sequence = 0
-    workspace.frame.expected_ordinal = 0
-    workspace.frame.pending_discontinuity = false
-    workspace.frame.current_discontinuity = false
+    _complete_detector_readout!(workspace.frame)
     return _clear_pyramid_readout_partial!(workspace)
 end
 
