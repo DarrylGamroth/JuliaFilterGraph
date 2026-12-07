@@ -15,6 +15,7 @@ const TEST_FILES = (
         "dense_vector_reconstruction.jl",
         "incremental_dense_reconstruction.jl",
         "detector_block_order.jl",
+        "detector_readout.jl",
         "process_result.jl",
         "optical_gain_estimator.jl",
         "docrime_interaction_matrix.jl",
