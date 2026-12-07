@@ -365,4 +365,13 @@ function _graph_spec(document::AbstractDict)
     )
 end
 
-_load_graph(path::AbstractString) = _graph_spec(_parse_spa_json(read(path, String)))
+"""
+    read_graph_document(path)
+
+Read a graph or composition file and parse its SPA-JSON fields. Pass the
+document to the appropriate preparer to validate its contents.
+"""
+read_graph_document(path::AbstractString) = _parse_spa_json(read(path, String))
+
+_load_graph(path::AbstractString) = _load_graph(read_graph_document(path))
+_load_graph(document::AbstractDict) = _graph_spec(document)

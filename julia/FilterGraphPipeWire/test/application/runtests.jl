@@ -15,7 +15,7 @@ const LEAKY = joinpath(@__DIR__, "data", "leaky-graph.conf")
 const ROW_GRAPH = joinpath(@__DIR__, "data", "pixel-pyramid-row.conf")
 const SCC_GRAPH = joinpath(@__DIR__, "data", "cred2-ingress.conf")
 
-include("composition.jl")
+include("graph_document.jl")
 include("source_channels.jl")
 
 @testset "deployment validation uses real metadata only when processing" begin

@@ -189,20 +189,17 @@ function _prepare_service_graph(path::AbstractString; declarations, execution,
     if get(ENV, "JULIA_FGPW_CALLBACK_METRICS_CAPACITY", "0") != "0"
         enable_callback_metrics!()
     end
-    composition = haskey(FilterGraphs._parse_spa_json(read(path, String)), "filter.composition")
-    if composition
+    document = FilterGraphs.read_graph_document(path)
+    graph = if haskey(document, "filter.composition")
         execution === :complete_frame && feedback === nothing ||
             throw(ArgumentError("composition owns its feedback and requires complete-frame execution"))
-    end
-    graph = if execution === :row_block
-        Base.invokelatest(FilterGraphs.prepare_cpu_progressive_graph,
-            path; algorithms=declarations, workers=workers,
-            matrix_layout=matrix_layout, worker_thread_ids,
-        )
-    elseif composition
-        Base.invokelatest(FilterGraphs.prepare_composition, path; algorithms=declarations)
+        Base.invokelatest(FilterGraphs.prepare_composition, document;
+            directory=dirname(abspath(path)), algorithms=declarations)
+    elseif execution === :row_block
+        Base.invokelatest(FilterGraphs.prepare_cpu_progressive_graph, document;
+            algorithms=declarations, workers, matrix_layout, worker_thread_ids)
     else
-        Base.invokelatest(FilterGraphs.prepare_graph, path; algorithms=declarations)
+        Base.invokelatest(FilterGraphs.prepare_graph, document; algorithms=declarations)
     end
     try
         checked = checked_graph(graph)

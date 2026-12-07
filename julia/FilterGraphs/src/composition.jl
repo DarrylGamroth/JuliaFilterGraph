@@ -111,7 +111,12 @@ function _composition_endpoint(spec, name, direction)
     return only(matches)
 end
 
-"""Prepare a `filter.composition` SPA-JSON descriptor referencing ordinary graph files.
+"""
+    prepare_composition(path; algorithms)
+    prepare_composition(document::AbstractDict; directory, algorithms)
+
+Prepare a `filter.composition` SPA-JSON descriptor referencing ordinary graph files.
+For a parsed document, supply the descriptor's directory to resolve its paths.
 
 `branches` is a nonempty bounded list of objects with `name`, `graph`, `input`,
 `correction`, `feedback`, `shared-input`, and `shared-feedback`. `shared` names
@@ -121,7 +126,10 @@ Only SCC incomplete-pair rejection is recoverable; any other rejection or
 exception latches failure until global reset.
 """
 function prepare_composition(path::AbstractString; algorithms::Tuple)
-    document = _parse_spa_json(read(path, String))
+    return prepare_composition(read_graph_document(path); directory=dirname(abspath(path)), algorithms)
+end
+
+function prepare_composition(document::AbstractDict; directory::AbstractString, algorithms::Tuple)
     _reject_unknown_keys(document, ("node.name", "filter.composition"), "composition document")
     descriptor = get(document, "filter.composition", nothing)
     descriptor isa AbstractDict || throw(GraphConfigurationError("filter.composition must be an object"))
@@ -129,7 +137,6 @@ function prepare_composition(path::AbstractString; algorithms::Tuple)
     rows = get(descriptor, "branches", nothing)
     rows isa AbstractVector && 1 <= length(rows) <= 16 || throw(GraphConfigurationError(
         "composition requires 1:16 independent branches"))
-    directory = dirname(abspath(path))
     specs = GraphSpec[]
     names = Symbol[]
     for row in rows
