@@ -23,6 +23,34 @@ function Base.getindex(vector::ReadCountingVector, index::Int)
     return vector.values[index]
 end
 
+mutable struct FillCountingVector{T} <: AbstractVector{T}
+    data::Vector{T}
+    fills::Int
+end
+
+Base.size(vector::FillCountingVector) = size(vector.data)
+Base.getindex(vector::FillCountingVector, index::Int) = vector.data[index]
+function Base.fill!(vector::FillCountingVector, value)
+    fill!(vector.data, value)
+    vector.fills += 1
+    return vector
+end
+
+@testset "superseding a partial reconstruction clears each buffer once" begin
+    values = FillCountingVector(zeros(Float32, 2), 0)
+    seen = FillCountingVector(fill(false, 4), 0)
+    workspace = FilterGraphAlgorithms._prepared_incremental_dense_reconstruction_workspace(values, seen)
+    for sequence in 1:2
+        values.data[1] = 3f0
+        seen.data[1] = true
+        @test FilterGraphAlgorithms._accept_incremental_dense_reconstruction_block!(workspace, SampleMetadata(sequence))
+        @test values.fills == seen.fills == sequence
+        @test all(iszero, values) && !any(seen)
+        @test workspace.current_discontinuity == (sequence == 2)
+        @test !workspace.pending_discontinuity
+    end
+end
+
 function prepared_fixture(; reconstructor=Float32[1, 2, 3, 4, -1, 0.5, 2, -2],
         coefficient_storage="fp32", measurement_count=4, measurement_block_capacity=3,
         reconstructed_count=2)
