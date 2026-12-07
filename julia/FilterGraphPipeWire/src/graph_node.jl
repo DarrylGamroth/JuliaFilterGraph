@@ -2161,6 +2161,8 @@ function _process_graph_buffers!(
 end
 
 
+struct RetainedMetadataUnavailable end
+
 function _process_graph_buffers!(
     owner::PreparedGraphOwner,
     join::FilterGraphs.PreparedLatestHold{PrimaryIndex,HeldIndex},
@@ -2189,6 +2191,14 @@ function _process_graph_buffers!(
             primary_buffer,
         )
         primary_metadata = _buffer_metadata(primary_buffer)
+        state = join.state
+        # Match the primary admission rules before aging or using the held sample.
+        if state.status == FilterGraphs._LATEST_HOLD_VALID && state.primary_cycles < join.max_primary_cycles &&
+                !(primary_metadata.present && primary_metadata.value.corrupted)
+            _preflight_output_records!(values(owner.output_records), values(owner.input_records),
+                owner.output_metadata_source_inputs, outputs, 1, PrimaryIndex, primary_buffer) ||
+                return RetainedMetadataUnavailable()
+        end
         _retain_metadata!(getfield(values(owner.input_records),PrimaryIndex),primary_buffer,primary_metadata)
         _adopt_pending_parameters!(owner)
         result = FilterGraphs._process_primary_candidate_admitted!(
@@ -2219,22 +2229,30 @@ end
 
 @inline _synchronized_terminal(result) = result isa Enum || result.terminal
 
-@inline _preflight_synchronized_window_outputs!(owner, synchronized, input, metadata, port, ::Nothing) = nothing
+@inline _completing_synchronized_slot(synchronized, metadata, port, match) =
+    FilterGraphs._completing_synchronized_slot(synchronized, metadata, port)
+
+@inline function _completing_synchronized_slot(synchronized, metadata, port, ::Val{:sequence})
+    metadata.corrupted && return 0
+    return FilterGraphs._completing_synchronized_slot(synchronized, metadata.sequence, port, nothing)
+end
+
+@inline _preflight_synchronized_window_outputs!(owner, synchronized, input, metadata, port, ::Nothing) = true
 
 @inline function _preflight_synchronized_window_outputs!(owner, synchronized, input, metadata, port, buffers)
-    slot = FilterGraphs._completing_synchronized_slot(synchronized, metadata, port)
-    iszero(slot) && return nothing
+    slot = _completing_synchronized_slot(synchronized, metadata, port, synchronized.match)
+    iszero(slot) && return true
     sources = _synchronized_records(owner, slot, owner.synchronized_callback)
-    _preflight_output_records!(values(owner.output_records), sources,
+    return _preflight_output_records!(values(owner.output_records), sources,
         owner.output_metadata_source_inputs, buffers, 1, port, input)
-    return nothing
 end
 
 @inline function _process_synchronized_buffer!(owner, synchronized, output_arrays, binding,
         buffer, metadata, index::Val{Index}, output_buffers=nothing) where {Index}
     metadata.present || throw(ArgumentError("a synchronized Graph input requires Header metadata"))
     input = _borrow_buffer(binding, buffer)
-    _preflight_synchronized_window_outputs!(owner, synchronized, buffer, metadata.value, Index, output_buffers)
+    _preflight_synchronized_window_outputs!(owner, synchronized, buffer, metadata.value, Index, output_buffers) ||
+        return RetainedMetadataUnavailable()
     slot = FilterGraphs._admit_synchronized_input!(synchronized, input, metadata.value, index)
     iszero(slot) && return FilterGraphs._unavailable_result(synchronized.graph)
 
@@ -2256,6 +2274,7 @@ end
     output_arrays,
     ::Tuple{},
     inputs,
+    outputs,
     ::Val,
 )
     return FilterGraphs._unavailable_result(synchronized.graph)
@@ -2267,13 +2286,16 @@ end
     output_arrays,
     bindings::Tuple,
     inputs,
+    outputs,
     ::Val{Index},
 ) where {Index}
     buffer = inputs[Index]
     if PipeWireAO.input_available(buffer)
         result = _process_synchronized_buffer!(owner, synchronized, output_arrays, first(bindings),
-            buffer, _buffer_metadata(buffer), Val(Index))
+            buffer, _buffer_metadata(buffer), Val(Index), outputs)
+        result isa RetainedMetadataUnavailable && return result
         if _synchronized_terminal(result)
+            # The remaining Ports cannot complete a second window in Port order.
             _retain_synchronized_tail!(
                 owner,
                 synchronized,
@@ -2291,6 +2313,7 @@ end
         output_arrays,
         Base.tail(bindings),
         inputs,
+        outputs,
         Val(Index + 1),
     )
 end
@@ -2369,7 +2392,7 @@ end
     metadata, port::Int, index::Val, output_buffers) = throw(BoundsError(owner.input_bindings, port))
 
 @inline _process_synchronized_callback!(owner, synchronized, output_arrays, bindings, inputs, outputs, ::Nothing) =
-    _process_synchronized_buffers!(owner, synchronized, output_arrays, bindings, inputs, Val(1))
+    _process_synchronized_buffers!(owner, synchronized, output_arrays, bindings, inputs, outputs, Val(1))
 
 function _process_synchronized_callback!(owner, synchronized, output_arrays, bindings, inputs, outputs,
         callback::SynchronizedAcquisitionCallback)
@@ -2379,6 +2402,7 @@ function _process_synchronized_callback!(owner, synchronized, output_arrays, bin
         port = callback.arrival_order[position]
         candidate = _process_synchronized_arrival!(owner, synchronized, output_arrays,
             bindings, inputs[port], callback.arrival_metadata[port], port, Val(1), outputs)
+        candidate isa RetainedMetadataUnavailable && return candidate
         if _synchronized_terminal(candidate)
             _synchronized_terminal(result) && error(
                 "one synchronized PipeWire callback produced more than one publication unit",
@@ -2444,6 +2468,7 @@ function _process_graph_buffers!(
         outputs,
         owner.synchronized_callback,
     )
+    result isa RetainedMetadataUnavailable && return result
     return _finish_synchronized_candidate!(owner, synchronized, outputs, result)
 end
 
@@ -2534,14 +2559,14 @@ end
 @inline _preflight_callback_outputs!(owner, inputs, outputs) =
     _preflight_output_slots!(values(owner.output_records), _metadata_sources(owner), inputs, outputs, 1)
 
-@inline function _preflight_callback_outputs!(owner::PreparedGraphOwner, inputs, outputs)
-    sources = _metadata_sources(owner)
-    if owner.synchronized_callback !== nothing
-        # The ready window can have a different source than this callback's arrival.
-        sources = map(_ -> 0, sources)
-    end
-    return _preflight_output_slots!(values(owner.output_records), sources, inputs, outputs, 1)
-end
+@inline _callback_output_sources(owner, join) = _metadata_sources(owner)
+
+# The candidate's metadata source may have arrived in an earlier callback.
+@inline _callback_output_sources(owner, ::Union{FilterGraphs.PreparedSynchronizedInputs,FilterGraphs.PreparedLatestHold}) =
+    map(_ -> 0, _metadata_sources(owner))
+
+@inline _preflight_callback_outputs!(owner::PreparedGraphOwner, inputs, outputs) =
+    _preflight_output_slots!(values(owner.output_records), _callback_output_sources(owner, owner.join), inputs, outputs, 1)
 
 function _process_graph_callback!(owner, filter, inputs, outputs)
     owner.active || throw(
@@ -2564,7 +2589,8 @@ function _process_graph_callback!(owner, filter, inputs, outputs)
         recovery_changed = _adopt_pending_recovery!(owner)
         properties_changed = _adopt_pending_properties!(owner) || recovery_changed
         trace_index = _trace_graph_callback_begin!(trace, inputs)
-        _process_graph_buffers!(owner, owner.join, inputs, outputs)
+        result = _process_graph_buffers!(owner, owner.join, inputs, outputs)
+        result isa RetainedMetadataUnavailable && return nothing
         owner.process_count += UInt64(1)
         succeeded = true
     catch error
@@ -3741,29 +3767,32 @@ function _prepare_metadata_ports(ports,owner,reference_clock=PipeWireAO.METADATA
     return ports
 end
 @inline _preflight_output_records!(::Tuple{},sources::Tuple,indices::Tuple,buffers,index,
-    arriving_port=0, arriving_buffer=nothing)=nothing
+    arriving_port=0, arriving_buffer=nothing)=true
 @inline function _preflight_output_records!(outputs::Tuple,sources::Tuple,indices::Tuple,buffers,index,
         arriving_port=0, arriving_buffer=nothing)
     source_index = first(indices)
     snapshot = first(outputs)
+    fits = true
     if snapshot.propagation == 1 && !iszero(source_index)
         source = getfield(sources, source_index)
         if source_index == arriving_port
             _preflight_source_records!(snapshot, arriving_buffer, buffers[index])
         elseif source.present
-            _preflight_source_records!(snapshot, source.records, buffers[index])
+            # A join can retry its retained source with another output buffer.
+            fits = _preflight_source_records!(snapshot, source.records, buffers[index], !iszero(arriving_port))
         end
     end
     return _preflight_output_records!(Base.tail(outputs), sources, Base.tail(indices), buffers,
-        index + 1, arriving_port, arriving_buffer)
+        index + 1, arriving_port, arriving_buffer) && fits
 end
 
-@inline function _preflight_source_records!(destination, source, buffer)
+@inline function _preflight_source_records!(destination, source, buffer, retry_capacity::Bool=false)
     PipeWireAO.metadata_records_valid(PipeWireAO.metadata_records(source), destination.requirements) ||
         throw(InvalidStateException("input cannot supply required downstream metadata", :metadata))
-    PipeWireAO.metadata_fits(buffer, source) ||
+    fits = PipeWireAO.metadata_fits(buffer, source)
+    fits || retry_capacity ||
         throw(InvalidStateException("output metadata capacity cannot preserve the retained input", :metadata))
-    return nothing
+    return fits
 end
 
 @inline _finalize_output_times!(::Tuple{},::Tuple{},buffers,index)=nothing

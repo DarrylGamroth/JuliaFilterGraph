@@ -119,7 +119,6 @@ function _start_incremental_dense_reconstruction!(
     sample::SampleMetadata,
 )
     superseded = workspace.active
-    superseded && _abandon_incremental_dense_reconstruction!(workspace)
     _clear_incremental_dense_reconstruction!(workspace)
     workspace.active = true
     workspace.sequence = sample.sequence

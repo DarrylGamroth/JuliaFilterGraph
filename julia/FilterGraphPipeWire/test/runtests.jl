@@ -443,6 +443,26 @@ function native_callback_custom_value(storage,index::Int=1)
     return iszero(value) ? nothing : value
 end
 
+function invoke_native_graph_process(filter::T, native_inputs, native_outputs) where {T<:NdArrayFilter}
+    events = PipeWireAO._ndarray_filter_events(filter)
+    return GC.@preserve native_inputs native_outputs ccall(
+        events.process,
+        Cint,
+        (
+            Ref{T},
+            Ptr{PipeWireAO.LibPipeWire.pw_ndarray_filter_buffer},
+            UInt32,
+            Ptr{PipeWireAO.LibPipeWire.pw_ndarray_filter_buffer},
+            UInt32,
+        ),
+        filter,
+        pointer(native_inputs),
+        UInt32(length(native_inputs)),
+        pointer(native_outputs),
+        UInt32(length(native_outputs)),
+    )
+end
+
 @testset "FGN Header metadata mapping is transport-neutral" begin
     @test !FilterGraphPipeWire._buffer_metadata(nothing).present
 
@@ -1758,6 +1778,7 @@ end
 end
 
 include("synchronized_acquisition.jl")
+include("retained_metadata.jl")
 include("scheduled_inputs.jl")
 
 @testset "Graph callback projects FGN metadata and conditional availability" begin
