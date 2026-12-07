@@ -139,19 +139,14 @@ function FilterGraphAlgorithms._process_admitted!(
     )
     UInt64(count[1]) <= UInt64(length(measurements)) ||
         return FGA.IncrementalDenseReconstructionCountOutOfRange
-    # A new frame or an invalid continuation can cause the source to clear its
-    # candidate. Join the old DMA/compute work before any staging is reused.
-    if sample.corrupted ||
-       iszero(sample.offset) ||
-       !source.active ||
-       source.sequence != sample.sequence ||
-       sample.discontinuity ||
-       sample.offset <= source.last_offset
+    accepted = FGA._accept_incremental_dense_reconstruction_block!(source, sample)
+    # Admission updates host bookkeeping. Drain the separately owned CUDA packets
+    # when an exposure starts or is abandoned, before any packet can be reused.
+    if !accepted || iszero(sample.offset)
         _clear_gpu_dense!(executor)
         state.synchronous = false
     end
-    FGA._accept_incremental_dense_reconstruction_block!(source, sample) ||
-        return FGA.AlgorithmProcessDeferred()
+    accepted || return FGA.AlgorithmProcessDeferred()
 
     block_count = Int(count[1])
     safe = true

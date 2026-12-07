@@ -385,6 +385,7 @@ end
 
 include("named_ports.jl")
 include("lifecycle.jl")
+include("gpu_progressive_fallback.jl")
 include("properties.jl")
 include("formats.jl")
 include("rejection.jl")

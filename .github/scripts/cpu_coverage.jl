@@ -36,6 +36,7 @@ const TEST_FILES = (
     ),
     FilterGraphs=(
         "captured_validation.jl",
+        "gpu_progressive_fallback.jl",
         "cpu_loans.jl",
         "chopped_pixel_controller.jl",
         "cred2_fits_replay.jl",
