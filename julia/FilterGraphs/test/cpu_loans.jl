@@ -14,11 +14,21 @@ using FilterGraphAlgorithms, FilterGraphs, Test
     )
     prepare(c) = nothing
     process!(plan) = begin
-        output[1] = input[1]
-        input[1] < 0 && return LoanTestRejected
-        output[2] = input[2]
+        values = something(plan, input)
+        output[1] = values[1]
+        values[1] < 0 && return LoanTestRejected
+        output[2] = values[2]
         return nothing
     end
+end
+
+# Cache the loaned input for each slot. Fixed routes use the ordinary prepared node.
+function FilterGraphs.prepare_cpu_loan_node(
+    prepared::FilterGraphAlgorithms.PreparedAlgorithm{LoanTestF32}, outputs, inputs, ::Val{false},
+)
+    return FilterGraphAlgorithms.PreparedAlgorithm(
+        LoanTestF32, only(inputs), prepared.workspace, prepared.formats,
+    )
 end
 
 @testset "CPU loan slot publication" begin
@@ -29,6 +39,9 @@ end
     outputs = ((; output=zeros(Float32, 2)), (; output=zeros(Float32, 2)),
         (; output=zeros(Float32, 2)))
     owner = prepare_cpu_loans(document; algorithms, input_slots=inputs, output_slots=outputs)
+    for (nodes, slot) in zip(owner.nodes_by_input, inputs)
+        @test only(nodes).prepared.plan === slot.input
+    end
     sample = SampleMetadata(1; terminal=true)
     @test process_cpu_loan!(owner, 1, 3, (; input=sample)) == (; output=true)
     @test outputs[3].output == inputs[1].input
