@@ -977,19 +977,7 @@ function _cpu_progressive_node(
             CpuDenseWorkspace(source.workspace, executor),
             source.formats,
         )
-        return PreparedNode(
-            FilterGraphAlgorithms.IncrementalDenseReconstructorF32,
-            node.name,
-            prepared,
-            node.input_names,
-            node.output_names,
-            node.parameter_names,
-            node.input_formats,
-            node.output_formats,
-            node.parameter_formats,
-            node.output_conditional,
-            node.output_metadata_sources,
-        )
+        return PreparedNode(node, prepared)
     catch
         close(executor)
         rethrow()
@@ -1035,24 +1023,7 @@ function _cpu_progressive_graph(
     end
     try
         node_outputs = _bind_cpu_frame_outputs!(Any[graph.node_outputs...], graph, nodes)
-        return PreparedGraph(
-            nodes,
-            graph.node_failure_types,
-            node_outputs,
-            graph.node_output_available,
-            graph.node_output_metadata,
-            graph.node_inflight,
-            graph.input_routes,
-            graph.parameter_routes,
-            graph.output_routes,
-            graph.input_formats,
-            graph.parameter_formats,
-            graph.output_formats,
-            graph.output_conditional,
-            graph.published_metadata,
-            graph.default_input_metadata,
-            graph.result_types,
-        )
+        return PreparedGraph(graph, nodes, node_outputs)
     catch
         _close_cpu_progressive_nodes!(nodes)
         rethrow()

@@ -40,6 +40,25 @@
     @test FilterGraphs.rejection_context(duplicate).node === :second
 end
 
+@testset "rebound graph storage and diagnostics" begin
+    declarations = (LeakyIntegratorF32, TestGateF32)
+    checked = prepare_graph(GRAPH_FIXTURE; algorithms=declarations)
+    fresh = prepare_graph(GRAPH_FIXTURE; algorithms=declarations)
+    outputs = (output=zeros(Float32, 3),)
+    @test process!(outputs, checked, (input=fill(-2f0, 3),)) === TestGateRejected
+
+    integrator = @inferred FilterGraphs.PreparedNode(checked.nodes[1], fresh.nodes[1].prepared)
+    nodes = (integrator, checked.nodes[2])
+    rebound = @inferred FilterGraphs.PreparedGraph(checked, nodes, fresh.node_outputs)
+    @test FilterGraphs.rejection_context(rebound) === nothing
+    sample = SampleMetadata(13)
+    @test process!(outputs, rebound, (input=ones(Float32, 3),), (input=sample,)) == (output=true,)
+    @test outputs.output == only(fresh.node_outputs[1]) == ones(Float32, 3)
+    @test only(checked.node_outputs[1]) == fill(-2f0, 3)
+    @test FilterGraphs.output_metadata(checked) == (output=sample,)
+    @test FilterGraphs.rejection_context(checked).reason === TestGateRejected
+end
+
 @testset "captured per-frame rejection diagnostics" begin
     graph = prepare_graph_text(CAPTURED_PASS_GATE_GRAPH; algorithms=(FastPassF32, CapturedGateF32))
     captured = prepare_captured_graph(graph, TestCapturedDevice())

@@ -223,19 +223,7 @@ function _gpu_progressive_node(
         UInt64(0),
     )
     prepared = PreparedGpuDenseReconstructor(source.plan, workspace, source.formats)
-    return PreparedNode(
-        FilterGraphAlgorithms.IncrementalDenseReconstructorF32,
-        node.name,
-        prepared,
-        node.input_names,
-        node.output_names,
-        node.parameter_names,
-        node.input_formats,
-        node.output_formats,
-        node.parameter_formats,
-        node.output_conditional,
-        node.output_metadata_sources,
-    )
+    return PreparedNode(node, prepared)
 end
 
 """
@@ -299,24 +287,7 @@ function prepare_gpu_progressive_graph(
         ),
     )
     nodes = map(node -> _gpu_progressive_node(node, device, Int(lanes)), graph.nodes)
-    prepared = PreparedGraph(
-        nodes,
-        graph.node_failure_types,
-        graph.node_outputs,
-        graph.node_output_available,
-        graph.node_output_metadata,
-        graph.node_inflight,
-        graph.input_routes,
-        graph.parameter_routes,
-        graph.output_routes,
-        graph.input_formats,
-        graph.parameter_formats,
-        graph.output_formats,
-        graph.output_conditional,
-        graph.published_metadata,
-        graph.default_input_metadata,
-        graph.result_types,
-    )
+    prepared = PreparedGraph(graph, nodes, graph.node_outputs)
     owner = PreparedGpuProgressiveGraph(prepared, false)
     lock(_gpu_progressive_roots_lock) do
         _gpu_progressive_roots[owner] = nothing

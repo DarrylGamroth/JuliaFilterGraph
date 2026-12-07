@@ -56,6 +56,14 @@ function PreparedNode(
     )
 end
 
+function PreparedNode(node::PreparedNode{D}, prepared) where {D}
+    return PreparedNode(
+        D, node.name, prepared, node.input_names, node.output_names, node.parameter_names,
+        node.input_formats, node.output_formats, node.parameter_formats,
+        node.output_conditional, node.output_metadata_sources,
+    )
+end
+
 """
     PreparedGraph
 
@@ -80,6 +88,18 @@ struct PreparedGraph{N,NF,B,A,M,I,IR,PR,OR,IF,PF,OF,OC,PM,DM,RT,RS}
     default_input_metadata::DM
     result_types::RT
     rejection::RS
+end
+
+# Keep the checked routes and publication state when installing executor bindings.
+# The preparation constructor allocates rejection diagnostics for the new owner.
+@inline function PreparedGraph(graph::PreparedGraph, nodes::Tuple, node_outputs::Tuple)
+    return PreparedGraph(
+        nodes, graph.node_failure_types, node_outputs, graph.node_output_available,
+        graph.node_output_metadata, graph.node_inflight, graph.input_routes,
+        graph.parameter_routes, graph.output_routes, graph.input_formats,
+        graph.parameter_formats, graph.output_formats, graph.output_conditional,
+        graph.published_metadata, graph.default_input_metadata, graph.result_types,
+    )
 end
 
 @inline _metadata_source_input(::PreparedGraph, ::ExternalInput{Index}) where {Index} = Index
