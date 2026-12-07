@@ -145,10 +145,8 @@ function _enqueue_measurement_accumulation!(backend, candidate, matrix, packet, 
     return nothing
 end
 
-_abandon_progressive_frame!(frame::FGA.DetectorReadoutFrame) = FGA._abandon_detector_readout!(frame)
-_abandon_progressive_frame!(frame::FGA.RowBlockFrame) = FGA._abandon_row_block_frame!(frame)
-_complete_progressive_frame!(frame::FGA.DetectorReadoutFrame) = FGA._complete_detector_readout!(frame)
-_complete_progressive_frame!(frame::FGA.RowBlockFrame) = FGA._complete_row_block_frame!(frame)
+_abandon_progressive_frame!(frame::FGA.DetectorBlockFrame) = FGA._finish_detector_block_frame!(frame; discontinuity=true)
+_complete_progressive_frame!(frame::FGA.DetectorBlockFrame) = FGA._finish_detector_block_frame!(frame)
 
 _progressive_frame(::Integer) = FGA.RowBlockFrame()
 _progressive_frame(::AbstractVector) = FGA.DetectorReadoutFrame()

@@ -557,23 +557,4 @@ end
     @test candidate == fill(-eps(Float32)^2, outputs)
 end
 
-@testset "row blocks use physical identity independently of Header publication" begin
-    FGA=FilterGraphAlgorithms
-    domain=ntuple(UInt8,16)
-    id=SampleAcquisitionIdentity(domain,7,typemax(UInt64))
-    time=SampleReferenceTimestamp(123_000_000_456)
-    initial=SampleMetadata(100,0;acquisition_identity=id,exposure_duration_nanoseconds=10,reference_timestamp=time)
-    terminal=SampleMetadata(initial;sequence=101,offset=1,terminal=true)
-    frame=FGA.RowBlockFrame()
-    @test first(FGA._accept_row_block!(frame,initial,0,1,2))
-    @test first(FGA._accept_row_block!(frame,terminal,1,1,2))
-    for changed in (SampleMetadata(terminal;acquisition_identity=SampleAcquisitionIdentity(domain,8,typemax(UInt64))),
-            SampleMetadata(terminal;exposure_duration_nanoseconds=11),
-            SampleMetadata(terminal;reference_timestamp=SampleReferenceTimestamp(124_000_000_456)))
-        frame=FGA.RowBlockFrame()
-        @test first(FGA._accept_row_block!(frame,initial,0,1,2))
-        @test !first(FGA._accept_row_block!(frame,changed,1,1,2))
-    end
-end
-
 end
