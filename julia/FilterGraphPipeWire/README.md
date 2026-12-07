@@ -56,6 +56,13 @@ identity. The downstream port must accept storage for that record. If an
 Algorithm deliberately replaces the source metadata, declare
 `propagation=:replace` on that output. Use `:drop` to discard inherited records.
 
+A synchronized or latest/hold node can inherit metadata from an earlier
+arrival. If the current output buffer cannot hold that retained record, the
+node leaves that candidate pending and its controller state intact. To retry
+it, deliver the completing input or primary frame again with an output buffer
+large enough for the record. If every negotiated buffer is too small, the
+output needs a larger metadata allocation.
+
 Scientific algorithms remain in FilterGraphAlgorithms. The native SDK requires
 PipeWireAO 0.9.7 / PipeWireAO_jll 4.0.2+0 or newer within the supported majors.
 Owner-loop command endpoints additionally require a native SDK exporting

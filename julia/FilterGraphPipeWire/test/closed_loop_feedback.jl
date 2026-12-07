@@ -42,30 +42,6 @@ function callback_closed_loop_inputs(residual_error, constraint_feedback; header
     )
 end
 
-function invoke_native_graph_process(
-    filter::T,
-    native_inputs::NativeCallbackStorage{PipeWireAO.LibPipeWire.pw_ndarray_filter_buffer},
-    native_outputs::NativeCallbackStorage{PipeWireAO.LibPipeWire.pw_ndarray_filter_buffer},
-) where {T<:NdArrayFilter}
-    events = PipeWireAO._ndarray_filter_events(filter)
-    return GC.@preserve native_inputs native_outputs ccall(
-        events.process,
-        Cint,
-        (
-            Ref{T},
-            Ptr{PipeWireAO.LibPipeWire.pw_ndarray_filter_buffer},
-            UInt32,
-            Ptr{PipeWireAO.LibPipeWire.pw_ndarray_filter_buffer},
-            UInt32,
-        ),
-        filter,
-        pointer(native_inputs),
-        UInt32(length(native_inputs)),
-        pointer(native_outputs),
-        UInt32(length(native_outputs)),
-    )
-end
-
 function callback_closed_loop_header(sequence::Integer)
     return BufferHeader(
         SPA.META_HEADER_FLAG_MARKER,

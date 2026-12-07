@@ -181,7 +181,10 @@ end
             @test native_callback_acquisition(wide_output).identity.sequence == 1
             @test native_callback_custom_value(wide_output) == 91
 
-            @test_throws InvalidStateException run_synchronized_callback!(node, finish2, narrow_output)
+            @test invoke_native_graph_process(node.filter, finish2, narrow_output) == 0
+            @test node.filter.callback_error[] === nothing
+            @test native_callback_flags(narrow_output) ==
+                PipeWireAO.LibPipeWire.PW_NDARRAY_FILTER_BUFFER_FLAG_OUTPUT_UNAVAILABLE
             @test leaky_integrator_state(workspace) == output == fill(111f0, 2)
             @test FilterGraphs.synchronized_input_counters(owner).aborted_windows == 0
             @test run_synchronized_callback!(node, finish2, wide_output) === nothing
