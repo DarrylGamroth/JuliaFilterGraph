@@ -39,6 +39,7 @@ include("controller_graph.jl")
 include("version.jl")
 export required_input_sample_metadata
 
+public read_graph_document
 public PreparedComposition, prepare_composition, composition_observation
 
 export GraphConfigurationError

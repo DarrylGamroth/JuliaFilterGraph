@@ -1236,6 +1236,7 @@ end
 
 """
     prepare_cpu_progressive_graph(path; algorithms, workers, worker_thread_ids, matrix_layout)
+    prepare_cpu_progressive_graph(document::AbstractDict; algorithms, workers, worker_thread_ids, matrix_layout)
 
 Prepare an ordered CPU Graph whose incremental dense reconstructors partition
 each admitted measurement block over persistent output-row workers. Supported
@@ -1260,13 +1261,13 @@ with ThreadPinning.jl before preparation. Sticky workers poll the published
 prefix and yield after a bounded spin; unplaced workers yield on an empty poll.
 """
 function prepare_cpu_progressive_graph(
-    path::AbstractString;
+    source::Union{AbstractString,AbstractDict};
     algorithms::Tuple,
     worker_thread_ids::Union{Nothing,AbstractVector{<:Integer}}=nothing,
     workers::Union{Nothing,Int}=nothing,
     matrix_layout::Union{Nothing,Symbol}=nothing,
 )
-    spec = _load_graph(path)
+    spec = _load_graph(source)
     configured = spec.cpu_execution
     selected_workers = isnothing(workers) ?
         (isnothing(worker_thread_ids) ?

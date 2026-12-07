@@ -47,6 +47,7 @@ const TEST_FILES = (
         "stateful_example.jl",
     ),
     FilterGraphPipeWire=(
+        "application/graph_document.jl",
         "source_channels.jl",
         "parameter_ports.jl",
         "preparation.jl",
