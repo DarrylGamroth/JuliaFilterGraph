@@ -21,12 +21,10 @@ must use the output arrays passed to its process method for those Ports.
 """
 prepare_cpu_loan_node(prepared, outputs, inputs, fixed) = prepared
 
-function _prepare_cpu_loan_binding(node::PreparedNode{D}, outputs, inputs, fixed) where {D}
+function _prepare_cpu_loan_binding(node::PreparedNode, outputs, inputs, fixed)
     prepared = prepare_cpu_loan_node(node.prepared, outputs, inputs, fixed)
     prepared === node.prepared && return node
-    return PreparedNode(D, node.name, prepared, node.input_names, node.output_names,
-        node.parameter_names, node.input_formats, node.output_formats, node.parameter_formats,
-        node.output_conditional, node.output_metadata_sources)
+    return PreparedNode(node, prepared)
 end
 
 function _cpu_loan_bindings(graph, input_slots, node_outputs)
