@@ -69,7 +69,7 @@ include("FilterGraphAlgorithmsCUDAExt/algorithms/vector/vector_linear_combinatio
 include("gpu/algorithms/vector/vector_offset.jl")
 include("gpu/algorithms/deformable_mirror/vdm_shape_offset.jl")
 
-include("FilterGraphAlgorithmsCUDAExt/preparation.jl")
+include("gpu/preparation.jl")
 include("gpu/algorithms/scc/composition.jl")
 include("FilterGraphAlgorithmsCUDAExt/algorithms/wavefront_sensor/center_of_gravity.jl")
 include("FilterGraphAlgorithmsCUDAExt/algorithms/scc/composition.jl")
