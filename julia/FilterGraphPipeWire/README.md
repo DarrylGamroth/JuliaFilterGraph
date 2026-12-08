@@ -59,6 +59,16 @@ A reset clears the retained vector. PipeWireAO propagates callback faults out
 of the standalone service loop, so restart the failed service with a fresh
 owner. Captured services accept complete frames in the graph's declared layout.
 
+A single captured GPU graph exposes a writable `node:closed` Boolean for each
+supported controller. To start open, configure `closed = false` in its
+`props`. Send `node:closed = true` to the same PipeWire node to start correcting.
+The request takes effect between complete exposures. Open continues to process
+detector frames and holds the controller output. Close resumes with the
+existing controller state and feedback. Read `node:active-generation` and
+`node:requested-generation` to confirm adoption. Reset retains the active
+Open/Close setting. A prepared replacement must match the current settings.
+The RTC owns the decision to close the loop.
+
 ### Commands and diagnostics
 
 A complete-frame service publishes all public outputs synchronously by default.

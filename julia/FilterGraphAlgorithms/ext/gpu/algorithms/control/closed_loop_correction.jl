@@ -68,11 +68,12 @@ _prepare_mode_expansion(::FilterGraphAlgorithms.SelectionProjection, device, mat
 # until this Node's output workgroup has validated every candidate.
 @kernel unsafe_indices=true function _closed_loop_feedback!(
         candidate_state, realized, frame_status, committed_state, committed_output,
-        has_output, feedback, anti_windup_gain, closed, no_hidden_modes, feedback_failure, vote
+        has_output, feedback, anti_windup_gain, closed_buffer, no_hidden_modes, feedback_failure, vote
 )
     lane = Int(@index(Local, Linear))
     valid = @inbounds iszero(frame_status[1])
     previous = @inbounds !iszero(has_output[1])
+    closed = @inbounds closed_buffer[1]
     failure = false
     index = lane
     while valid && index <= length(candidate_state)
@@ -106,12 +107,13 @@ end
 @kernel unsafe_indices=true function _closed_loop_output!(
         correction, controller_state, candidate_output, candidate_state, frame_status,
         hidden_in_state, expansion, hidden_modes, committed_state, committed_output, has_output,
-        residual_error, gain, pole, hidden_gain, closed,
+        residual_error, gain, pole, hidden_gain, closed_buffer,
         output_failure, vote
 )
     lane = Int(@index(Local, Linear))
     valid = @inbounds iszero(frame_status[1])
     previous = @inbounds !iszero(has_output[1])
+    closed = @inbounds closed_buffer[1]
     failure = false
     index = lane
     while valid && index <= length(candidate_state)
@@ -189,12 +191,13 @@ import FilterGraphAlgorithms:
                               ClosedLoopCorrectionNonFiniteFeedback,
                               ClosedLoopCorrectionNonFiniteOutput,
                               PreparedAlgorithm,
+                              captured_closed_buffer,
                               complete!,
                               enqueue!,
                               preflight,
                               reset!
 
-struct ClosedLoopCorrection{K, O, V, S, H, P, T, F}
+struct ClosedLoopCorrection{K, O, V, S, H, P, T, B, F}
     kernels::K
     outputs::O
     vectors::V
@@ -205,7 +208,7 @@ struct ClosedLoopCorrection{K, O, V, S, H, P, T, F}
     pole::T
     anti_windup_gain::T
     hidden_mode_gain::T
-    closed::Bool
+    closed_buffer::B
     failures::F
 end
 
@@ -270,7 +273,8 @@ function _prepare_capture(
     return ClosedLoopCorrection(
         kernels, (; correction, controller_state), vectors, frame_status,
         _capture_array(device, Int32[workspace.committed_has_output]), projections,
-        plan.gain, plan.pole, plan.anti_windup_gain, plan.hidden_mode_gain, plan.closed,
+        plan.gain, plan.pole, plan.anti_windup_gain, plan.hidden_mode_gain,
+        _capture_array(device, Bool[plan.closed]),
         (input = _failure_code(node_index, ClosedLoopCorrectionNonFiniteInput),
             feedback = _failure_code(node_index, ClosedLoopCorrectionNonFiniteFeedback),
             output = _failure_code(node_index, ClosedLoopCorrectionNonFiniteOutput))
@@ -278,6 +282,7 @@ function _prepare_capture(
 end
 
 preflight(::ClosedLoopCorrection) = nothing
+captured_closed_buffer(captured::ClosedLoopCorrection) = captured.closed_buffer
 
 function enqueue!(captured::ClosedLoopCorrection)
     v, k = captured.vectors, captured.kernels
@@ -285,20 +290,20 @@ function enqueue!(captured::ClosedLoopCorrection)
         ndrange = VALIDATION_WORKGROUP_SIZE)
     k.feedback!(v.candidate_state, v.realized, captured.frame_status,
         v.committed_state, v.committed_output, captured.has_output,
-        v.constraint_feedback, captured.anti_windup_gain, captured.closed, isempty(v.hidden_modes),
+        v.constraint_feedback, captured.anti_windup_gain, captured.closed_buffer, isempty(v.hidden_modes),
         captured.failures.feedback, k.vote;
         ndrange = VALIDATION_WORKGROUP_SIZE)
-    if captured.closed
-        _enqueue_projection!(captured.projections.shape_to_hidden, v.hidden_modes,
-            captured.frame_status, v.realized)
-        _enqueue_projection!(captured.projections.hidden_to_shape, v.hidden_in_state,
-            captured.frame_status, v.hidden_modes)
-    end
+    # Record both projections for every replay. They only write scratch, and
+    # the output kernel applies the result only while the loop is closed.
+    _enqueue_projection!(captured.projections.shape_to_hidden, v.hidden_modes,
+        captured.frame_status, v.realized)
+    _enqueue_projection!(captured.projections.hidden_to_shape, v.hidden_in_state,
+        captured.frame_status, v.hidden_modes)
     k.output!(captured.outputs.correction, captured.outputs.controller_state, v.candidate_output,
         v.candidate_state, captured.frame_status, v.hidden_in_state,
         _expansion_values(captured.projections.hidden_to_shape), v.hidden_modes, v.committed_state, v.committed_output, captured.has_output,
         v.residual_error, captured.gain, captured.pole,
-        captured.hidden_mode_gain, captured.closed, captured.failures.output, k.vote;
+        captured.hidden_mode_gain, captured.closed_buffer, captured.failures.output, k.vote;
         ndrange = VALIDATION_WORKGROUP_SIZE)
     return nothing
 end
@@ -340,6 +345,6 @@ function prepare_validation(c::ClosedLoopCorrection, proofs::Tuple{
     kernels = merge(c.kernels, (; validate! = _FiniteInput()))
     return ClosedLoopCorrection(
         kernels, c.outputs, c.vectors, c.frame_status, c.has_output,
-        c.projections, c.gain, c.pole, c.anti_windup_gain, c.hidden_mode_gain, c.closed, c.failures
+        c.projections, c.gain, c.pole, c.anti_windup_gain, c.hidden_mode_gain, c.closed_buffer, c.failures
     )
 end

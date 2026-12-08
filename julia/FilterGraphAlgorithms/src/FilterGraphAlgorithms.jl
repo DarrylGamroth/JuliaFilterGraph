@@ -1132,6 +1132,7 @@ public adopt_properties!
 public alias_input
 public algorithm_configuration_type
 public algorithm_failure_type
+public captured_closed_buffer
 public commit!
 public commit_properties!
 public complete!

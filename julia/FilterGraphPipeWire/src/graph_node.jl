@@ -763,7 +763,7 @@ function _latch_metadata_fault!(owner::PreparedGraphOwner,error)
     return nothing
 end
 
-mutable struct PreparedCapturedGraphSlot{Owner,IF,OF}
+mutable struct PreparedCapturedGraphSlot{Owner,IF,OF,Controls}
     first::Owner
     second::Owner
     input_formats::IF
@@ -771,7 +771,10 @@ mutable struct PreparedCapturedGraphSlot{Owner,IF,OF}
     active_index::Threads.Atomic{UInt8}
     callback_state::Threads.Atomic{UInt8}
     control_lock::ReentrantLock
+    controls::Controls
 end
+
+include("captured_properties.jl")
 
 """One fully warmed captured owner awaiting one control-plane swap."""
 mutable struct PreparedCapturedGraphReplacement{Slot,Owner}
@@ -1256,7 +1259,6 @@ end
 end
 
 @inline _adopt_pending_properties!(::PreparedCapturedGraphOwner) = false
-@inline _adopt_pending_properties!(::PreparedCapturedGraphSlot) = false
 
 @inline _parameter_adoption_count(owner::PreparedGraphOwner) =
     owner.parameter_adoption_count
@@ -1324,6 +1326,7 @@ function PreparedCapturedGraphSlot(owner::PreparedCapturedGraphOwner)
         Threads.Atomic{UInt8}(UInt8(1)),
         Threads.Atomic{UInt8}(_CAPTURED_CALLBACK_IDLE),
         ReentrantLock(),
+        _captured_loop_control(FilterGraphs.captured_loop_properties(graph)),
     )
 end
 
@@ -1920,6 +1923,7 @@ function _reset_owner!(slot::PreparedCapturedGraphSlot)
         )
         _reset_owner!(slot.first)
         slot.second === slot.first || _reset_owner!(slot.second)
+        _adopt_pending_properties!(slot)
     finally
         unlock(slot.control_lock)
     end
@@ -1961,13 +1965,16 @@ function _prepare_owner(owner::PreparedCapturedGraphOwner)
     return nothing
 end
 
-function _prepare_owner(slot::PreparedCapturedGraphSlot)
-    lock(slot.control_lock)
-    try
-        return _prepare_owner(_active_captured_owner(slot))
-    finally
-        unlock(slot.control_lock)
+function _prepare_owner(slot::PreparedCapturedGraphSlot, filter=nothing)
+    changed = lock(slot.control_lock) do
+        adopted = _adopt_pending_properties!(slot)
+        _prepare_owner(_active_captured_owner(slot))
+        adopted
     end
+    # A write can arrive while the node is paused, before its data loop is
+    # prepared. Publish the effective generation when that pending write lands.
+    filter === nothing || _notify_graph_properties!(slot, filter, changed)
+    return nothing
 end
 
 function _process_graph_buffers!(
@@ -2535,6 +2542,10 @@ function (callback::GraphPrepareCallback)(::NdArrayFilter)
     return _prepare_owner(callback.owner)
 end
 
+function (callback::GraphPrepareCallback{<:PreparedCapturedGraphSlot})(filter::NdArrayFilter)
+    return _prepare_owner(callback.owner, filter)
+end
+
 struct GraphProcessCallback{Owner}
     owner::Owner
 end
@@ -2595,7 +2606,7 @@ end
 @inline _preflight_callback_outputs!(owner::PreparedGraphOwner, inputs, outputs) =
     _preflight_output_slots!(values(owner.output_records), _callback_output_sources(owner, owner.join), inputs, outputs, 1)
 
-function _process_graph_callback!(owner, filter, inputs, outputs)
+function _process_graph_callback!(owner, filter, inputs, outputs, property_owner=owner)
     owner.active || throw(
         InvalidStateException("the Julia Graph Node is inactive", :inactive),
     )
@@ -2614,7 +2625,7 @@ function _process_graph_callback!(owner, filter, inputs, outputs)
         _preflight_input_facts!(owner,inputs)
         _preflight_callback_outputs!(owner, inputs, outputs)
         recovery_changed = _adopt_pending_recovery!(owner)
-        properties_changed = _adopt_pending_properties!(owner) || recovery_changed
+        properties_changed = _adopt_frame_properties!(owner, property_owner) || recovery_changed
         trace_index = _trace_graph_callback_begin!(trace, inputs)
         result = _process_graph_buffers!(owner, owner.join, inputs, outputs)
         result isa RetainedMetadataUnavailable && return nothing
@@ -2666,7 +2677,7 @@ function _process_graph_callback!(
     )
     try
         owner = _active_captured_owner(slot)
-        return _process_graph_callback!(owner, filter, inputs, outputs)
+        return _process_graph_callback!(owner, filter, inputs, outputs, slot)
     finally
         slot.callback_state[] = _CAPTURED_CALLBACK_IDLE
     end
@@ -2974,7 +2985,7 @@ function (callback::GraphSetPropertiesCallback)(
     _reject_extra_property_writes(callback.getter, properties)
     any(pair -> pair.first == _CHANNELS_PROPERTY, properties.values) &&
         throw(ArgumentError("source ndarray channels are read-only"))
-    callback.owner isa PreparedGraphOwner ||
+    _has_property_handoff(callback.owner) ||
         throw(ArgumentError("this Graph owner has no writable scalar properties"))
     # This control callback runs off the processing path. Opt-in timestamps
     # distinguish entry, dynamic preparation, and handoff without frame logs.
@@ -3088,7 +3099,7 @@ Base.@nospecializeinfer function _pipewire_owned_graph_node(
             property_info,
             on_get_properties=GraphGetPropertiesCallback(owner, channels, observer, getter, recovery_control),
             on_properties=GraphSetPropertiesCallback(owner, observer, getter, recovery_control),
-            (owner isa PreparedGraphOwner ?
+            (_has_property_handoff(owner) ?
                 (; on_apply_properties=GraphApplyPropertiesCallback(owner)) : (;))...,
             reset_control=run_control,
             on_reset=GraphResetCallback(owner),
@@ -3141,7 +3152,7 @@ Base.@nospecializeinfer function _pipewire_owned_graph_node(
         _precompile_parameter_preparation!(owner)
     end
     if !isempty(property_info)
-        if owner isa PreparedGraphOwner
+        if _has_property_handoff(owner)
             precompile(PipeWireAO._ndarray_filter_apply_properties, (typeof(filter),))
             precompile(GraphApplyPropertiesCallback(owner), (typeof(filter),))
         end
@@ -3366,6 +3377,7 @@ function _replace_graph!(
                 ),
             )
 
+        _check_replacement_loop_properties(slot, replacement.owner.graph)
         _copy_output_metadata_policy!(replacement.owner,_active_captured_owner(slot))
         active_index = slot.active_index[]
         if active_index == UInt8(1)

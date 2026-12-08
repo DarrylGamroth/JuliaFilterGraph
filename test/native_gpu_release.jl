@@ -204,7 +204,106 @@ function test_strict_chopped_acquisitions(backend)
     end
 end
 
+function test_service_open_close(backend)
+    text = read(joinpath(@__DIR__, "..", "julia", "FilterGraphPipeWire",
+        "test", "data", "leaky-graph.conf"), String)
+    with_release_graph(replace(text, "gain = 2.0" => "closed = false\n gain = 2.0")) do path
+        graph = prepare_service_graph(path; capture_backend=backend)
+        try
+            node = PipeWireNode(graph; connect=false)
+            try
+                filter = node.filter
+                props() = Dict(name => PipeWireAO.pod_value(pod) for
+                    (name, pod) in filter.callbacks.on_get_properties(filter).values)
+                status() = let p = props()
+                    (p["integrate:closed"], p["integrate:requested-generation"], p["integrate:active-generation"])
+                end
+                stage(value) = FilterGraphPipeWire.stage_properties!(node, SPA.Props("integrate:closed" => value))
+                function frame(sequence, drive, expected)
+                    out = fill(NaN32, 8)
+                    result = service_feedback_frame!(node, fill(drive, 8), out, sequence)
+                    @test isnothing(result.fault) && result.available
+                    @test result.header.sequence == sequence
+                    @test all(==(expected), out)
+                end
+                @test status() === (false, Int64(0), Int64(0))
+                stage(false)
+                @test status() == (false, 1, 0)
+                filter.callbacks.on_prepare(filter)
+                @test status() == (false, 1, 1)
+                frame(1, 1f0, 0f0)
+                @test_throws ArgumentError stage(Int32(1))
+                @test_throws ArgumentError FilterGraphPipeWire.stage_properties!(node,
+                    SPA.Props("integrate:closed" => true, "integrate:gain" => 3f0))
+                @test status() == (false, 1, 1)
+                stage(true)
+                @test status() == (false, 2, 1)
+                @test_throws FilterGraphAlgorithms.PropertyUpdateBusy stage(false)
+                filter.callbacks.on_apply_properties(filter)
+                @test status() == (true, 2, 2)
+                frame(2, 3f0, 6f0)
+                stage(false)
+                frame(3, 5f0, 6f0)
+                @test status() == (false, 3, 3)
+                stage(true)
+                frame(4, 2f0, 7f0)
+                filter.callbacks.on_reset(filter)
+                @test status() == (true, 4, 4)
+                frame(5, 1f0, 2f0)
+            finally
+                close(node)
+            end
+        finally
+            close_execution(graph)
+        end
+    end
+end
+
+include(joinpath(@__DIR__, "..", "julia", "FilterGraphs", "test", "composition_fixture.jl"))
+using .CompositionFixture: composition_fixture
+
+function check_composition_closed(device)
+    @testset "captured composition updates its closed integrator" begin
+        mktempdir() do directory
+            descriptor = composition_fixture(directory; captured=true)
+            composition = FilterGraphs.prepare_captured_graph(FilterGraphs.prepare_composition(descriptor; algorithms=FilterGraphAlgorithms.algorithms()), device)
+            output = map(f -> zeros(f.element_type, f.shape), FilterGraphs.output_formats(composition))
+            function step(value, sequence)
+                input = (; var"a-image"=Float32[value])
+                metadata = (; var"a-image"=SampleMetadata(sequence; terminal=true,
+                    acquisition_identity=SampleAcquisitionIdentity(ntuple(_ -> 0x11, 16), 1, sequence),
+                    reference_timestamp=SampleReferenceTimestamp(sequence)))
+                @test FilterGraphs.process!(output, composition, input, metadata).command
+                return only(output.var"a-correction")
+            end
+            @test step(0.25f0, 1) == 0.25f0
+            replace_properties!(composition, Symbol("a-integrator:closed") => false)
+            @test step(0.125f0, 2) == 0.25f0
+            replace_properties!(composition, Symbol("a-integrator:closed") => true)
+            @test step(0.125f0, 3) == 0.375f0
+            replace_properties!(composition, Symbol("a-integrator:closed") => false)
+            FilterGraphs.reset!(composition)
+            @test step(0.125f0, 1) == 0f0
+            # Reproduce a failed upload after host staging was written. The
+            # next reset must restore the requested open state on the device.
+            execution = first(composition.branches).stage.execution
+            control = only(execution.controls)
+            @test !only(control.closed)
+            FilterGraphs._with_captured_context(execution.context) do
+                fill!(FilterGraphAlgorithms.captured_closed_buffer(control.adapter), true)
+                FilterGraphs._synchronize_captured_graph!(execution.context)
+            end
+            FilterGraphs.reset!(composition)
+            @test step(0.125f0, 1) == 0f0
+        end
+    end
+end
+
 @testset "Native GPU release checks ($CAPTURE_BACKEND)" begin
+    check_composition_closed(CAPTURE_BACKEND === :cuda ? CUDA.device() : AMDGPU.device())
+    @testset "Live captured Open/Close" begin
+        test_service_open_close(CAPTURE_BACKEND)
+    end
     @testset "Captured service feedback" begin
         test_service_feedback(CAPTURE_BACKEND)
     end

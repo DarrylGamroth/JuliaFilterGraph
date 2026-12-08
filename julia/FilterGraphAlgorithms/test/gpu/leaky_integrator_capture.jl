@@ -11,17 +11,18 @@ function buffers(count, in_place)
     input = CUDA.zeros(Float32, count)
     candidate = in_place ? input : CUDA.fill(-17f0, count)
     return (; input, candidate, committed=CUDA.fill(-2f0, count),
-        status=CUDA.zeros(Int32, 1))
+        status=CUDA.zeros(Int32, 1), closed_buffer=CUDA.zeros(Bool, 1))
 end
 
 function compare_transition!(baseline, candidate, values, prior, closed, gain, pole)
     for case in (baseline, candidate)
         copyto!(case.input, values)
         fill!(case.status, prior)
+        fill!(case.closed_buffer, closed)
     end
     backend = KernelAbstractions.get_backend(baseline.input)
     arguments(case) = (case.candidate, case.status, case.committed, case.input,
-        gain, pole, closed, Int32(513), Int32(514))
+        gain, pole, case.closed_buffer, Int32(513), Int32(514))
     CUDAX._leaky_step!(backend, 256)(arguments(baseline)...; ndrange=256)
     CUDAX._adopt_leaky_state!(backend, 256)(baseline.committed, baseline.candidate,
         baseline.status; ndrange=length(values))

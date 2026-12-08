@@ -89,7 +89,7 @@ Construct this value with [`prepare_captured_graph`](@ref). Its device, stream,
 buffers, Algorithm adapters, native graph, and executable remain retained for
 the owner's lifetime.
 """
-mutable struct PreparedCapturedGraph{C,E,N,I,O,H,IF,OF,A,PM,DM,MS,RT,W,PF,NN,RS,MF,CM}
+mutable struct PreparedCapturedGraph{C,E,N,I,O,H,IF,OF,A,PM,DM,MS,RT,W,PF,NN,RS,MF,CM,CP}
     context::C
     executable::E
     nodes::N
@@ -112,6 +112,7 @@ mutable struct PreparedCapturedGraph{C,E,N,I,O,H,IF,OF,A,PM,DM,MS,RT,W,PF,NN,RS,
     rejection::RS
     required_sample_metadata::MF
     camera_metadata::CM
+    closed_properties::CP
 end
 
 rejection_context(graph::PreparedCapturedGraph) =
@@ -665,6 +666,7 @@ function prepare_captured_graph(
             )
         end
         executable = _prepare_captured_inputs(context, executable, device_inputs)
+        closed_properties = _prepare_captured_closed_properties(context, graph.nodes, unfused_nodes)
         availability = NamedTuple{keys(output_formats)}(
             map(_ -> true, values(output_formats)),
         )
@@ -692,6 +694,7 @@ function prepare_captured_graph(
             _rejection_state(_captured_result_types(graph.result_types, output_formats), input_formats),
             _select_captured_ports(required_input_sample_metadata(graph),ports.inputs),
             camera_metadata,
+            closed_properties,
         )
     end
 end
@@ -947,17 +950,29 @@ end
     reset!(graph::PreparedCapturedGraph)
 
 At a serialized lifecycle boundary, reset every captured Algorithm adapter and
-clear a retained fail-stop fault without replacing captured addresses. A reset
-failure leaves the owner faulted and preserves the first recorded fault.
+clear a retained fail-stop fault without replacing captured addresses. Retain
+the last accepted `closed` settings. A reset failure leaves the owner faulted
+and preserves the first recorded fault.
 """
 function reset!(graph::PreparedCapturedGraph)
     graph.state === CapturedGraphRunning && throw(CapturedGraphBusy())
     graph.snapshot_available = false
+    fault = graph.fault
+    restore_properties = fault !== nothing && fault.phase === :properties
     try
         _with_captured_context(graph.context) do
             try
+                # A failed control copy can still be reading retained host staging.
+                if restore_properties && _captured_drain_failure(graph) !== nothing
+                    _synchronize_captured_graph!(graph.context)
+                end
                 _reset_captured_nodes!(graph.nodes)
                 _reset_captured_feedback!(graph.executable)
+                if restore_properties
+                    _copy_captured_loop_values!(
+                        graph.context, graph.closed_properties, _captured_loop_values(graph), true,
+                    )
+                end
                 _synchronize_captured_graph!(graph.context)
             catch
                 _drain_captured_storage!(graph.context, graph)

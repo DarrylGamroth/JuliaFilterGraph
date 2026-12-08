@@ -84,9 +84,8 @@ is Algorithm-specific: a leaky integrator retains committed state, while other
 Algorithms may reset their state after a Plan change.
 
 This checked control-plane call may allocate and throw. Serialize it with
-`process!`, `reset!`, and other control-plane calls. It applies to ordinary
-prepared Graphs; specialized execution owners require preparation of a new owner
-from updated configuration rather than mutation of their retained Graph.
+`process!`, `reset!`, and other control-plane calls. Capacity-one captured
+Graphs support live `closed` updates through their own method.
 
 # Example
 
@@ -101,9 +100,132 @@ function replace_properties!(graph::PreparedGraph, updates::Pair...)
     return graph
 end
 
+mutable struct CapturedClosedProperty{D,H}
+    const node::Symbol
+    const id::UInt32
+    const device::D
+    const host::H
+    value::Bool
+end
+
+function _prepare_captured_closed_properties(context, nodes::Tuple, captured::Tuple)
+    properties = map(nodes, captured) do node, captured_node
+        buffer = FilterGraphAlgorithms.captured_closed_buffer(captured_node.adapter)
+        buffer === nothing && return nothing
+        plan = node.prepared.plan
+        infos = plan isa FilterGraphAlgorithms.AbstractAlgorithmPlan ?
+            FilterGraphAlgorithms.property_infos(plan) : ()
+        index = findfirst(info -> info.name === :closed, infos)
+        if index === nothing || !(infos[index].update isa FilterGraphAlgorithms.RuntimeProperty) ||
+                !(infos[index].default_value isa Bool) || size(buffer) != (1,) || eltype(buffer) !== Bool
+            throw(GraphConfigurationError("Node '$(node.name)' has an invalid captured 'closed' Property contract"))
+        end
+        id = infos[index].id
+        host = _allocate_captured_host_buffer(context, (element_type=Bool, shape=(1,)))
+        value = FilterGraphAlgorithms.property_value(plan, id)
+        return CapturedClosedProperty(node.name, id, buffer, host, value)
+    end
+    return filter(!isnothing, properties)
+end
+
+"""
+    captured_loop_properties(graph::PreparedCapturedGraph) -> Tuple
+
+Return the qualified `node:closed` Properties supported by this captured Graph
+and their last accepted `Bool` values. The tuple follows prepared Node order.
+Serialize this query with other control-plane calls.
+"""
+function captured_loop_properties(graph::PreparedCapturedGraph)
+    return map(graph.closed_properties) do property
+        "$(property.node):closed" => property.value
+    end
+end
+
+@inline _captured_loop_values(graph) = map(property -> property.value, graph.closed_properties)
+
+# Both buffers belong to the graph. Native backends may use their pinned
+# staging directly on the retained stream.
+@inline _copy_captured_closed!(context, device, host) = _copy_to_captured!(context, device, host)
+
+@inline _copy_captured_loop_values!(context, ::Tuple{}, ::Tuple{}, force) = nothing
+
+@inline function _copy_captured_loop_values!(context, properties::Tuple, values::Tuple, force)
+    property = first(properties)
+    value = first(values)
+    if force || value !== property.value
+        property.host[1] = value
+        _copy_captured_closed!(context, property.device, property.host)
+    end
+    return _copy_captured_loop_values!(context, Base.tail(properties), Base.tail(values), force)
+end
+
+# PipeWire validates the requested batch before publishing a typed tuple to
+# the serialized owner. Force an upload during startup to warm the transfer
+# without changing loop state.
+function _set_captured_loop_values!(
+    graph::PreparedCapturedGraph, values::NTuple{N,Bool}, force::Bool=false,
+) where {N}
+    _throw_unavailable_captured_graph(graph)
+    properties = graph.closed_properties
+    N == length(properties) || throw(ArgumentError("wrong number of captured loop Properties"))
+    isempty(properties) && return graph
+    !force && values == _captured_loop_values(graph) && return graph
+
+    graph.state = CapturedGraphRunning
+    try
+        _with_captured_context(graph.context) do
+            try
+                _copy_captured_loop_values!(graph.context, properties, values, force)
+                _synchronize_captured_graph!(graph.context)
+            catch
+                _drain_captured_storage!(graph.context, graph)
+                rethrow()
+            end
+        end
+    catch error
+        graph.snapshot_available = false
+        throw(_fault_captured_graph!(graph, :properties, error))
+    end
+    map(properties, values) do property, value
+        property.value = value
+    end
+    graph.state = CapturedGraphReady
+    return graph
+end
+
+"""
+    replace_properties!(graph::PreparedCapturedGraph, updates::Pair...) -> graph
+
+At a serialized boundary between captured frames, replace one or more of the
+qualified `node:closed` Properties listed by [`captured_loop_properties`](@ref).
+Each assignment requires a `Bool`. Validate the whole batch before changing any
+device setting. A successful update applies to the next frame and preserves
+controller history, resident feedback, and the last published frame. An
+unexpected transfer failure faults the owner until `reset!` restores the last
+accepted settings and resets the captured state.
+"""
+function replace_properties!(graph::PreparedCapturedGraph, updates::Pair...)
+    _throw_unavailable_captured_graph(graph)
+    isempty(updates) && throw(ArgumentError("Property transaction must not be empty"))
+    properties = graph.closed_properties
+    values = _captured_loop_values(graph)
+    assigned = Set{Int}()
+    for (name, value) in updates
+        node, property = _qualified_property_name(name)
+        index = findfirst(control -> control.node === node, properties)
+        if index === nothing || property !== :closed
+            throw(ArgumentError("captured Graph does not support live Property '$name'"))
+        end
+        index in assigned && throw(ArgumentError("Graph Property '$node:$property' is assigned more than once"))
+        push!(assigned, index)
+        value isa Bool || throw(FilterGraphAlgorithms.PropertyTypeError(properties[index].id, Bool, typeof(value)))
+        values = Base.setindex(values, value, index)
+    end
+    return _set_captured_loop_values!(graph, values)
+end
+
 function replace_properties!(
     owner::Union{
-        PreparedCapturedGraph,
         PreparedCapturedPipeline,
         PreparedCpuProgressiveGraph,
         PreparedGpuProgressiveGraph,

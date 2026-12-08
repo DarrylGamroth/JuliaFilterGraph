@@ -4,8 +4,10 @@
 Prepare leaky integration, delayed constraint-feedback anti-windup, and
 hidden-mode removal for one controller-coordinate vector. The keyword `closed`
 defaults to `true`. With `closed=false`, successful samples republish the committed
-correction and mathematical controller state without residual, anti-windup, or
-hidden-mode arithmetic. Shape, alias, finite-input and delayed-feedback contracts
+correction and mathematical controller state. Open samples do not apply the
+residual, anti-windup or hidden-mode correction. Captured GPU graphs with hidden
+modes may evaluate their projections into scratch while open. Shape, alias,
+finite-input and delayed-feedback contracts
 still apply. The initial held correction/state is zero. Closing again resumes
 from the held preceding correction without clearing state. Downstream temporal
 filters and physical response continue settling.

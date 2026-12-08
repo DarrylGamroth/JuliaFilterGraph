@@ -98,25 +98,6 @@ end
     end
 end
 
-struct TestCapturedDevice end
-
-mutable struct TestCapturedContext
-    fail_launch::Bool
-    fail_synchronize::Bool
-    fail_restore::Bool
-    fail_copy_from_at::Int
-    active::Bool
-    pending_destinations::Vector{Any}
-    pending_sources::Vector{Any}
-    pending_count::Int
-end
-
-struct TestCapturedExecutable{C,F,N}
-    capture_status::C
-    frame_status::F
-    nodes::N
-end
-
 mutable struct TestCapturedPass{O,I}
     output::O
     input::I
@@ -142,7 +123,6 @@ end
 
 const TEST_CAPTURE_EVENT_COUNT = Ref(0)
 const TEST_CAPTURE_EVENTS = fill((Int32(0), :none), 32)
-const TEST_CAPTURE_RECORD_COUNT = Ref(0)
 
 @inline function record_test_capture_event!(node_index::Int32, phase::Symbol)
     count = TEST_CAPTURE_EVENT_COUNT[] + 1
@@ -154,14 +134,6 @@ end
 function clear_test_capture_events!()
     TEST_CAPTURE_EVENT_COUNT[] = 0
     fill!(TEST_CAPTURE_EVENTS, (Int32(0), :none))
-    return nothing
-end
-
-struct TestClearCapturedFrameStatus end
-
-function (::TestClearCapturedFrameStatus)(status; ndrange)
-    ndrange == 1 || error("test frame status requires one work item")
-    status[1] = Int32(0)
     return nothing
 end
 
@@ -271,108 +243,17 @@ function FilterGraphAlgorithms.reset!(captured::TestCapturedGate)
     return captured
 end
 
-FilterGraphs._prepare_captured_context(::TestCapturedDevice) =
-    TestCapturedContext(
-        false,
-        false,
-        false,
-        0,
-        false,
-        Vector{Any}(undef, 8),
-        Vector{Any}(undef, 8),
-        0,
-    )
-
-function FilterGraphs._activate_captured_context(context::TestCapturedContext)
-    context.active && error("test captured context is already active")
-    context.active = true
-    return nothing
-end
-
-function FilterGraphs._restore_captured_context!(
-    context::TestCapturedContext,
-    ::Nothing,
-)
-    context.active || error("test captured context is not active")
-    context.active = false
-    context.fail_restore && error("injected captured context restoration failure")
-    return nothing
-end
-
-function FilterGraphs._allocate_captured_buffer(
-    ::TestCapturedContext,
-    format,
-)
-    return zeros(format.element_type, format.shape)
-end
-
-FilterGraphs._prepare_captured_frame_status(::TestCapturedContext) =
-    FilterGraphs.CapturedFrameStatus(
-        zeros(Int32, 1),
-        zeros(Int32, 1),
-        TestClearCapturedFrameStatus(),
-    )
-
-function FilterGraphs._copy_to_captured!(
-    ::TestCapturedContext,
-    destination,
-    source,
-)
-    copyto!(destination, source)
-    return nothing
-end
-
-function FilterGraphs._copy_from_captured!(
-    context::TestCapturedContext,
-    destination,
-    source,
-)
-    index = context.pending_count + 1
-    index == context.fail_copy_from_at && error("injected captured D2H submission failure")
-    index <= length(context.pending_destinations) || error("test captured copy queue is full")
-    context.pending_destinations[index] = destination
-    context.pending_sources[index] = source
-    context.pending_count = index
-    return nothing
-end
-
-function FilterGraphs._record_captured_graph(
-    ::TestCapturedContext,
-    frame_status,
-    nodes::Tuple,
-)
-    TEST_CAPTURE_RECORD_COUNT[] += 1
-    return TestCapturedExecutable(
-        frame_status,
-        FilterGraphs.CapturedFrameOutcome(frame_status.value, frame_status.host),
-        nodes,
-    )
-end
-
 captured_process_allocation_bytes(outputs, graph, inputs) =
     @allocated process!(outputs, graph, inputs)
 
-function FilterGraphs._launch_captured_graph!(
-    context::TestCapturedContext,
-    executable::TestCapturedExecutable,
-)
-    context.fail_launch && error("injected captured launch failure")
-    FilterGraphs._enqueue_captured_frame!(
-        executable.capture_status,
-        executable.nodes,
-    )
-    return nothing
-end
+captured_loop_update_bytes(graph, values) =
+    @allocated FilterGraphs._set_captured_loop_values!(graph, values)
 
-function FilterGraphs._synchronize_captured_graph!(context::TestCapturedContext)
-    if context.fail_synchronize
-        error("injected captured completion failure")
-    end
-    for index in 1:context.pending_count
-        copyto!(context.pending_destinations[index], context.pending_sources[index])
-    end
-    context.pending_count = 0
-    return nothing
+@testset "captured closed Property updates allocate no heap after warmup" begin
+    graph = prepare_captured_graph(prepare_closed_property_graph(), TestCapturedDevice())
+    @test FilterGraphs._set_captured_loop_values!(graph, (true, true)) === graph
+    @test captured_loop_update_bytes(graph, (true, true)) == 0
+    @test captured_loop_update_bytes(graph, (true, false)) == 0
 end
 
 const CAPTURED_PASS_GRAPH = """
@@ -574,6 +455,8 @@ end
     @test captured_graph_state(captured) === CapturedGraphReady
     @test captured_graph_fault(captured) === nothing
     @test !captured.context.active
+    @test FilterGraphs.captured_loop_properties(captured) == ()
+    @test_throws ArgumentError replace_properties!(captured, "first:closed" => false)
 
     device_input = captured.device_inputs.input
     device_output = captured.device_outputs.output
@@ -595,6 +478,7 @@ end
     @test captured.nodes[1].adapter.adoptions == 2
     @test captured.nodes[2].adapter.adoptions == 2
     @test captured_process_allocation_bytes((output=output,), captured, inputs) == 0
+    @test captured.context.closed_copies == 0
 
     @test reset!(captured) === captured
     @test captured.device_inputs.input === device_input

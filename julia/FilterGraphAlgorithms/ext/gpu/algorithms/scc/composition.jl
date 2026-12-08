@@ -234,7 +234,8 @@ function reset!(adapter::CapturedChoppedImage)
 end
 
 @kernel function _gated_integrator!(correction, state, residual, feedback, validity,
-        committed, previous, has_output, candidate_state, candidate_output, settings, status, failures)
+        committed, previous, has_output, candidate_state, candidate_output, settings,
+        closed_buffer, status, failures)
     lane = @index(Global, Linear)
     if lane == 1 && @inbounds iszero(status[1])
         @inbounds begin
@@ -243,7 +244,7 @@ end
                     status[1] = failures[1]
                 elseif has_output[1] && !all(isfinite, feedback)
                     status[1] = failures[2]
-                elseif !iszero(settings[4])
+                elseif closed_buffer[1]
                     for i in eachindex(committed)
                         value = has_output[1] ? fma(-settings[3], feedback[i], previous[i]) : committed[i]
                         demanded = fma(settings[1], residual[i], settings[2] * value)
@@ -273,16 +274,18 @@ end
     end
 end
 
-struct GatedIntegrator{K,V,S}
+struct GatedIntegrator{K,V,S,B}
     kernel::K
     state::V
     settings::S
+    closed_buffer::B
 end
 
-_integrator_settings(plan) = (plan.gain, plan.pole, plan.anti_windup_gain, Float32(plan.closed))
+_integrator_settings(plan) = (plan.gain, plan.pole, plan.anti_windup_gain)
 _composition_settings(adapter::GatedIntegrator, plan) = _integrator_settings(plan)
 enqueue!(adapter::GatedIntegrator) = enqueue!(adapter.kernel)
 preflight(::GatedIntegrator) = nothing
+captured_closed_buffer(adapter::GatedIntegrator) = adapter.closed_buffer
 function complete!(adapter::GatedIntegrator, status::Int32)
     failures = last(adapter.kernel.arguments)
     status == failures[1] && return ClosedLoopCorrectionNonFiniteInput
@@ -303,6 +306,7 @@ function _prepare_composition_integrator(device, prepared, outputs, inputs, stat
     state = (_capture_array(device, ws.committed_state), _capture_array(device, ws.committed_output),
         _capture_array(device, Bool[ws.committed_has_output]))
     settings = _capture_array(device, collect(_integrator_settings(plan)))
+    closed_buffer = _capture_array(device, Bool[plan.closed])
     scratch = (_capture_zeros(device, Float32, plan.state_length),
         _capture_zeros(device, Float32, plan.state_length))
     failures = (_failure_code(node_index, ClosedLoopCorrectionNonFiniteInput),
@@ -310,6 +314,6 @@ function _prepare_composition_integrator(device, prepared, outputs, inputs, stat
         _failure_code(node_index, ClosedLoopCorrectionNonFiniteOutput))
     kernel = CapturedKernel(_gated_integrator!(KernelAbstractions.get_backend(first(outputs)), 1),
         (outputs..., inputs[1], inputs[2], length(inputs) == 3 ? inputs[3] : nothing,
-            state..., scratch..., settings, status, failures), 1)
-    return GatedIntegrator(kernel, state, settings)
+            state..., scratch..., settings, closed_buffer, status, failures), 1)
+    return GatedIntegrator(kernel, state, settings, closed_buffer)
 end
