@@ -239,22 +239,29 @@ end
         bad_projection,
     )
 
-    nonsymmetric_noise = SccReconstructorCalibration(
-        calibration.selected_pixel_response,
-        calibration.candidate_mode_to_vdm,
-        [1.0 0.5; 0.0 1.0],
-        calibration.candidate_mode_stroke_metric,
-        calibration.llowfs_authority_projector,
+    valid_noise = calibration.pixel_noise_covariance
+    valid_stroke = calibration.candidate_mode_stroke_metric
+    asymmetric = [1.0 0.5; 0.0 1.0]
+    singular = [1.0 0.0; 0.0 0.0]
+    weights_output = SccReconstructorArtifacts(plan, calibration)
+    process!(weights_output, workspace, plan, calibration)
+    valid_fused = copy(weights_output.fused_reconstructor)
+    for (noise, stroke, exception) in (
+        (asymmetric, valid_stroke, ArgumentError),
+        (valid_noise, asymmetric, ArgumentError),
+        (singular, valid_stroke, PosDefException),
+        (valid_noise, singular, PosDefException),
     )
-    nonsymmetric_output = SccReconstructorArtifacts(plan, nonsymmetric_noise)
-    nonsymmetric_workspace =
-        SccReconstructorPreparationWorkspace(plan, nonsymmetric_noise)
-    @test_throws ArgumentError process!(
-        nonsymmetric_output,
-        nonsymmetric_workspace,
-        plan,
-        nonsymmetric_noise,
-    )
+        invalid = SccReconstructorCalibration(
+            calibration.selected_pixel_response,
+            calibration.candidate_mode_to_vdm,
+            noise,
+            stroke,
+            calibration.llowfs_authority_projector,
+        )
+        @test_throws exception process!(weights_output, workspace, plan, invalid)
+        @test weights_output.fused_reconstructor == valid_fused
+    end
 
     nonprojector = SccReconstructorCalibration(
         calibration.selected_pixel_response,
@@ -271,23 +278,6 @@ end
         nonprojector_workspace,
         plan,
         nonprojector,
-    )
-
-    nonpositive_noise = SccReconstructorCalibration(
-        calibration.selected_pixel_response,
-        calibration.candidate_mode_to_vdm,
-        [1.0 0.0; 0.0 0.0],
-        calibration.candidate_mode_stroke_metric,
-        calibration.llowfs_authority_projector,
-    )
-    nonpositive_output = SccReconstructorArtifacts(plan, nonpositive_noise)
-    nonpositive_workspace =
-        SccReconstructorPreparationWorkspace(plan, nonpositive_noise)
-    @test_throws PosDefException process!(
-        nonpositive_output,
-        nonpositive_workspace,
-        plan,
-        nonpositive_noise,
     )
 
     nonfinite_response = SccReconstructorCalibration(
