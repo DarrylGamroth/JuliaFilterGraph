@@ -253,11 +253,11 @@ function _metadata_ports(ports, inputs::NamedTuple, outputs::NamedTuple; acquisi
     end
 end
 
-function _captured_graph_ports(graph::PreparedCapturedGraph, base_rate)
+function _captured_graph_ports(graph::PreparedCapturedGraph, base_rate, outputs=graph.output_formats)
     ports = NdArrayFilterPort[]
     sizehint!(
         ports,
-        length(graph.input_formats) + length(graph.output_formats),
+        length(graph.input_formats) + length(outputs),
     )
     _append_graph_ports!(
         ports,
@@ -267,7 +267,7 @@ function _captured_graph_ports(graph::PreparedCapturedGraph, base_rate)
     )
     _append_graph_ports!(
         ports,
-        graph.output_formats,
+        outputs,
         PipeWireAO.DIRECTION_OUTPUT,
         base_rate;
     )
@@ -669,7 +669,7 @@ function _synchronized_acquisition_callback(join, input_records, match::FilterGr
         Vector{FilterGraphAlgorithms.AdmittedSampleMetadata}(undef, ports), Vector{Int}(undef, ports))
 end
 
-mutable struct PreparedGraphOwner{G,J,MS,IB,PB,OB,WI,WO,DM,PT,RT,ST,FB,CM,IG,RF,FO,PI,PO,LO,SC}
+mutable struct PreparedGraphOwner{G,J,MS,IB,PB,OB,WI,WO,DM,PT,RT,ST,FB,CM,IG,RF,FO,PI,PO,LO,SC,D}
     graph::G
     join::J
     output_metadata_source_inputs::MS
@@ -681,6 +681,7 @@ mutable struct PreparedGraphOwner{G,J,MS,IB,PB,OB,WI,WO,DM,PT,RT,ST,FB,CM,IG,RF,
     parameter_bindings::PB
     output_bindings::OB
     local_output::LO
+    diagnostics::D
     feedback::FB
     ingress::IG
     warm_inputs::WI
@@ -737,7 +738,7 @@ _append_frame_observer_properties!(owner::PreparedGraphOwner, properties) =
     isnothing(owner.feedback) ? _native_outputs(owner.local_output, owner.output_bindings) :
         owner.feedback.public_output_bindings
 
-mutable struct PreparedCapturedGraphOwner{G,IB,OB,WI,WO,PI,PO}
+mutable struct PreparedCapturedGraphOwner{G,IB,OB,WI,WO,PI,PO,MS,D}
     graph::G
     join::Nothing
     input_records::PI
@@ -746,6 +747,8 @@ mutable struct PreparedCapturedGraphOwner{G,IB,OB,WI,WO,PI,PO}
     output_bindings::OB
     staged_inputs::WI
     staged_outputs::WO
+    output_metadata_source_inputs::MS
+    diagnostics::D
     const require_reset_on_rejection::Bool
     warmed::Bool
     active::Bool
@@ -785,6 +788,7 @@ function PreparedGraphOwner(
     feedback::Union{Nothing,Pair{Symbol,Symbol}}=nothing,
     ingress::NamedTuple=NamedTuple(),
     frame_observer=nothing,
+    diagnostics=(),
     local_output::Union{Nothing,Pair{Symbol}}=nothing,
 )
     _require_supported_graph(graph)
@@ -855,6 +859,7 @@ function PreparedGraphOwner(
         parameter_bindings,
         output_bindings,
         prepared_local,
+        diagnostics,
         bridge,
         prepared_ingress,
         _warm_buffers(input_bindings),
@@ -1258,15 +1263,17 @@ end
 @inline _parameter_adoption_count(::PreparedCapturedGraphOwner) = UInt64(0)
 @inline _parameter_adoption_count(::PreparedCapturedGraphSlot) = UInt64(0)
 
-function PreparedCapturedGraphOwner(graph::PreparedCapturedGraph; require_reset_on_rejection::Bool=false)
-    keys(graph.host_outputs) == keys(graph.output_formats) || throw(
+function PreparedCapturedGraphOwner(graph::PreparedCapturedGraph; require_reset_on_rejection::Bool=false,
+        published_outputs=keys(graph.output_formats), diagnostics=())
+    keys(graph.host_outputs) == published_outputs || throw(
         FilterGraphs.GraphConfigurationError(
             "captured PipeWire Nodes require host readback in public output Port order",
         ),
     )
     _require_supported_graph(graph)
     input_bindings = _port_bindings(graph.input_formats)
-    output_bindings = _port_bindings(graph.output_formats)
+    output_bindings = _port_bindings(NamedTuple{published_outputs}(graph.output_formats))
+    sources = NamedTuple{keys(graph.output_formats)}(graph.output_metadata_sources)
     staged_inputs = _warm_buffers(input_bindings)
     try
         FilterGraphs._with_captured_context(graph.context) do
@@ -1298,6 +1305,8 @@ function PreparedCapturedGraphOwner(graph::PreparedCapturedGraph; require_reset_
         output_bindings,
         staged_inputs,
         _warm_buffers(output_bindings),
+        values(NamedTuple{published_outputs}(sources)),
+        diagnostics,
         require_reset_on_rejection,
         false,
         false,
@@ -1757,6 +1766,7 @@ function _finish_graph_candidate!(owner::PreparedGraphOwner,buffers,result::Name
         _invalidate_recovery_observation!(owner)
         _frame_observer_event!(owner.frame_observer, Val(:invalidated))
     end
+    result.terminal && _observe_service_outputs!(owner.diagnostics, owner)
     result.terminal && _observe_local_output!(owner.local_output, result.availability, full_metadata)
     return nothing
 end
@@ -1805,8 +1815,9 @@ function _finish_captured_frame!(
             values(output_arrays),
             values(owner.staged_outputs),
         )
-        _finalize_output_times!(values(availability),values(owner.output_records),buffers,1)
-        _publish_captured_outputs!(values(availability), buffers, 1)
+        published = values(NamedTuple{keys(owner.output_bindings)}(availability))
+        _finalize_output_times!(published,values(owner.output_records),buffers,1)
+        _publish_captured_outputs!(published, buffers, 1)
     catch error
         throw(
             FilterGraphs._fault_captured_graph!(
@@ -1816,6 +1827,7 @@ function _finish_captured_frame!(
             ),
         )
     end
+    _observe_service_outputs!(owner.diagnostics, owner)
     return nothing
 end
 
@@ -1887,12 +1899,14 @@ function _clear_synchronized_records!(callback::SynchronizedAcquisitionCallback)
 end
 
 function _reset_owner!(owner::PreparedGraphOwner)
+    _reset_diagnostics!(owner.diagnostics)
     _clear_metadata_snapshots!(owner.deferred_records)
     _clear_metadata_snapshots!(owner.input_records)
     _clear_metadata_snapshots!(owner.output_records)
     return _reset_owner!(owner,owner.join)
 end
 function _reset_owner!(owner::PreparedCapturedGraphOwner)
+    _reset_diagnostics!(owner.diagnostics)
     _clear_metadata_snapshots!(owner.input_records)
     _clear_metadata_snapshots!(owner.output_records)
     return reset!(owner.graph)
@@ -2111,6 +2125,7 @@ function _finish_feedback_candidate!(owner, bridge, inputs, buffers, result::Nam
     _finalize_outputs!(public_availability,metadata,buffers,1,values(owner.output_records))
     if result.terminal
         copyto!(bridge.slot, bridge.scratch)
+        _observe_service_outputs!(owner.diagnostics, owner)
         _observe_recovery_reference!(owner)
         _observe_frame!(owner.frame_observer, owner, buffers)
         _observe_local_output!(owner.local_output, result.availability, full_metadata)
@@ -2158,7 +2173,7 @@ function _process_graph_buffers!(
         input_metadata,
     )
     _cache_output_metadata!(values(owner.output_records),values(owner.input_records),
-        owner.graph.output_metadata_sources,values(output_metadata))
+        owner.output_metadata_source_inputs,values(NamedTuple{keys(owner.output_bindings)}(output_metadata)))
     _reserve_captured_output_metadata!(values(owner.output_records), outputs, 1)
     result = FilterGraphs._process_captured_admitted!(
         owner.staged_outputs,
@@ -2483,12 +2498,14 @@ function _process_graph_buffers!(
 end
 
 function _deactivate_owner(owner::PreparedGraphOwner)
+    _reset_diagnostics!(owner.diagnostics)
     owner.active = false
     owner.first_input_held = false
     return nothing
 end
 
 function _deactivate_owner(owner::PreparedCapturedGraphOwner)
+    _reset_diagnostics!(owner.diagnostics)
     owner.active = false
     return nothing
 end
@@ -3168,7 +3185,8 @@ function _pipewire_captured_graph_node(
 )
     return _pipewire_owned_graph_node(
         owner;
-        ports=_metadata_ports(_captured_graph_ports(graph, rate),input_metadata,output_metadata),
+        ports=_metadata_ports(_captured_graph_ports(graph, rate,
+            NamedTuple{keys(owner.first.output_bindings)}(graph.output_formats)),input_metadata,output_metadata),
         name,
         remote,
         connect,
@@ -3182,10 +3200,13 @@ end
 """
     PipeWireNode(graph::PreparedCapturedGraph;
                  name, remote=nothing, rate=nothing, connect=true,
-                 run_control=false, require_reset_on_rejection=false)
+                 run_control=false, require_reset_on_rejection=false,
+                 published_outputs=keys(graph.output_formats))
 
 Publish one fixed-storage captured Graph as a synchronous, capacity-one
-PipeWire ndarray Node. The captured Graph must stage every public output Port.
+PipeWire ndarray Node. By default it publishes all selected outputs. Set
+`published_outputs` to the captured host readback names in order to expose only
+those synchronous ports. Other selected outputs remain available on the device.
 Every output callback buffer is reserved and marked unavailable before input
 admission or native launch. Required Header metadata
 is finalized before launch, and successful outputs become available only when
@@ -3211,13 +3232,15 @@ function PipeWireNode(
     connect::Bool=true,
     run_control::Bool=false,
     require_reset_on_rejection::Bool=false,
+    published_outputs=keys(graph.output_formats),
+    diagnostics=(),
     channel_units=NamedTuple(),
     input_metadata::NamedTuple=NamedTuple(),
     output_metadata::NamedTuple=NamedTuple(),
     reference_clock::PipeWireAO.MetadataClock=PipeWireAO.METADATA_CLOCK_REALTIME,
 )
     return _pipewire_captured_graph_node(
-        PreparedCapturedGraphSlot(PreparedCapturedGraphOwner(graph; require_reset_on_rejection)),
+        PreparedCapturedGraphSlot(PreparedCapturedGraphOwner(graph; require_reset_on_rejection, published_outputs, diagnostics)),
         graph;
         name,
         remote,
@@ -3293,10 +3316,14 @@ function prepare_replacement(
     isopen(node) || throw(
         InvalidStateException("the PipeWire Node is closed", :closed),
     )
+    isempty(node.owner.first.diagnostics) || throw(ArgumentError(
+        "diagnostic transfers own buffers on this captured graph; close the service before replacing it",
+    ))
     owner = _require_captured_replacement(
         node.owner,
         PreparedCapturedGraphOwner(graph;
-            require_reset_on_rejection=node.owner.first.require_reset_on_rejection),
+            require_reset_on_rejection=node.owner.first.require_reset_on_rejection,
+            published_outputs=keys(node.owner.first.output_bindings)),
     )
     _copy_output_metadata_policy!(owner,_active_captured_owner(node.owner))
     _prepare_owner(owner)
@@ -3534,6 +3561,7 @@ function PipeWireNode(
     run_control::Bool=false,
     channel_units=NamedTuple(),
     frame_observer=nothing,
+    diagnostics=(),
     local_output::Union{Nothing,Pair{Symbol}}=nothing,
     property_observer=nothing,
     property_info=PipeWireAO.SPA.PropInfo[],
@@ -3550,7 +3578,7 @@ function PipeWireNode(
     )
     owner = PreparedGraphOwner(
         graph, nothing, boundary_layout;
-        defer_first_input, trace_callbacks, feedback, ingress, frame_observer, local_output,
+        defer_first_input, trace_callbacks, feedback, ingress, frame_observer, local_output, diagnostics,
     )
     input_formats = isnothing(feedback) ? graph.input_formats :
         _without_port(graph.input_formats, feedback.first)
@@ -3753,8 +3781,8 @@ end
 public parameter_status
 
 _metadata_sources(owner::PreparedGraphOwner) = owner.feedback===nothing ? owner.output_metadata_source_inputs : owner.feedback.output_metadata_source_inputs
-_metadata_sources(owner::PreparedCapturedGraphSlot) = owner.first.graph.output_metadata_sources
-_metadata_sources(owner::PreparedCapturedGraphOwner) = owner.graph.output_metadata_sources
+_metadata_sources(owner::PreparedCapturedGraphSlot) = owner.first.output_metadata_source_inputs
+_metadata_sources(owner::PreparedCapturedGraphOwner) = owner.output_metadata_source_inputs
 function _prepare_metadata_ports(ports,owner,reference_clock=PipeWireAO.METADATA_CLOCK_REALTIME)
     inputs=filter(port -> port.direction==PipeWireAO.DIRECTION_INPUT && !port.parameter,ports)
     outputs=filter(port -> port.direction==PipeWireAO.DIRECTION_OUTPUT && !port.parameter,ports)

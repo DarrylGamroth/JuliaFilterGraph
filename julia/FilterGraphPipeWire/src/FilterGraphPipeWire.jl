@@ -558,6 +558,8 @@ include("application/cli.jl")
 include("application/algorithms.jl")
 include("application/callback_metrics.jl")
 include("application/startup.jl")
+include("diagnostic_publisher.jl")
+include("application/diagnostic_outputs.jl")
 include("application/runtime.jl")
 
 public parse_arguments, algorithm_declarations, configure_threads,

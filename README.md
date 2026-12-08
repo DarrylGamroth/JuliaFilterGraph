@@ -30,6 +30,14 @@ the three local package sources and the public AdaptiveOpticsCalibration release
 FilterGraphPipeWire uses [PipeWireAO.jl](https://github.com/DarrylGamroth/PipeWireAO.jl)
 for the native host interface.
 
+The complete-frame launcher can expose synchronous mirror commands and separate
+sampled or recorded diagnostic ports. See [Commands and diagnostics](julia/FilterGraphPipeWire/README.md#commands-and-diagnostics).
+
+Run `test/diagnostic_publisher_live.jl` with the package test environment to
+check the independent stream against a private PipeWire core. Run
+`test/diagnostic_capture.jl cuda` or `test/diagnostic_capture.jl amdgpu` with
+the corresponding GPU environment to check transfer ordering across frames and resets.
+
 The CUDA tests for masked host inputs, ordered centroiding and crop normalization
 run with `julia --project=<gpu-environment> test/cuda/selected_pixels.jl`. Use an
 environment with the local FilterGraphAlgorithms and FilterGraphs packages,

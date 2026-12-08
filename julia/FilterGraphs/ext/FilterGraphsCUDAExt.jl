@@ -492,6 +492,7 @@ function _drain_captured_pipeline_backend!(
 end
 
 include("FilterGraphsCUDAExt/captured_inputs.jl")
+include("FilterGraphsCUDAExt/output_snapshot.jl")
 include("FilterGraphsCUDAExt/captured_feedback.jl")
 include("FilterGraphsCUDAExt/captured_layouts.jl")
 include("FilterGraphsCUDAExt/captured_bounds.jl")

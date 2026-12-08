@@ -49,6 +49,8 @@ const TEST_FILES = (
     ),
     FilterGraphPipeWire=(
         "application/graph_document.jl",
+        "application/diagnostic_outputs.jl",
+        "../../../test/diagnostic_publisher_live.jl",
         "source_channels.jl",
         "parameter_ports.jl",
         "preparation.jl",

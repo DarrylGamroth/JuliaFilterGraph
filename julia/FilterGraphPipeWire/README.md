@@ -59,6 +59,43 @@ A reset clears the retained vector. PipeWireAO propagates callback faults out
 of the standalone service loop, so restart the failed service with a fresh
 owner. Captured services accept complete frames in the graph's declared layout.
 
+### Commands and diagnostics
+
+A complete-frame service publishes all public outputs synchronously by default.
+For example, a launch with the following options keeps the demanded command on
+the driver cycle, offers a residual image to a display at up to 20 Hz, and offers
+the same command to a recorder with room for 32 pending samples.
+
+```sh
+--output demanded --diagnostic residual-image 20 --record-output demanded 32
+```
+
+Each diagnostic has a separate PipeWire source named
+`<service-name>.diagnostic.<port>` with one output port named `<port>`.
+Repeat `--output` to choose the synchronous ports. Without an explicit selection,
+the service keeps the other public outputs synchronous. At least one synchronous
+output is required. The private feedback pair stays internal.
+
+A linked display receives the latest ready accepted sample at its requested
+cadence. A recording source offers accepted samples in order. If its buffer
+is full, the new sample is dropped and the overrun counter advances. At shutdown
+each source reports offers, publications, overruns, discards, and errors.
+For a rate-limited display, several incoming frames can find the queue full
+before a slot becomes free. Publication counts describe buffers handed to
+PipeWire. A recorder that needs
+end-to-end continuity can check source sequences and acquisition identities
+on receipt and batch writes on its own thread.
+
+Sampling happens only while the side stream is linked. On a GPU the executor
+copies a selected device output to private device storage, then transfers that
+snapshot to host memory asynchronously. The command callback can return while
+that transfer is pending. Each sample carries its source header and the
+acquisition facts available to the graph. Reset and disconnect invalidate
+pending samples. A buffer already handed to PipeWire may still arrive at the
+reader. Restart the service to replace a captured graph with active
+diagnostics. Averaging exposures or changing a control update rate belongs in
+the scientific graph.
+
 For acquisition matching, the adapter requests optional identity storage on
 each input. An unidentified sample that passes input validation reaches the
 matcher and retires pending exposures. Algorithms can require a valid identity,

@@ -243,5 +243,6 @@ end
 include("startup_initial_parameters.jl")
 
 include("direct_preparation.jl")
+include("diagnostic_outputs.jl")
 
 end

@@ -19,6 +19,9 @@ Options:
   --parameter PORT TYPE DIMS PATH
                                Bind a little-endian row-major array before publication
                                TYPE: Float32, UInt16, UInt32, UInt8, Bool, etc.; DIMS: 2,3
+  --output PORT                Publish this output on the synchronous node (repeat)
+  --diagnostic PORT HZ         Sample an output on a separate stream (repeat)
+  --record-output PORT DEPTH   Queue accepted samples for a separate stream (repeat)
   --feedback INPUT OUTPUT      Retain controller constraint feedback (one private pair)
   --warmup-output NAME         Opt into synthetic validation of this output (repeat)
   --execution MODE             complete-frame (default) or row-block
@@ -69,6 +72,12 @@ function parse_boundary_layout(text::AbstractString)
     usage_error("--boundary-layout must be graph, row-major, or column-major")
 end
 
+struct DiagnosticOutput
+    port::Symbol
+    rate::Union{Nothing,Rational{Int}}
+    capacity::Int
+end
+
 """
     parse_arguments(args)
 
@@ -96,6 +105,8 @@ function parse_arguments(args)
     fifo_inputs = false
     parameters = StartupParameter[]
     feedback = nothing
+    outputs = Symbol[]
+    diagnostics = DiagnosticOutput[]
     warmup_outputs = Symbol[]
     execution = "complete-frame"
     row_workers = 0
@@ -139,6 +150,26 @@ function parse_arguments(args)
             length(channel_units) <= 64 && length(channels) <= 64 ||
                 usage_error("--channel-unit exceeds 64 Ports or channels")
             index += 3
+        elseif argument == "--output" || startswith(argument, "--output=")
+            value, index = option_value(args, index, "--output")
+            isempty(value) && usage_error("--output requires a port name")
+            port = Symbol(value)
+            port in outputs && usage_error("--output $port is repeated")
+            push!(outputs, port)
+        elseif argument in ("--diagnostic", "--record-output")
+            index + 2 <= length(args) || usage_error("$argument requires a port name and a rate or depth")
+            isempty(args[index + 1]) && usage_error("$argument requires a port name")
+            port = Symbol(args[index + 1])
+            any(spec -> spec.port === port, diagnostics) && usage_error("diagnostic port $port is repeated")
+            value = args[index + 2]
+            if argument == "--diagnostic"
+                push!(diagnostics, DiagnosticOutput(port, parse_rate(value), 2))
+            else
+                depth = tryparse(Int, value)
+                (depth === nothing || depth < 1) && usage_error("--record-output depth must be a positive integer")
+                push!(diagnostics, DiagnosticOutput(port, nothing, depth))
+            end
+            index += 2
         elseif argument == "--feedback"
             index + 2 <= length(args) || usage_error("--feedback requires INPUT OUTPUT")
             isnothing(feedback) || usage_error(
@@ -280,6 +311,8 @@ function parse_arguments(args)
         fifo_inputs,
         parameters=Tuple(parameters),
         feedback,
+        outputs=isempty(outputs) ? nothing : Tuple(outputs),
+        diagnostics=Tuple(diagnostics),
         warmup_outputs=Tuple(warmup_outputs),
         execution,
         row_workers,
