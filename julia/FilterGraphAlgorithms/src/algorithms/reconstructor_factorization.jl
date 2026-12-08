@@ -53,7 +53,7 @@ function _reconstructor_spd_factor(
             ),
         )
     symmetric_matrix = (matrix + transpose(matrix)) / T(2)
-    return cholesky(Symmetric(symmetric_matrix)), symmetry_error
+    return cholesky(Symmetric(symmetric_matrix))
 end
 
 function _reconstructor_weighting(
@@ -63,12 +63,12 @@ function _reconstructor_weighting(
     noise_covariance_name::AbstractString,
     stroke_metric_name::AbstractString,
 ) where {T<:AbstractFloat}
-    noise_factor, noise_symmetry_error = _reconstructor_spd_factor(
+    noise_factor = _reconstructor_spd_factor(
         noise_covariance,
         validation_tolerance,
         noise_covariance_name,
     )
-    stroke_factor, stroke_symmetry_error = _reconstructor_spd_factor(
+    stroke_factor = _reconstructor_spd_factor(
         stroke_metric,
         validation_tolerance,
         stroke_metric_name,
@@ -78,14 +78,7 @@ function _reconstructor_weighting(
     noise_whitener = noise_factor.L \ Matrix{T}(I, noise_extent, noise_extent)
     stroke_inverse_sqrt =
         stroke_factor.U \ Matrix{T}(I, stroke_extent, stroke_extent)
-    return (
-        noise_factor=noise_factor,
-        stroke_factor=stroke_factor,
-        noise_whitener=noise_whitener,
-        stroke_inverse_sqrt=stroke_inverse_sqrt,
-        noise_symmetry_error=noise_symmetry_error,
-        stroke_symmetry_error=stroke_symmetry_error,
-    )
+    return (; noise_whitener, stroke_inverse_sqrt)
 end
 
 function _reconstructor_weighted_svd(
