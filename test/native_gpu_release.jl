@@ -286,9 +286,13 @@ function check_composition_closed(device)
             @test step(0.125f0, 1) == 0f0
             # Reproduce a failed upload after host staging was written. The
             # next reset must restore the requested open state on the device.
-            control = only(first(composition.branches).stage.execution.controls)
+            execution = first(composition.branches).stage.execution
+            control = only(execution.controls)
             @test !only(control.closed)
-            fill!(FilterGraphAlgorithms.captured_closed_buffer(control.adapter), true)
+            FilterGraphs._with_captured_context(execution.context) do
+                fill!(FilterGraphAlgorithms.captured_closed_buffer(control.adapter), true)
+                FilterGraphs._synchronize_captured_graph!(execution.context)
+            end
             FilterGraphs.reset!(composition)
             @test step(0.125f0, 1) == 0f0
         end
