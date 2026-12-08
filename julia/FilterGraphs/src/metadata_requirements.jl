@@ -9,24 +9,20 @@ windows. Its matching identity is separate from this pre-admission contract.
 """
 function required_input_sample_metadata end
 
-function _trace_required_fact!(facts,graph,::ExternalInput{Index},fact) where {Index}
-    fact in facts[Index] || push!(facts[Index],fact)
-    return nothing
-end
-function _trace_required_fact!(facts,graph,::NodeOutput{Node,Port},fact) where {Node,Port}
-    source=graph.nodes[Node].output_metadata_sources[Port]
-    iszero(source) && throw(ArgumentError("required sample fact $fact has no declared external metadata source"))
-    return _trace_required_fact!(facts,graph,graph.input_routes[Node][source],fact)
-end
 function required_input_sample_metadata(graph::PreparedGraph)
-    facts=[Symbol[] for _ in keys(graph.input_formats)]
-    for (index,node) in enumerate(graph.nodes), (port,name) in enumerate(node.input_names)
-        for fact in FilterGraphAlgorithms.required_sample_metadata(node.prepared,name)
-            _trace_required_fact!(facts,graph,graph.input_routes[index][port],fact)
+    facts = [Symbol[] for _ in keys(graph.input_formats)]
+    for (index, node) in enumerate(graph.nodes), (port, name) in enumerate(node.input_names)
+        for fact in FilterGraphAlgorithms.required_sample_metadata(node.prepared, name)
+            source = _metadata_source_input(graph, graph.input_routes[index][port])
+            iszero(source) && throw(ArgumentError(
+                "required sample fact $fact has no declared external metadata source",
+            ))
+            fact in facts[source] || push!(facts[source], fact)
         end
     end
     return NamedTuple{keys(graph.input_formats)}(Tuple(Tuple(value) for value in facts))
 end
+
 function required_input_sample_metadata(graph::PreparedComposition)
     all_facts=required_input_sample_metadata(graph.graph)
     return NamedTuple{keys(graph.input_formats)}(map(name -> getproperty(all_facts,name),keys(graph.input_formats)))
