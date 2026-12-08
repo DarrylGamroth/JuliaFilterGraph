@@ -35,7 +35,10 @@ function offer_diagnostic!(publisher, sequence; extra=())
     slot === nothing && return false
     slot.payload .= Float64(sequence) .+ [1 2 3; 4 5 6]
     header, records = diagnostic_metadata(sequence; extra)
-    FGPW._complete_diagnostic!(publisher, slot, header, records)
+    slot.snapshot.metadata = FGPW._buffer_metadata(header, PipeWireAO.metadata_records(records))
+    PipeWireAO.capture_metadata!(slot.snapshot.records, records)
+    slot.snapshot.present = true
+    FGPW._complete_diagnostic!(publisher, slot)
     return true
 end
 

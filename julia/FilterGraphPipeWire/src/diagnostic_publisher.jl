@@ -6,7 +6,6 @@ mutable struct DiagnosticSlot{A,T}
     const snapshot::RetainedMetadata
     generation::UInt64
     header::Union{Nothing,BufferHeader}
-    valid::Bool
     drained::Bool
 end
 
@@ -102,7 +101,7 @@ function DiagnosticPublisher(name::AbstractString, port::Symbol, format::Algorit
         payload = Array{format.element_type}(undef, format.shape)
         snapshot = RetainedMetadata()
         transfer = prepare_transfer(payload)
-        return DiagnosticSlot(payload, transfer, snapshot, UInt64(0), nothing, false, false)
+        return DiagnosticSlot(payload, transfer, snapshot, UInt64(0), nothing, false)
     end
     slots = [make_slot()]
     try
@@ -160,8 +159,9 @@ end
     return slot
 end
 
-@inline function _offer_diagnostic_slot!(publisher, slot, valid)
-    slot.valid = valid
+@inline function _complete_diagnostic!(publisher::DiagnosticPublisher, slot::DiagnosticSlot)
+    sample = slot.snapshot.metadata
+    slot.header = sample.present ? _buffer_header(sample.value) : nothing
     if !iszero(publisher.interval_ns)
         publisher.last_generation = slot.generation
         publisher.last_capture_ns = time_ns()
@@ -182,44 +182,6 @@ end
         Threads.atomic_add!(publisher.errors, UInt64(1))
     end
     return nothing
-end
-
-@inline function _complete_diagnostic!(publisher::DiagnosticPublisher, slot::DiagnosticSlot)
-    sample = slot.snapshot.metadata
-    slot.header = sample.present ? _buffer_header(sample.value) : nothing
-    return _offer_diagnostic_slot!(publisher, slot, true)
-end
-
-@inline function _complete_diagnostic!(publisher::DiagnosticPublisher, slot::DiagnosticSlot,
-        snapshot::RetainedMetadata)
-    slot.header = snapshot.metadata.present ? _buffer_header(snapshot.metadata.value) : nothing
-    slot.snapshot.metadata = snapshot.metadata
-    slot.snapshot.present = snapshot.present
-    slot.snapshot.augment = snapshot.augment
-    return _complete_diagnostic_records!(publisher, slot, snapshot.present ? snapshot.records : nothing)
-end
-
-@inline function _complete_diagnostic!(publisher::DiagnosticPublisher, slot::DiagnosticSlot,
-        header::Union{Nothing,BufferHeader}, records=nothing)
-    slot.header = header
-    slot.snapshot.metadata = FilterGraphAlgorithms._NO_SAMPLE_METADATA
-    slot.snapshot.present = records !== nothing
-    slot.snapshot.augment = false
-    return _complete_diagnostic_records!(publisher, slot,
-        records isa RetainedMetadata ? records.records : records)
-end
-
-function _complete_diagnostic_records!(publisher, slot, records)
-    valid = true
-    try
-        records === nothing || PipeWireAO.capture_metadata!(slot.snapshot.records, records)
-    catch
-        # The transfer may already be in flight. Keep ownership with the
-        # publisher until the transfer completes, even for unusable metadata.
-        Threads.atomic_add!(publisher.errors, UInt64(1))
-        valid = false
-    end
-    return _offer_diagnostic_slot!(publisher, slot, valid)
 end
 
 @inline function _reset_diagnostic!(publisher::DiagnosticPublisher)
@@ -264,7 +226,7 @@ function _diagnostic_failed!(publisher, error)
 end
 
 _admitted_diagnostic(publisher, slot) =
-    slot.valid && publisher.subscribed[] && slot.generation == publisher.generation[]
+    publisher.subscribed[] && slot.generation == publisher.generation[]
 
 function _diagnostic_candidate!(publisher)
     (publisher.failed[] || publisher.stopping[]) && return nothing
