@@ -955,6 +955,23 @@ end
 FilterGraphs._drain_output_snapshot!(context::TestCapturedContext, ::TestOutputSnapshotTransfer) =
     FilterGraphs._synchronize_captured_graph!(context)
 
+@testset "output snapshot destinations have exclusive storage" begin
+    graph = prepare_graph_text(CAPTURED_PASS_GRAPH; algorithms=(FastPassF32,))
+    captured = prepare_captured_graph(graph, TestCapturedDevice(); readback=())
+    destination = zeros(Float32, 3)
+    alias = reshape(reshape(destination, 1, 3), 3)
+    @test alias !== destination && pointer(alias) == pointer(destination)
+    snapshot = FilterGraphs.prepare_output_snapshot(captured, :output, destination)
+    try
+        @test_throws ArgumentError FilterGraphs.prepare_output_snapshot(captured, :output, destination)
+        @test_throws ArgumentError FilterGraphs.prepare_output_snapshot(captured, :output, alias)
+        @test close(FilterGraphs.prepare_output_snapshot(captured, :output, zeros(Float32, 3))) === nothing
+    finally
+        close(snapshot)
+    end
+    @test close(FilterGraphs.prepare_output_snapshot(captured, :output, alias)) === nothing
+end
+
 @testset "failed output snapshots retain storage until they drain" begin
     graph = prepare_graph_text(CAPTURED_PASS_GRAPH; algorithms=(FastPassF32,))
     captured = prepare_captured_graph(graph, TestCapturedDevice(); readback=())

@@ -39,8 +39,8 @@ const _live_output_snapshots_lock = ReentrantLock()
 Prepare a reusable snapshot of a selected device output on CUDA or AMDGPU.
 `destination` must have the Port's shape and element type and belong exclusively
 to this snapshot while registered. Use ordinary, unregistered Julia Array
-storage and keep its backing address fixed. A Port can be snapshotted whether or
-not it has ordinary host `readback` enabled.
+storage that is disjoint from other live snapshots and keep its backing address
+fixed. Port eligibility is independent of ordinary host `readback`.
 
 Prepare and `close` at serialized lifecycle boundaries. The owner must call
 `close` before resizing, unpinning, or releasing the destination. A pending or
@@ -61,10 +61,17 @@ function prepare_output_snapshot(graph::PreparedCapturedGraph, name::Symbol, des
     prepared = nothing
     try
         return _with_captured_context(context) do
-            source = graph.device_outputs[name]
-            transfer = _prepare_output_snapshot_transfer(context, source)
-            snapshot = OutputSnapshot(graph, destination, source, transfer, SnapshotIdle)
             lock(_live_output_snapshots_lock) do
+                # HIP can accept a repeated registration without taking another
+                # reference. Keep overlapping destinations under one owner.
+                overlaps = any(keys(_live_output_snapshots)) do live
+                    live.destination === destination ||
+                        _external_output_overlap(live.destination, destination)
+                end
+                overlaps && throw(ArgumentError("output snapshot destination overlaps a live snapshot"))
+                source = graph.device_outputs[name]
+                transfer = _prepare_output_snapshot_transfer(context, source)
+                snapshot = OutputSnapshot(graph, destination, source, transfer, SnapshotIdle)
                 _live_output_snapshots[snapshot] = nothing
                 try
                     _pin_output_snapshot_destination!(context, destination)
@@ -73,8 +80,8 @@ function prepare_output_snapshot(graph::PreparedCapturedGraph, name::Symbol, des
                     rethrow()
                 end
                 prepared = snapshot
+                return snapshot
             end
-            return snapshot
         end
     catch error
         # Context restoration can fail after registration, before the caller
