@@ -37,7 +37,7 @@ function leaky_adapter(initial, input, gain, pole)
         _adopt_leaky_state!(BACKEND, PROJECTION_WORKGROUP_SIZE),
         _reset_leaky_state!(BACKEND, PROJECTION_WORKGROUP_SIZE),
         similar(input), zeros(Int32, 1), copy(initial), copy(initial), input,
-        gain, pole, true, Int32(101), Int32(102),
+        gain, pole, Bool[true], Int32(101), Int32(102),
     )
 end
 
@@ -305,11 +305,17 @@ end
                 @test all(abs.(captured.output .- expected) .<= rounding_bound)
                 @test all(abs.(captured.committed_state .- leaky_integrator_state(workspace)) .<= rounding_bound)
             end
+            closed = FilterGraphAlgorithms.captured_closed_buffer(captured)
+            closed[1] = false
+            enqueue!(captured)
+            KernelAbstractions.synchronize(BACKEND)
+            @test captured.output == captured.committed_state == separate_state
             reset!(captured)
             reset!(workspace)
             KernelAbstractions.synchronize(BACKEND)
             @test captured.committed_state == initial
             @test captured.output == initial
+            @test !only(closed)
 
             # The graph owns candidate output: failed work may modify it, but
             # must never adopt it as committed state. The CPU API is the failure
@@ -439,6 +445,7 @@ _require_capture_workgroup(::TestDevice, lanes::Integer; shared_memory::Integer=
     @test !FilterGraphAlgorithms.preserves_inputs(adapter)
     @test !FilterGraphAlgorithms.finite_output(adapter, Val(1))
     @test FilterGraphAlgorithms.prepare_validation(adapter, (true, true)) === adapter
+    @test FilterGraphAlgorithms.captured_closed_buffer(adapter) == Bool[prepared.plan.closed]
     @test adapter.kernels.vote === identity
     @test !Base.mightalias(adapter.vectors.committed_state, prepared.workspace.committed_state)
     @test !Base.mightalias(adapter.vectors.committed_output, prepared.workspace.committed_output)

@@ -451,4 +451,10 @@ end
     end
 end
 
+include("live_closed_capture.jl")
+run_live_closed_capture_tests(CUDA.device(), CUDA.zeros, CUDA.synchronize, f -> begin
+    executable = CUDA.instantiate(CUDA.capture(f))
+    () -> CUDA.launch(executable)
+end)
+
 end # module

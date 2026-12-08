@@ -59,6 +59,7 @@ public prepare_cpu_loan_node
 export PreparedControllerGraph, prepare_controller_graph, ControllerFault
 export captured_graph_fault
 export captured_graph_state
+public captured_loop_properties
 export captured_workgroup_profile
 export prepare_captured_graph
 export process_device!

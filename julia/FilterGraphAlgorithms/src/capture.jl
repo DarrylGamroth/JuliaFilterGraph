@@ -75,6 +75,19 @@ method. Geometry and every retained identity are fixed before native recording.
 """
 function prepare_capture end
 
+"""
+    captured_closed_buffer(adapter)
+
+Return the fixed one-element `Bool` device array for a captured Algorithm's
+runtime `closed` property, or `nothing` when the adapter has no such binding.
+Preparation initializes the element from the Plan. Each replay observes the
+element on the owner's ordered stream. The owner may update it between replays
+on that stream without replacing the array or resetting Algorithm history.
+Validation refinements must retain the same binding, and Algorithm reset
+preserves its value.
+"""
+captured_closed_buffer(adapter) = nothing
+
 function _capture_protocol_error(protocol, device, prepared::PreparedAlgorithm{D}) where {D}
     throw(CaptureProtocolError(
         "capture protocol $protocol is unavailable for Algorithm '$(algorithm_label(D))' on " *

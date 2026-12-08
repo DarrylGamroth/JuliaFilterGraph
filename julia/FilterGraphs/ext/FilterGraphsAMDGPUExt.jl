@@ -167,6 +167,18 @@ end
     return nothing
 end
 
+@inline function FilterGraphs._copy_captured_closed!(
+    context::HIPCapturedContext, device::AMDGPU.ROCArray{Bool,1}, host::Vector{Bool},
+)
+    GC.@preserve device host begin
+        AMDGPU.HIP.hipMemcpyAsync(
+            pointer(device), pointer(host), sizeof(host),
+            AMDGPU.HIP.hipMemcpyHostToDevice, context.stream,
+        )
+    end
+    return nothing
+end
+
 @inline function _copy_from_captured!(
     context::HIPCapturedContext,
     destination,

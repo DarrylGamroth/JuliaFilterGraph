@@ -40,6 +40,11 @@ run_vdm_correction_role_capture_tests(TEST_DEVICE, AMDGPU.ROCArray, AMDGPU.zeros
 include("closed_loop_common.jl")
 run_closed_loop_capture_tests(TEST_DEVICE, AMDGPU.ROCArray, AMDGPU.zeros, AMDGPU.synchronize)
 run_closed_loop_graph_tests(TEST_DEVICE, AMDGPU.synchronize)
+include("live_closed_capture.jl")
+run_live_closed_capture_tests(TEST_DEVICE, AMDGPU.zeros, AMDGPU.synchronize, f -> begin
+    executable = AMDGPU.HIP.instantiate(AMDGPU.HIP.capture(f))
+    () -> AMDGPU.HIP.launch(executable, AMDGPU.stream())
+end)
 include("pdm_offset_common.jl")
 run_pdm_offset_capture_tests(TEST_DEVICE, AMDGPU.ROCArray, AMDGPU.zeros, AMDGPU.synchronize)
 include("pyramid_pupil_capture.jl")

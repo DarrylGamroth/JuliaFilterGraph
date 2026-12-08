@@ -5,6 +5,7 @@ import FilterGraphAlgorithms:
     LeakyIntegratorPlan,
     LeakyIntegratorWorkspace,
     PreparedAlgorithm,
+    captured_closed_buffer,
     complete!,
     enqueue!,
     preflight,
@@ -21,13 +22,14 @@ const LEAKY_INPUT_FAILURE = Int32(2)
     input,
     gain,
     pole,
-    closed,
+    closed_buffer,
     input_failure,
     output_failure,
 )
     local_index = @index(Local, Linear)
     local_failures = @localmem Int32 (VALIDATION_WORKGROUP_SIZE,)
     @uniform frame_valid = @inbounds iszero(frame_status[1])
+    @uniform closed = @inbounds closed_buffer[1]
     local_failure = LEAKY_VALID
     if frame_valid
         for index in Int(local_index):VALIDATION_WORKGROUP_SIZE:length(candidate)
@@ -115,6 +117,7 @@ struct LeakyIntegrator{
     I,
     Input,
     T,
+    B,
 }
     step!::Step
     adopt!::Adopt
@@ -126,7 +129,7 @@ struct LeakyIntegrator{
     input::Input
     gain::T
     pole::T
-    closed::Bool
+    closed_buffer::B
     input_failure::Int32
     output_failure::Int32
 end
@@ -179,13 +182,14 @@ function _prepare_capture(
         input,
         prepared.plan.gain,
         prepared.plan.pole,
-        prepared.plan.closed,
+        _capture_array(device, Bool[prepared.plan.closed]),
         _failure_code(node_index, LeakyIntegratorNonFiniteInput),
         _failure_code(node_index, LeakyIntegratorNonFiniteOutput),
     )
 end
 
 preflight(::LeakyIntegrator) = nothing
+captured_closed_buffer(captured::LeakyIntegrator) = captured.closed_buffer
 
 function enqueue!(captured::LeakyIntegrator)
     captured.step!(
@@ -195,7 +199,7 @@ function enqueue!(captured::LeakyIntegrator)
         captured.input,
         captured.gain,
         captured.pole,
-        captured.closed,
+        captured.closed_buffer,
         captured.input_failure,
         captured.output_failure;
         ndrange=VALIDATION_WORKGROUP_SIZE,

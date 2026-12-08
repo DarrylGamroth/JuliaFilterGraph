@@ -9,10 +9,11 @@ function _prepare_leaky_transition(device::CUDA.CuDevice, backend)
 end
 
 @kernel unsafe_indices=true function _leaky_transition!(
-        candidate, frame_status, committed, input, gain, pole, closed,
+        candidate, frame_status, committed, input, gain, pole, closed_buffer,
         input_failure, output_failure)
     lane = Int(@index(Local, Linear))
     valid = @inbounds iszero(frame_status[1])
+    closed = @inbounds closed_buffer[1]
     bad_input = false
     bad_output = false
     index = lane

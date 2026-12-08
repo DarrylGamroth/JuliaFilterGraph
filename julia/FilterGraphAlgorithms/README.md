@@ -363,6 +363,12 @@ obsolete numeric protocol tags are rejected. Keep `capture_support` conservative
 until the concrete backend path is qualified. For progressive Algorithms, test
 checked device execution with the actual block order and completion metadata.
 
+Captured integrators expose their runtime `closed` property through
+`FilterGraphAlgorithms.captured_closed_buffer(adapter)`. The graph owner can
+write the retained Boolean on its ordered device stream before replay. Open
+integrators hold their committed values, continue checking inputs according to
+their Algorithm contract, and resume from held history when closed again.
+
 Prefer `for` with a `UnitRange` or `StepRange` when the iteration domain is known:
 
 ```julia

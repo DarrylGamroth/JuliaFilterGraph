@@ -29,11 +29,12 @@ FG._admit_captured_camera_metadata!(camera::CapturedCameraMetadata, metadata, re
 FG._copy_captured_camera_metadata!(context::CapturedContext, camera::CapturedCameraMetadata) =
     _copy_camera_metadata!(context, camera)
 
-struct CapturedCompositionControl{N,A,H,F}
+struct CapturedCompositionControl{N,A,H,F,B}
     node::N
     adapter::A
     host::H
     settings::F
+    closed::B
 end
 
 struct CapturedCompositionStage{C,E,N,H,D,O,S,B,M,P}
@@ -97,14 +98,20 @@ function _prepare_composition_stage(context, graph, stage, input_names, inputs, 
     controls = map(stage.nodes, nodes) do node, captured
         adapter = captured.adapter
         settings = extension._composition_settings
-        if applicable(settings, adapter, node.prepared.plan)
-            values = settings(adapter, node.prepared.plan)
+        plan = node.prepared.plan
+        if applicable(settings, adapter, plan)
+            values = settings(adapter, plan)
             host = _allocate_captured_host_buffer(context, (element_type=Float32, shape=(length(values),)))
             copyto!(host, values)
-            return CapturedCompositionControl(node, adapter, host, settings)
+            closed = nothing
+            if FGA.captured_closed_buffer(adapter) !== nothing
+                closed = _allocate_captured_host_buffer(context, (element_type=Bool, shape=(1,)))
+                closed[1] = plan.closed
+            end
+            return CapturedCompositionControl(node, adapter, host, settings, closed)
         end
-        node.prepared.plan isa FGA.AbstractAlgorithmPlan &&
-            any(info -> info.update isa FGA.RuntimeProperty, FGA.property_infos(node.prepared.plan)) &&
+        plan isa FGA.AbstractAlgorithmPlan &&
+            any(info -> info.update isa FGA.RuntimeProperty, FGA.property_infos(plan)) &&
             throw(FG.GraphConfigurationError("Captured composition has no runtime property adapter for Node '$(node.name)'"))
         return nothing
     end
@@ -219,10 +226,15 @@ end
 _copy_composition_controls!(context, ::Tuple{}) = nothing
 function _copy_composition_controls!(context, controls::Tuple)
     control = first(controls)
-    settings = control.settings(control.adapter, control.node.prepared.plan)
+    plan = control.node.prepared.plan
+    settings = control.settings(control.adapter, plan)
     if any(i -> !isequal(settings[i], control.host[i]), eachindex(settings))
         copyto!(control.host, settings)
         _copy_to_captured!(context, control.adapter.settings, control.host)
+    end
+    if control.closed !== nothing && plan.closed != control.closed[1]
+        control.closed[1] = plan.closed
+        _copy_to_captured!(context, FGA.captured_closed_buffer(control.adapter), control.closed)
     end
     return _copy_composition_controls!(context, Base.tail(controls))
 end
@@ -266,6 +278,12 @@ function FG._reset_composition_stage!(execution::CapturedCompositionStage)
             FG._reset_captured_nodes!(execution.nodes)
             for control in execution.controls
                 fill!(control.host, NaN32)
+                # An earlier upload may have failed after updating host staging.
+                # Re-establish the configured loop state before reset succeeds.
+                if control.closed !== nothing
+                    control.closed[1] = control.node.prepared.plan.closed
+                    FG._copy_captured_closed!(context, FGA.captured_closed_buffer(control.adapter), control.closed)
+                end
             end
             for buffers in execution.buffers, buffer in buffers
                 fill!(buffer, zero(eltype(buffer)))

@@ -423,6 +423,7 @@ ControllerGraphTests.run_controller_tests()
         :expire!,
         :captured_graph_fault,
         :captured_graph_state,
+        :captured_loop_properties,
         :output_metadata,
         :output_metadata_source_inputs,
         :prepare_captured_graph,

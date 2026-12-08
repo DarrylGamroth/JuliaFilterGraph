@@ -187,6 +187,14 @@ on a bare Graph is serialized with `process!`. `FilterGraphPipeWire` owns
 the concurrent deployment handoff: it prepares away from the data loop and
 adopts one pending typed transaction at the next Graph callback boundary.
 
+A capacity-one captured Graph can update qualified `node:closed` Properties
+on supported controllers. `FilterGraphs.captured_loop_properties(graph)` lists
+the available names and their current Boolean values. Use
+`replace_properties!(graph, "controller:closed" => false)` between frames. An
+accepted update preserves controller history and resident feedback. `reset!`
+clears that history and feedback and keeps the last accepted loop settings.
+Captured pipelines keep their authored settings for the lifetime of the owner.
+
 The row-block Algorithms `PixelCalibrationRowU16F32` and
 `PyramidPixelRowF32` consume the established FGN metadata and block conventions.
 The repository Graph fixture links calibrated rows directly into pyramid
