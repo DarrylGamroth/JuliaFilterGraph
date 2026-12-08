@@ -88,7 +88,8 @@ function run_prepared_service(options, declarations, graph)
             feedback=options.feedback,
         )
     else
-        FilterGraphPipeWire.PipeWireNode(graph; common_options...)
+        FilterGraphPipeWire.PipeWireNode(graph; common_options...,
+            require_reset_on_rejection=!isnothing(options.feedback))
     end
 
     try

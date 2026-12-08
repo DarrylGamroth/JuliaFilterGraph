@@ -436,7 +436,7 @@ end
 
 @testset "captured Graph replacement is prepared before an atomic owner swap" begin
     initial = prepared_captured_pipewire_graph()
-    node = PipeWireNode(initial; connect=false)
+    node = PipeWireNode(initial; connect=false, require_reset_on_rejection=true)
     FilterGraphPipeWire._prepare_owner(node.owner)
     input = Float32[1, 2, 3]
     first = fill(71.0f0, 3)
@@ -515,6 +515,21 @@ end
         @test @allocated(
             invoke_captured_pipewire_callback(node, native_input, native_outputs)
         ) == 0
+
+        input[1] = -1
+        @test_throws CapturedGraphFault invoke_captured_pipewire_callback(node, native_input, native_outputs)
+        fault = captured_graph_fault(final_graph)
+        @test fault.phase === :rejection
+        @test first == Float32[3, 6, 9]
+        @test all(i -> !iszero(native_callback_flags(native_outputs, i) & CAPTURED_OUTPUT_UNAVAILABLE), 1:2)
+        launches = final_graph.context.launches
+        input[1] = 4
+        @test_throws CapturedGraphFault invoke_captured_pipewire_callback(node, native_input, native_outputs)
+        @test final_graph.context.launches == launches
+        @test captured_graph_fault(final_graph) === fault
+        node.filter.callbacks.on_reset(node.filter)
+        invoke_captured_pipewire_callback(node, native_input, native_outputs)
+        @test first == 3.0f0 .* input
     end
     close(node)
 end
@@ -633,7 +648,7 @@ end
     @test captured.context.launches == launches_before_fault + 1
     @test captured_graph_fault(captured) === retained_fault
 
-    FilterGraphs.reset!(captured)
+    node.filter.callbacks.on_reset(node.filter)
     recovery_outputs = captured_pipewire_callback(
         node,
         Float32[1, 2, 3],

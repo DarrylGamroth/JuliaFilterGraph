@@ -19,7 +19,7 @@ Options:
   --parameter PORT TYPE DIMS PATH
                                Bind a little-endian row-major array before publication
                                TYPE: Float32, UInt16, UInt32, UInt8, Bool, etc.; DIMS: 2,3
-  --feedback INPUT OUTPUT      Retain successful-frame feedback (one pair supported)
+  --feedback INPUT OUTPUT      Retain controller constraint feedback (one private pair)
   --warmup-output NAME         Opt into synthetic validation of this output (repeat)
   --execution MODE             complete-frame (default) or row-block
   --row-workers N              Persistent row workers (default: 0)
@@ -229,8 +229,6 @@ function parse_arguments(args)
         usage_error("--execution row-block is not supported with --capture-backend")
     !isnothing(capture_backend) && !isempty(warmup_outputs) &&
         usage_error("--warmup-output is not supported with --capture-backend")
-    !isnothing(capture_backend) && !isnothing(feedback) &&
-        usage_error("--feedback is not supported with --capture-backend")
     !isnothing(capture_backend) && !isnothing(boundary_layout) && usage_error(
         "--boundary-layout is not supported with --capture-backend",
     )
