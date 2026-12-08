@@ -138,11 +138,27 @@ function deployment_sleep(seconds::Real)
     return nothing
 end
 
+function _service_output_ports(formats, feedback, outputs, diagnostic_outputs)
+    names = keys(formats)
+    private = isnothing(feedback) ? nothing : last(feedback)
+    for ports in (something(outputs, ()), diagnostic_outputs)
+        all(port -> port isa Symbol && port in names && port !== private, ports) ||
+            throw(ArgumentError("selected service output must name an external data output other than private feedback"))
+        allunique(ports) || throw(ArgumentError("selected service outputs contain duplicate ports"))
+    end
+    # Preserve authored order, independently of the order of launcher arguments.
+    synchronous = Tuple(name for name in names if name !== private &&
+        (isnothing(outputs) ? name ∉ diagnostic_outputs : name in outputs))
+    isempty(synchronous) && throw(ArgumentError("service needs a synchronous output"))
+    selected = Tuple(name for name in names if name in synchronous || name in diagnostic_outputs)
+    return (; synchronous, selected)
+end
+
 """
     prepare_service_graph(path; algorithms=FilterGraphAlgorithms.algorithms(),
         execution=:complete_frame, workers=0, matrix_layout=:shared,
         worker_thread_ids=nothing, initial_parameters=(), parameters=(),
-        capture_backend=nothing, feedback=nothing)
+        capture_backend=nothing, feedback=nothing, outputs=nothing, diagnostic_outputs=())
 
 Prepare a graph without publishing a PipeWire node. `execution` selects
 `:complete_frame` or `:row_block`; `capture_backend` is `nothing`, `:cuda`, or
@@ -150,7 +166,9 @@ Prepare a graph without publishing a PipeWire node. `execution` selects
 owns the returned execution and releases it with [`close_execution`](@ref).
 For GPU capture, `feedback=input_name => output_name` binds one controller
 constraint feedback vector on the device and hides both ports. For CPU execution,
-supply the feedback pair when constructing the `PipeWireNode`.
+supply the feedback pair when constructing the `PipeWireNode`. For a complete-frame
+graph, select synchronous ports with `outputs`. GPU capture retains any additional
+`diagnostic_outputs` on device while reading back only the synchronous ports.
 
 `initial_parameters` supplies `Symbol => Array` pairs in logical Julia axes,
 or a function of the prepared parameter formats returning those pairs. Values
@@ -163,13 +181,14 @@ function prepare_service_graph(path::AbstractString;
         algorithms=FilterGraphAlgorithms.algorithms(), execution=:complete_frame,
         workers=0, matrix_layout=:shared, worker_thread_ids=nothing,
         initial_parameters=(), parameters=(), capture_backend=nothing,
-        feedback::Union{Nothing,Pair{Symbol,Symbol}}=nothing)
+        feedback::Union{Nothing,Pair{Symbol,Symbol}}=nothing, outputs::Union{Nothing,Tuple}=nothing,
+        diagnostic_outputs::Tuple=())
     isnothing(capture_backend) && !isnothing(feedback) && throw(ArgumentError(
         "for CPU execution, supply feedback when constructing the PipeWireNode",
     ))
     return _prepare_service_graph(path; declarations=algorithms, execution,
         workers, matrix_layout, worker_thread_ids, initial_parameters, parameters,
-        capture_backend, feedback)
+        capture_backend, feedback, outputs, diagnostic_outputs)
 end
 
 function _prepare_service_graph(options; declarations=_algorithm_declarations(options),
@@ -179,12 +198,13 @@ function _prepare_service_graph(options; declarations=_algorithm_declarations(op
         workers=options.row_workers, matrix_layout=options.matrix_layout,
         worker_thread_ids, initial_parameters, parameters=options.parameters,
         capture_backend=isnothing(options.capture_backend) ? nothing : Symbol(options.capture_backend),
-        feedback=options.feedback)
+        feedback=options.feedback, outputs=options.outputs,
+        diagnostic_outputs=map(spec -> spec.port, options.diagnostics))
 end
 
 function _prepare_service_graph(path::AbstractString; declarations, execution,
         workers, matrix_layout, worker_thread_ids, initial_parameters, parameters,
-        capture_backend, feedback=nothing)
+        capture_backend, feedback=nothing, outputs=nothing, diagnostic_outputs=())
     execution in (:complete_frame, :row_block) || throw(ArgumentError("unsupported execution mode: $execution"))
     capture_backend in (nothing, :cuda, :amdgpu) || throw(ArgumentError("unsupported capture backend: $capture_backend"))
     if execution === :complete_frame
@@ -197,6 +217,10 @@ function _prepare_service_graph(path::AbstractString; declarations, execution,
         enable_callback_metrics!()
     end
     document = FilterGraphs.read_graph_document(path)
+    select_ports = outputs !== nothing || !isempty(diagnostic_outputs)
+    if select_ports && (execution !== :complete_frame || haskey(document, "filter.composition"))
+        throw(ArgumentError("service output selection requires an ordinary complete-frame graph"))
+    end
     graph = if haskey(document, "filter.composition")
         execution === :complete_frame && feedback === nothing ||
             throw(ArgumentError("composition owns its feedback and requires complete-frame execution"))
@@ -246,6 +270,7 @@ function _prepare_service_graph(path::AbstractString; declarations, execution,
             append!(updates, owned)
             Base.invokelatest(FilterGraphs.replace_parameters!, graph, updates...)
         end
+        ports = select_ports ? _service_output_ports(graph.output_formats, feedback, outputs, diagnostic_outputs) : nothing
         if !isnothing(capture_backend)
             capture_options = if isnothing(feedback)
                 (;)
@@ -255,8 +280,15 @@ function _prepare_service_graph(path::AbstractString; declarations, execution,
                 (; feedback=(; input_name => output_name),
                    outputs=keys(_without_port(graph.output_formats, output_name)))
             end
+            if !isnothing(ports)
+                capture_options = merge(capture_options, (; outputs=ports.selected, readback=ports.synchronous))
+            end
             return Base.invokelatest(FilterGraphs.prepare_captured_graph, graph,
                 capture_device(String(capture_backend)); capture_options...)
+        elseif !isnothing(ports)
+            selected = Tuple(name for name in keys(graph.output_formats) if name in ports.selected ||
+                (!isnothing(feedback) && name === last(feedback)))
+            return FilterGraphs._select_execution_outputs(graph, selected)
         end
         return graph
     catch

@@ -930,3 +930,64 @@ end
     @test output == Float32[1,2,3]
     @test FilterGraphs.output_metadata(captured).diagnostic == metadata.input
 end
+
+struct TestOutputSnapshotTransfer
+    context::TestCapturedContext
+end
+
+FilterGraphs._prepare_output_snapshot_transfer(context::TestCapturedContext, source) =
+    TestOutputSnapshotTransfer(context)
+FilterGraphs._pin_output_snapshot_destination!(::TestCapturedContext, destination) = nothing
+FilterGraphs._unpin_output_snapshot_destination!(::TestCapturedContext, destination) = nothing
+FilterGraphs._with_output_snapshot_device(f, ::TestCapturedContext) = f()
+
+function FilterGraphs._enqueue_output_snapshot!(context::TestCapturedContext,
+        ::TestOutputSnapshotTransfer, destination, source)
+    context.fail_launch && error("injected output snapshot submission failure")
+    return nothing
+end
+
+function FilterGraphs._output_snapshot_complete(transfer::TestOutputSnapshotTransfer)
+    transfer.context.fail_synchronize && error("injected output snapshot query failure")
+    return true
+end
+
+FilterGraphs._drain_output_snapshot!(context::TestCapturedContext, ::TestOutputSnapshotTransfer) =
+    FilterGraphs._synchronize_captured_graph!(context)
+
+@testset "failed output snapshots retain storage until they drain" begin
+    graph = prepare_graph_text(CAPTURED_PASS_GRAPH; algorithms=(FastPassF32,))
+    captured = prepare_captured_graph(graph, TestCapturedDevice(); readback=())
+    live = length(FilterGraphs._live_output_snapshots)
+    captured.context.fail_restore = true
+    try
+        @test_throws ErrorException FilterGraphs.prepare_output_snapshot(captured, :output, zeros(Float32, 3))
+        @test length(FilterGraphs._live_output_snapshots) == live
+    finally
+        captured.context.fail_restore = false
+    end
+    @test process!(NamedTuple(), captured, (; input=Float32[1, 2, 3])) == (; output=true)
+    for failure in (:enqueue, :query)
+        snapshot = FilterGraphs.prepare_output_snapshot(captured, :output, zeros(Float32, 3))
+        try
+            if failure === :enqueue
+                captured.context.fail_launch = true
+                @test_throws ErrorException FilterGraphs.try_snapshot!(snapshot)
+            else
+                @test FilterGraphs.try_snapshot!(snapshot)
+                captured.context.fail_synchronize = true
+                @test_throws ErrorException FilterGraphs.snapshot_ready(snapshot)
+            end
+            @test !FilterGraphs.try_snapshot!(snapshot)
+            @test !FilterGraphs.snapshot_ready(snapshot)
+            captured.context.fail_synchronize = true
+            @test_throws ErrorException close(snapshot)
+            @test haskey(FilterGraphs._live_output_snapshots, snapshot)
+        finally
+            captured.context.fail_launch = false
+            captured.context.fail_synchronize = false
+            close(snapshot)
+        end
+        @test !haskey(FilterGraphs._live_output_snapshots, snapshot)
+    end
+end

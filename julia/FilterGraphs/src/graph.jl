@@ -102,6 +102,20 @@ end
     )
 end
 
+# Reuse the prepared nodes and their storage while exposing a subset of their
+# results. The service owns this execution exclusively after preparation.
+function _select_execution_outputs(graph::PreparedGraph, names::Tuple)
+    keys(graph.output_formats) == names && return graph
+    formats = NamedTuple{names}(graph.output_formats)
+    routes = NamedTuple{keys(graph.output_formats)}(graph.output_routes)
+    return PreparedGraph(graph.nodes, graph.node_failure_types, graph.node_outputs,
+        graph.node_output_available, graph.node_output_metadata, graph.node_inflight,
+        graph.input_routes, graph.parameter_routes, values(NamedTuple{names}(routes)),
+        graph.input_formats, graph.parameter_formats, formats, NamedTuple{names}(graph.output_conditional),
+        NamedTuple{names}(graph.published_metadata), graph.default_input_metadata,
+        _graph_result_types(formats, graph.node_failure_types), graph.rejection)
+end
+
 @inline _metadata_source_input(::PreparedGraph, ::ExternalInput{Index}) where {Index} = Index
 
 @inline function _metadata_source_input(

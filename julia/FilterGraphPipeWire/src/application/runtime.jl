@@ -70,6 +70,15 @@ function run_service(options)
 end
 
 function run_prepared_service(options, declarations, graph)
+    diagnostics = _prepare_service_diagnostics(graph, options)
+    try
+        return _run_service_node(options, declarations, _synchronous_graph(graph, options), diagnostics)
+    finally
+        _close_service_diagnostics(diagnostics)
+    end
+end
+
+function _run_service_node(options, declarations, graph, diagnostics)
     execution = something(options.capture_backend, options.execution)
     common_options = (;
         name=options.name,
@@ -77,19 +86,21 @@ function run_prepared_service(options, declarations, graph)
         rate=options.rate,
         connect=false,
         run_control=options.session_run_control,
-        channel_units=options.channel_units,
     )
     node = if isnothing(options.capture_backend)
-        FilterGraphPipeWire.PipeWireNode(
-            graph;
-            common_options...,
-            boundary_layout=options.boundary_layout,
-            fifo_inputs=options.fifo_inputs,
-            feedback=options.feedback,
-        )
+        extra = if isempty(diagnostics)
+            (; channel_units=options.channel_units)
+        else
+            (; diagnostics, channel_units=_synchronous_units(options, keys(graph.output_formats)))
+        end
+        FilterGraphPipeWire.PipeWireNode(graph; common_options..., extra...,
+            boundary_layout=options.boundary_layout, fifo_inputs=options.fifo_inputs,
+            feedback=options.feedback)
     else
-        FilterGraphPipeWire.PipeWireNode(graph; common_options...,
-            require_reset_on_rejection=!isnothing(options.feedback))
+        published_outputs = keys(graph.host_outputs)
+        channel_units = _synchronous_units(options, published_outputs)
+        FilterGraphPipeWire.PipeWireNode(graph; common_options..., diagnostics, channel_units,
+            published_outputs, require_reset_on_rejection=!isnothing(options.feedback))
     end
 
     try
@@ -99,7 +110,7 @@ function run_prepared_service(options, declarations, graph)
                 required_outputs=options.warmup_outputs,
             )
         end
-        run_connected_service(node, options, declarations, execution)
+        run_connected_service(node, options, declarations, execution, diagnostics)
     finally
         close(node)
         if hasproperty(node.owner, :callback_metrics)
@@ -109,7 +120,7 @@ function run_prepared_service(options, declarations, graph)
     return nothing
 end
 
-function run_connected_service(node, options, declarations, execution)
+function run_connected_service(node, options, declarations, execution, diagnostics=())
     if options.check
         println(
             "JULIA_FILTER_GRAPH_CHECKED graph=$(options.graph) " *
@@ -130,6 +141,7 @@ function run_connected_service(node, options, declarations, execution)
             return nothing
         end
     end
+    foreach(binding -> PipeWireAO.start!(binding.publisher), diagnostics)
     FilterGraphPipeWire.connect!(node)
 
     remote = something(options.remote, "default")

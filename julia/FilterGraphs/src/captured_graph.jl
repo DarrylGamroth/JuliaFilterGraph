@@ -107,6 +107,7 @@ mutable struct PreparedCapturedGraph{C,E,N,I,O,H,IF,OF,A,PM,DM,MS,RT,W,PF,NN,RS,
     workgroups::W
     state::CapturedGraphState
     fault::Union{Nothing,CapturedGraphFault}
+    snapshot_available::Bool
     node_names::NN
     rejection::RS
     required_sample_metadata::MF
@@ -584,7 +585,8 @@ other backends reject nonempty feedback.
 By default every selected output is staged to the host by `process!`.
 Supply `readback` as a tuple of selected output names to stage only those
 outputs. Staging follows the public output order. Use `process_device!` to consume
-all selected outputs on the device.
+all selected outputs on the device. Use [`prepare_output_snapshot`](@ref) to
+read a selected output asynchronously after a successful frame.
 `output_formats`, availability, and metadata describe all selected outputs.
 
 Set `host_pixel_selection=true` to pack a leading `PixelSelectionF32`
@@ -685,6 +687,7 @@ function prepare_captured_graph(
             workgroups,
             CapturedGraphReady,
             nothing,
+            false,
             map(node -> node.name, graph.nodes),
             _rejection_state(_captured_result_types(graph.result_types, output_formats), input_formats),
             _select_captured_ports(required_input_sample_metadata(graph),ports.inputs),
@@ -816,6 +819,7 @@ function _process_captured_admitted!(
     ::GraphResultTypes{Availability,Failure},
 )::Union{Availability,Failure} where {Availability,Failure}
     _throw_unavailable_captured_graph(graph)
+    graph.snapshot_available = false
     _clear_rejection!(graph.rejection)
     preflight = _preflight_captured_nodes(graph.nodes, graph.rejection)
     if preflight !== nothing
@@ -853,6 +857,7 @@ function _process_captured_admitted!(
             graph.output_metadata_sources,
             input_metadata,
         )
+        graph.snapshot_available = true
         graph.state = CapturedGraphReady
         return graph.availability
     catch error
@@ -947,6 +952,7 @@ failure leaves the owner faulted and preserves the first recorded fault.
 """
 function reset!(graph::PreparedCapturedGraph)
     graph.state === CapturedGraphRunning && throw(CapturedGraphBusy())
+    graph.snapshot_available = false
     try
         _with_captured_context(graph.context) do
             try

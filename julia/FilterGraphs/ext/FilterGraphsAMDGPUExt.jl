@@ -240,6 +240,7 @@ const FG = FilterGraphs
 const CapturedContext = HIPCapturedContext
 const algorithm_extension = :FilterGraphAlgorithmsAMDGPUExt
 include("captured_composition.jl")
+include("FilterGraphsAMDGPUExt/output_snapshot.jl")
 include("captured_scc_pixels.jl")
 
 function FG._prepare_captured_validation(

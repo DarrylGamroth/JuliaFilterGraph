@@ -19,6 +19,7 @@ include("graph.jl")
 include("cpu_loans.jl")
 include("cpu_progressive_graph.jl")
 include("captured_graph.jl")
+include("output_snapshot.jl")
 include("captured_feedback.jl")
 include("captured_aliases.jl")
 include("captured_validation.jl")
@@ -61,6 +62,7 @@ export captured_graph_state
 export captured_workgroup_profile
 export prepare_captured_graph
 export process_device!
+public OutputSnapshot, prepare_output_snapshot, try_snapshot!, snapshot_ready
 export prepare_captured_pipeline
 export submit_captured_frame!
 export advance_captured_pipeline!
