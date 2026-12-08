@@ -10,17 +10,22 @@ windows. Its matching identity is separate from this pre-admission contract.
 function required_input_sample_metadata end
 
 function required_input_sample_metadata(graph::PreparedGraph)
-    facts = [Symbol[] for _ in keys(graph.input_formats)]
-    for (index, node) in enumerate(graph.nodes), (port, name) in enumerate(node.input_names)
-        for fact in FilterGraphAlgorithms.required_sample_metadata(node.prepared, name)
-            source = _metadata_source_input(graph, graph.input_routes[index][port])
+    facts = map(_ -> Symbol[], graph.input_formats)
+    foreach(graph.nodes, graph.input_routes) do node, routes
+        for (name, route) in zip(node.input_names, routes)
+            required = FilterGraphAlgorithms.required_sample_metadata(node.prepared, name)
+            isempty(required) && continue
+            source = _metadata_source_input(graph, route)
             iszero(source) && throw(ArgumentError(
-                "required sample fact $fact has no declared external metadata source",
+                "required sample fact $(first(required)) has no declared external metadata source",
             ))
-            fact in facts[source] || push!(facts[source], fact)
+            source_facts = facts[source]
+            for fact in required
+                fact in source_facts || push!(source_facts, fact)
+            end
         end
     end
-    return NamedTuple{keys(graph.input_formats)}(Tuple(Tuple(value) for value in facts))
+    return map(Tuple, facts)
 end
 
 function required_input_sample_metadata(graph::PreparedComposition)

@@ -140,10 +140,11 @@ end
     pair(name, schema) = (name=name, label="chopped-image-difference-f32",
         config=(pixel_count=2, trigger_high_is_fringed=true,
             require_acquisition_identity=true, input_schema=schema))
+    probe = (name=:probe, label="zonal-push-pull-f32",
+        config=(amplitudes=Float32[1, 2], excitation_schema=SCC_CHOPPED_IMAGE_DIFFERENCE_V1))
     nodes = (
         (name=:gate, label="test-gate-f32", config=(extent=2,)),
-        (name=:probe, label="zonal-push-pull-f32",
-            config=(amplitudes=Float32[1, 2], excitation_schema=SCC_CHOPPED_IMAGE_DIFFERENCE_V1)),
+        probe,
         pair(:first, "test.signal.f32/1"),
         pair(:second, SCC_CHOPPED_IMAGE_DIFFERENCE_V1),
     )
@@ -164,6 +165,10 @@ end
     @test FilterGraphs.output_metadata_source_inputs(generated) == (0, 0)
     expected = ArgumentError("required sample fact acquisition_identity has no declared external metadata source")
     @test_throws expected required_input_sample_metadata(generated)
+
+    source_only = prepare_graph((nodes=(probe,), inputs=(), outputs=(generated="probe:excitation",));
+        algorithms=(ZonalPushPullF32,))
+    @test required_input_sample_metadata(source_only) == NamedTuple()
 end
 
 @testset "C-RED trigger metadata drives chopped differencing in-band" begin
