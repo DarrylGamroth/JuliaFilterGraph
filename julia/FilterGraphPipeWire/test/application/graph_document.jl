@@ -35,6 +35,32 @@ end
     end
 end
 
+@testset "service controller feedback ports" begin
+    path = joinpath(@__DIR__, "..", "data", "captured-controller-feedback.conf")
+    pair = :right => :next
+    graph = FilterGraphPipeWire.prepare_service_graph(path)
+    try
+        node = PipeWireNode(graph; feedback=pair, connect=false)
+        try
+            @test keys(node.owner.feedback.public_input_bindings) == (:left,)
+            @test keys(node.owner.feedback.public_output_bindings) == (:command,)
+        finally
+            close(node)
+        end
+    finally
+        FilterGraphPipeWire.close_execution(graph)
+    end
+
+    @test_throws ArgumentError("for CPU execution, supply feedback when constructing the PipeWireNode") FilterGraphPipeWire.prepare_service_graph(
+        path; feedback=pair)
+    for backend in (:amdgpu, :cuda)
+        @test_throws ArgumentError("feedback input 'missing' is not a Graph data input") FilterGraphPipeWire.prepare_service_graph(
+            path; capture_backend=backend, feedback=:missing => :next)
+        @test_throws ArgumentError("feedback output 'missing' is not a Graph data output") FilterGraphPipeWire.prepare_service_graph(
+            path; capture_backend=backend, feedback=:right => :missing)
+    end
+end
+
 @testset "composition paths are relative to the descriptor" begin
     mktempdir() do directory
         descriptor = composition_fixture(mkpath(joinpath(directory, "config")))

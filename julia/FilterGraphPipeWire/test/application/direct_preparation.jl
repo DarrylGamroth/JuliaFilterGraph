@@ -24,12 +24,6 @@
     @test_throws ArgumentError FilterGraphPipeWire.prepare_service_graph(LEAKY; matrix_layout=:sharded)
     @test_throws ArgumentError FilterGraphPipeWire.prepare_service_graph(LEAKY;
         execution=:row_block, capture_backend=:cuda)
-    @test_throws ArgumentError("for CPU execution, supply feedback when constructing the PipeWireNode") FilterGraphPipeWire.prepare_service_graph(
-        LEAKY; feedback=:input => :output)
-    for backend in (:amdgpu, :cuda)
-        @test_throws ArgumentError("feedback input 'missing' is not a Graph data input") FilterGraphPipeWire.prepare_service_graph(
-            LEAKY; capture_backend=backend, feedback=:missing => :output)
-    end
     @test FilterGraphPipeWire.algorithm_declarations(; builtins=false) == ()
     @test all(id -> !(id.name in ("CUDA", "AMDGPU")), keys(Base.loaded_modules))
 end

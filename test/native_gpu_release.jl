@@ -18,26 +18,8 @@ import FilterGraphPipeWire: close_execution, prepare_service_graph
 
 include(joinpath(@__DIR__, "support", "scc_pixels.jl"))
 
-const SERVICE_FEEDBACK_GRAPH = """
-filter.graph = {
-    nodes = [
-        { type=ndarray name=sum label=vector-linear-combination-f32
-          config={ extent=1 left_scale=1 right_scale=1 schema=$CONTROLLER_CONSTRAINT_FEEDBACK_V1 } }
-        { type=ndarray name=stage label=vector-linear-combination-f32
-          config={ extent=1 left_scale=1 right_scale=0 schema=$CONTROLLER_CONSTRAINT_FEEDBACK_V1 } }
-        { type=ndarray name=publish label=vector-linear-combination-f32
-          config={ extent=1 left_scale=2 right_scale=0 schema=$CONTROLLER_CONSTRAINT_FEEDBACK_V1 } }
-    ]
-    links = [
-        { output="sum:output" input="stage:left" }
-        { output="sum:output" input="stage:right" }
-        { output="stage:output" input="publish:left" }
-        { output="stage:output" input="publish:right" }
-    ]
-    inputs = [ "sum:left" "sum:right" ]
-    outputs = [ { name="command" endpoint="publish:output" } { name="next" endpoint="stage:output" } ]
-}
-"""
+const SERVICE_FEEDBACK_GRAPH = read(joinpath(@__DIR__, "..", "julia", "FilterGraphPipeWire",
+    "test", "data", "captured-controller-feedback.conf"), String)
 
 function with_release_graph(check, text)
     mktemp() do path, io
