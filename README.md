@@ -35,6 +35,17 @@ run with `julia --project=<gpu-environment> test/cuda/selected_pixels.jl`. Use a
 environment with the local FilterGraphAlgorithms and FilterGraphs packages,
 CUDA and KernelAbstractions.
 
+The native GPU release checks exercise captured service feedback and strict chopped
+acquisition continuity on CUDA and AMDGPU, and progressive exposure continuity on
+CUDA. Use an environment with the three local packages, PipeWireAO,
+KernelAbstractions, and the chosen GPU package. Each command requires a functional
+device for its backend.
+
+```sh
+julia --startup-file=no --project=<gpu-environment> test/native_gpu_release.jl cuda
+julia --startup-file=no --project=<gpu-environment> test/native_gpu_release.jl amdgpu
+```
+
 The [ML LLOWFS example](examples/ml-llowfs/README.md) fits a synthetic model
 and runs it through a prepared Algorithm.
 

@@ -51,6 +51,11 @@ end
     @test row.matrix_layout == :sharded
     @test row.fifo_inputs
     @test row.pin_cpus == [14, 10]
+    for backend in ("cuda", "amdgpu")
+        capture = parse_arguments(["--graph", LEAKY, "--check", "--feedback", "input", "output",
+            "--capture-backend", backend])
+        @test capture.feedback == (:input => :output)
+    end
     for arguments in (
         ["--warmup-output", "output", "--warmup-output", "output"],
         ["--warmup-output", ""],
@@ -64,7 +69,8 @@ end
         ["--feedback", "input"],
         ["--feedback", "input", "output", "--feedback", "second", "output"],
         ["--execution", "row-block", "--capture-backend", "cuda"],
-        ["--feedback", "input", "output", "--capture-backend", "cuda"],
+        ["--fifo-inputs", "--capture-backend", "cuda"],
+        ["--boundary-layout", "row-major", "--capture-backend", "cuda"],
     )
         @test_throws ArgumentError parse_arguments(["--graph", LEAKY, "--check", arguments...])
     end

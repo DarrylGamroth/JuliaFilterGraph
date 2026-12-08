@@ -142,12 +142,15 @@ end
     prepare_service_graph(path; algorithms=FilterGraphAlgorithms.algorithms(),
         execution=:complete_frame, workers=0, matrix_layout=:shared,
         worker_thread_ids=nothing, initial_parameters=(), parameters=(),
-        capture_backend=nothing)
+        capture_backend=nothing, feedback=nothing)
 
 Prepare a graph without publishing a PipeWire node. `execution` selects
 `:complete_frame` or `:row_block`; `capture_backend` is `nothing`, `:cuda`, or
 `:amdgpu`. Workers and matrix layout apply to row-block execution. The caller
 owns the returned execution and releases it with [`close_execution`](@ref).
+For GPU capture, `feedback=input_name => output_name` binds one controller
+constraint feedback vector on the device and hides both ports. For CPU execution,
+supply the feedback pair when constructing the `PipeWireNode`.
 
 `initial_parameters` supplies `Symbol => Array` pairs in logical Julia axes,
 or a function of the prepared parameter formats returning those pairs. Values
@@ -159,10 +162,14 @@ only when explicitly enabled through their environment configuration.
 function prepare_service_graph(path::AbstractString;
         algorithms=FilterGraphAlgorithms.algorithms(), execution=:complete_frame,
         workers=0, matrix_layout=:shared, worker_thread_ids=nothing,
-        initial_parameters=(), parameters=(), capture_backend=nothing)
+        initial_parameters=(), parameters=(), capture_backend=nothing,
+        feedback::Union{Nothing,Pair{Symbol,Symbol}}=nothing)
+    isnothing(capture_backend) && !isnothing(feedback) && throw(ArgumentError(
+        "for CPU execution, supply feedback when constructing the PipeWireNode",
+    ))
     return _prepare_service_graph(path; declarations=algorithms, execution,
         workers, matrix_layout, worker_thread_ids, initial_parameters, parameters,
-        capture_backend)
+        capture_backend, feedback)
 end
 
 function _prepare_service_graph(options; declarations=_algorithm_declarations(options),
@@ -240,10 +247,16 @@ function _prepare_service_graph(path::AbstractString; declarations, execution,
             Base.invokelatest(FilterGraphs.replace_parameters!, graph, updates...)
         end
         if !isnothing(capture_backend)
-            return Base.invokelatest(
-                FilterGraphs.prepare_captured_graph, graph,
-                capture_device(String(capture_backend)),
-            )
+            capture_options = if isnothing(feedback)
+                (;)
+            else
+                input_name, output_name = feedback
+                _validate_feedback_ports(graph, input_name, output_name)
+                (; feedback=(; input_name => output_name),
+                   outputs=keys(_without_port(graph.output_formats, output_name)))
+            end
+            return Base.invokelatest(FilterGraphs.prepare_captured_graph, graph,
+                capture_device(String(capture_backend)); capture_options...)
         end
         return graph
     catch

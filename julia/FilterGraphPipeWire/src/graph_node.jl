@@ -539,10 +539,7 @@ function _public_feedback_metadata_sources(
     end
 end
 
-function PreparedFeedbackBridge(
-    graph::PreparedGraph, input_name::Symbol, output_name::Symbol,
-    boundary_layout::Union{Nothing,ArrayLayout}, local_output=nothing,
-)
+function _validate_feedback_ports(graph::PreparedGraph, input_name::Symbol, output_name::Symbol)
     haskey(graph.input_formats, input_name) || throw(
         ArgumentError("feedback input '$input_name' is not a Graph data input"),
     )
@@ -560,6 +557,14 @@ function PreparedFeedbackBridge(
     input.schema == FilterGraphAlgorithms.CONTROLLER_CONSTRAINT_FEEDBACK_V1 || throw(
         ArgumentError("feedback endpoints must carry controller constraint feedback"),
     )
+    return only(input.shape)
+end
+
+function PreparedFeedbackBridge(
+    graph::PreparedGraph, input_name::Symbol, output_name::Symbol,
+    boundary_layout::Union{Nothing,ArrayLayout}, local_output=nothing,
+)
+    extent = _validate_feedback_ports(graph, input_name, output_name)
     public_inputs = _port_bindings(_without_port(graph.input_formats, input_name), boundary_layout)
     public_formats = _without_port(graph.output_formats, output_name)
     public_outputs = _port_bindings(_native_outputs(local_output, public_formats), boundary_layout)
@@ -569,8 +574,8 @@ function PreparedFeedbackBridge(
         graph, public_inputs, public_outputs,
     )
     return PreparedFeedbackBridge{input_name,output_name,typeof(public_inputs),typeof(public_outputs),typeof(metadata_sources),Float32}(
-        public_inputs, public_outputs, metadata_sources, zeros(Float32, only(input.shape)),
-        zeros(Float32, only(output.shape)), false,
+        public_inputs, public_outputs, metadata_sources, zeros(Float32, extent),
+        zeros(Float32, extent), false,
     )
 end
 
@@ -741,6 +746,7 @@ mutable struct PreparedCapturedGraphOwner{G,IB,OB,WI,WO,PI,PO}
     output_bindings::OB
     staged_inputs::WI
     staged_outputs::WO
+    const require_reset_on_rejection::Bool
     warmed::Bool
     active::Bool
     process_count::UInt64
@@ -1252,7 +1258,7 @@ end
 @inline _parameter_adoption_count(::PreparedCapturedGraphOwner) = UInt64(0)
 @inline _parameter_adoption_count(::PreparedCapturedGraphSlot) = UInt64(0)
 
-function PreparedCapturedGraphOwner(graph::PreparedCapturedGraph)
+function PreparedCapturedGraphOwner(graph::PreparedCapturedGraph; require_reset_on_rejection::Bool=false)
     keys(graph.host_outputs) == keys(graph.output_formats) || throw(
         FilterGraphs.GraphConfigurationError(
             "captured PipeWire Nodes require host readback in public output Port order",
@@ -1292,6 +1298,7 @@ function PreparedCapturedGraphOwner(graph::PreparedCapturedGraph)
         output_bindings,
         staged_inputs,
         _warm_buffers(output_bindings),
+        require_reset_on_rejection,
         false,
         false,
         UInt64(0),
@@ -1818,6 +1825,10 @@ function _finish_captured_frame!(
     buffers,
     failure::Enum,
 )
+    if owner.require_reset_on_rejection
+        cause = InvalidStateException("captured Graph rejected the sample: $failure", :rejected)
+        throw(FilterGraphs._fault_captured_graph!(owner.graph, :rejection, cause))
+    end
     return nothing
 end
 
@@ -1882,7 +1893,6 @@ function _reset_owner!(owner::PreparedGraphOwner)
     return _reset_owner!(owner,owner.join)
 end
 function _reset_owner!(owner::PreparedCapturedGraphOwner)
-    _clear_metadata_snapshots!(owner.deferred_records)
     _clear_metadata_snapshots!(owner.input_records)
     _clear_metadata_snapshots!(owner.output_records)
     return reset!(owner.graph)
@@ -3172,7 +3182,7 @@ end
 """
     PipeWireNode(graph::PreparedCapturedGraph;
                  name, remote=nothing, rate=nothing, connect=true,
-                 run_control=false)
+                 run_control=false, require_reset_on_rejection=false)
 
 Publish one fixed-storage captured Graph as a synchronous, capacity-one
 PipeWire ndarray Node. The captured Graph must stage every public output Port.
@@ -3180,6 +3190,11 @@ Every output callback buffer is reserved and marked unavailable before input
 admission or native launch. Required Header metadata
 is finalized before launch, and successful outputs become available only when
 the exclusive callback returns.
+
+With `require_reset_on_rejection=true`, a declared Algorithm rejection holds
+publication and faults this captured Graph until reset. The standalone service
+enables this for controller constraint feedback. Earlier stateful nodes may
+already have advanced before a downstream node rejects the frame.
 
 Captured Nodes expose data Ports only. Apply calibration and other Parameter
 updates to a checked `PreparedGraph` before capture, then prepare, warm,
@@ -3195,13 +3210,14 @@ function PipeWireNode(
     rate=nothing,
     connect::Bool=true,
     run_control::Bool=false,
+    require_reset_on_rejection::Bool=false,
     channel_units=NamedTuple(),
     input_metadata::NamedTuple=NamedTuple(),
     output_metadata::NamedTuple=NamedTuple(),
     reference_clock::PipeWireAO.MetadataClock=PipeWireAO.METADATA_CLOCK_REALTIME,
 )
     return _pipewire_captured_graph_node(
-        PreparedCapturedGraphSlot(PreparedCapturedGraphOwner(graph)),
+        PreparedCapturedGraphSlot(PreparedCapturedGraphOwner(graph; require_reset_on_rejection)),
         graph;
         name,
         remote,
@@ -3279,7 +3295,8 @@ function prepare_replacement(
     )
     owner = _require_captured_replacement(
         node.owner,
-        PreparedCapturedGraphOwner(graph),
+        PreparedCapturedGraphOwner(graph;
+            require_reset_on_rejection=node.owner.first.require_reset_on_rejection),
     )
     _copy_output_metadata_policy!(owner,_active_captured_owner(node.owner))
     _prepare_owner(owner)

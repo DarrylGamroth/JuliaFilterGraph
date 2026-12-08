@@ -47,6 +47,18 @@ site-owned connection options to publish the node. A site-managed core owns the
 surrounding device nodes and links. PipeWire schedules the exposed node;
 FilterGraphs executes its internal graph.
 
+With `--capture-backend cuda` or `--capture-backend amdgpu`, pass
+`--feedback INPUT OUTPUT` to feed an output back into the next accepted frame.
+Both ports must carry the same FP32 controller constraint feedback vector. The
+pair stays on the GPU. PipeWire exposes the remaining ports in graph order.
+A public output that inherits sample metadata must trace to a public input.
+On both CPU and GPU, a declared rejection in this service holds the last
+published command and requires reset before another command can publish.
+An upstream controller may already have advanced when a later node rejects.
+A reset clears the retained vector. PipeWireAO propagates callback faults out
+of the standalone service loop, so restart the failed service with a fresh
+owner. Captured services accept complete frames in the graph's declared layout.
+
 For acquisition matching, the adapter requests optional identity storage on
 each input. An unidentified sample that passes input validation reaches the
 matcher and retires pending exposures. Algorithms can require a valid identity,
