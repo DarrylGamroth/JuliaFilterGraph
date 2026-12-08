@@ -80,7 +80,9 @@ A linked display receives the latest ready accepted sample at its requested
 cadence. A recording source offers accepted samples in order. If its buffer
 is full, the new sample is dropped and the overrun counter advances. At shutdown
 each source reports offers, publications, overruns, discards, and errors.
-Publication counts describe buffers handed to PipeWire. A recorder that needs
+For a rate-limited display, several incoming frames can find the queue full
+before a slot becomes free. Publication counts describe buffers handed to
+PipeWire. A recorder that needs
 end-to-end continuity can check source sequences and acquisition identities
 on receipt and batch writes on its own thread.
 
@@ -89,7 +91,8 @@ copies a selected device output to private device storage, then transfers that
 snapshot to host memory asynchronously. The command callback can return while
 that transfer is pending. Each sample carries its source header and the
 acquisition facts available to the graph. Reset and disconnect invalidate
-pending samples. Restart the service to replace a captured graph with active
+pending samples. A buffer already handed to PipeWire may still arrive at the
+reader. Restart the service to replace a captured graph with active
 diagnostics. Averaging exposures or changing a control update rate belongs in
 the scientific graph.
 
