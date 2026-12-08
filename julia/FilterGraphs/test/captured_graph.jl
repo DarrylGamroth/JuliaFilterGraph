@@ -98,27 +98,6 @@ end
     end
 end
 
-struct TestCapturedDevice end
-
-mutable struct TestCapturedContext
-    fail_launch::Bool
-    fail_synchronize::Bool
-    fail_restore::Bool
-    fail_copy_from_at::Int
-    active::Bool
-    pending_destinations::Vector{Any}
-    pending_sources::Vector{Any}
-    pending_count::Int
-    closed_copies::Int
-    fail_closed_copy_at::Int
-end
-
-struct TestCapturedExecutable{C,F,N}
-    capture_status::C
-    frame_status::F
-    nodes::N
-end
-
 mutable struct TestCapturedPass{O,I}
     output::O
     input::I
@@ -144,7 +123,6 @@ end
 
 const TEST_CAPTURE_EVENT_COUNT = Ref(0)
 const TEST_CAPTURE_EVENTS = fill((Int32(0), :none), 32)
-const TEST_CAPTURE_RECORD_COUNT = Ref(0)
 
 @inline function record_test_capture_event!(node_index::Int32, phase::Symbol)
     count = TEST_CAPTURE_EVENT_COUNT[] + 1
@@ -156,51 +134,6 @@ end
 function clear_test_capture_events!()
     TEST_CAPTURE_EVENT_COUNT[] = 0
     fill!(TEST_CAPTURE_EVENTS, (Int32(0), :none))
-    return nothing
-end
-
-struct TestClearCapturedFrameStatus end
-
-struct TestCapturedIntegrator{O,I}
-    output::O
-    input::I
-    closed::Vector{Bool}
-end
-
-FilterGraphAlgorithms.capture_support(::Type{LeakyIntegratorF32}, ::TestCapturedDevice) =
-    SupportsCapture()
-
-function FilterGraphAlgorithms.prepare_capture(
-    ::CompleteTransition,
-    ::TestCapturedDevice,
-    prepared::FilterGraphAlgorithms.PreparedAlgorithm{LeakyIntegratorF32},
-    outputs::Tuple,
-    inputs::Tuple,
-    frame_status,
-    node_index::Int32,
-)
-    return TestCapturedIntegrator(only(outputs), only(inputs), [prepared.plan.closed])
-end
-
-FilterGraphAlgorithms.captured_closed_buffer(adapter::TestCapturedIntegrator) = adapter.closed
-FilterGraphAlgorithms.preflight(::TestCapturedIntegrator) = nothing
-FilterGraphAlgorithms.complete!(::TestCapturedIntegrator, ::Int32) = nothing
-
-function FilterGraphAlgorithms.enqueue!(adapter::TestCapturedIntegrator)
-    if adapter.closed[1]
-        adapter.output .+= adapter.input
-    end
-    return nothing
-end
-
-function FilterGraphAlgorithms.reset!(adapter::TestCapturedIntegrator)
-    fill!(adapter.output, 0.0f0)
-    return adapter
-end
-
-function (::TestClearCapturedFrameStatus)(status; ndrange)
-    ndrange == 1 || error("test frame status requires one work item")
-    status[1] = Int32(0)
     return nothing
 end
 
@@ -310,125 +243,17 @@ function FilterGraphAlgorithms.reset!(captured::TestCapturedGate)
     return captured
 end
 
-FilterGraphs._prepare_captured_context(::TestCapturedDevice) =
-    TestCapturedContext(
-        false,
-        false,
-        false,
-        0,
-        false,
-        Vector{Any}(undef, 8),
-        Vector{Any}(undef, 8),
-        0,
-        0,
-        0,
-    )
-
-function FilterGraphs._activate_captured_context(context::TestCapturedContext)
-    context.active && error("test captured context is already active")
-    context.active = true
-    return nothing
-end
-
-function FilterGraphs._restore_captured_context!(
-    context::TestCapturedContext,
-    ::Nothing,
-)
-    context.active || error("test captured context is not active")
-    context.active = false
-    context.fail_restore && error("injected captured context restoration failure")
-    return nothing
-end
-
-function FilterGraphs._allocate_captured_buffer(
-    ::TestCapturedContext,
-    format,
-)
-    return zeros(format.element_type, format.shape)
-end
-
-FilterGraphs._prepare_captured_frame_status(::TestCapturedContext) =
-    FilterGraphs.CapturedFrameStatus(
-        zeros(Int32, 1),
-        zeros(Int32, 1),
-        TestClearCapturedFrameStatus(),
-    )
-
-function FilterGraphs._copy_to_captured!(
-    ::TestCapturedContext,
-    destination,
-    source,
-)
-    copyto!(destination, source)
-    return nothing
-end
-
-function FilterGraphs._copy_to_captured!(
-    context::TestCapturedContext, destination::Vector{Bool}, source::Vector{Bool},
-)
-    context.closed_copies += 1
-    context.closed_copies == context.fail_closed_copy_at && error("injected captured control copy failure")
-    index = context.pending_count + 1
-    context.pending_destinations[index] = destination
-    context.pending_sources[index] = source
-    context.pending_count = index
-    return nothing
-end
-
-function FilterGraphs._copy_from_captured!(
-    context::TestCapturedContext,
-    destination,
-    source,
-)
-    index = context.pending_count + 1
-    index == context.fail_copy_from_at && error("injected captured D2H submission failure")
-    index <= length(context.pending_destinations) || error("test captured copy queue is full")
-    context.pending_destinations[index] = destination
-    context.pending_sources[index] = source
-    context.pending_count = index
-    return nothing
-end
-
-function FilterGraphs._record_captured_graph(
-    ::TestCapturedContext,
-    frame_status,
-    nodes::Tuple,
-)
-    TEST_CAPTURE_RECORD_COUNT[] += 1
-    return TestCapturedExecutable(
-        frame_status,
-        FilterGraphs.CapturedFrameOutcome(frame_status.value, frame_status.host),
-        nodes,
-    )
-end
-
 captured_process_allocation_bytes(outputs, graph, inputs) =
     @allocated process!(outputs, graph, inputs)
 
 captured_loop_update_bytes(graph, values) =
     @allocated FilterGraphs._set_captured_loop_values!(graph, values)
 
-function FilterGraphs._launch_captured_graph!(
-    context::TestCapturedContext,
-    executable::TestCapturedExecutable,
-)
-    context.fail_launch && error("injected captured launch failure")
-    FilterGraphs._enqueue_captured_frame!(
-        executable.capture_status,
-        executable.nodes,
-    )
-    return nothing
-end
-
-function FilterGraphs._synchronize_captured_graph!(context::TestCapturedContext)
-    if context.fail_synchronize
-        error("injected captured completion failure")
-    end
-    for index in 1:context.pending_count
-        copyto!(context.pending_destinations[index], context.pending_sources[index])
-    end
-    context.pending_count = 0
-    return nothing
+@testset "captured closed Property updates allocate no heap after warmup" begin
+    graph = prepare_captured_graph(prepare_closed_property_graph(), TestCapturedDevice())
+    @test FilterGraphs._set_captured_loop_values!(graph, (true, true)) === graph
+    @test captured_loop_update_bytes(graph, (true, true)) == 0
+    @test captured_loop_update_bytes(graph, (true, false)) == 0
 end
 
 const CAPTURED_PASS_GRAPH = """
@@ -462,94 +287,6 @@ filter.graph = {
     outputs = [ "gate:output" ]
 }
 """
-
-@testset "captured closed Property transactions" begin
-    source = prepare_graph_text("""
-        filter.graph = {
-            nodes = [
-                { type = ndarray name = first label = leaky-integrator-f32
-                  config = { extent = 2 initial_state = 0.0 input_schema = test.signal/1 output_schema = test.signal/1 } }
-                { type = ndarray name = second label = leaky-integrator-f32
-                  config = { extent = 2 initial_state = 0.0 input_schema = test.signal/1 output_schema = test.signal/1 }
-                  props = { closed = false } }
-            ]
-            links = [ { output = "first:output" input = "second:input" } ]
-            inputs = [ "first:input" ]
-            outputs = [ "second:output" ]
-        }
-        """; algorithms=algorithms())
-    graph = prepare_captured_graph(source, TestCapturedDevice())
-    ctx = graph.context
-    initial = ("first:closed" => true, "second:closed" => false)
-    @test FilterGraphs.captured_loop_properties(graph) == initial
-    inputs = (input=Float32[2, 4],)
-    outputs = (output=zeros(Float32, 2),)
-    @test process!(outputs, graph, inputs) == (output=true,)
-    @test outputs.output == zeros(Float32, 2)
-    @test ctx.closed_copies == 0
-
-    for (exception, updates) in (
-        (ArgumentError, ()),
-        (ArgumentError, ("first:closed" => false, Symbol("first:closed") => true)),
-        (ArgumentError, ("first:closed" => false, "unknown:closed" => true)),
-        (ArgumentError, ("first:closed" => false, "second:gain" => 1.0f0)),
-        (ArgumentError, ("first:closed" => false, "closed" => true)),
-        (PropertyTypeError, ("first:closed" => false, "second:closed" => 1)),
-    )
-        @test_throws exception replace_properties!(graph, updates...)
-        @test FilterGraphs.captured_loop_properties(graph) == initial
-        @test ctx.closed_copies == 0
-    end
-    @test process_device!(graph, inputs) do _
-        @test_throws CapturedGraphBusy replace_properties!(graph, "first:closed" => false)
-    end == (output=true,)
-
-    accepted = ("first:closed" => false, "second:closed" => true)
-    records = TEST_CAPTURE_RECORD_COUNT[]
-    @test replace_properties!(graph, Symbol("second:closed") => true, "first:closed" => false) === graph
-    @test FilterGraphs.captured_loop_properties(graph) == accepted
-    @test graph.snapshot_available
-    @test replace_properties!(graph, "first:closed" => false) === graph
-    @test ctx.closed_copies == 2
-    @test process!(outputs, graph, inputs) == (output=true,)
-    @test outputs.output == Float32[4, 8]
-
-    # Let the first copy queue, fail the second, and fail the recovery drain.
-    ctx.fail_closed_copy_at = 4
-    ctx.fail_synchronize = true
-    fault = try
-        replace_properties!(graph, initial...)
-    catch failure
-        failure
-    end
-    @test fault isa CapturedGraphFault
-    @test fault.phase === :properties
-    @test captured_graph_fault(graph) === fault
-    @test !graph.snapshot_available
-    @test ctx.pending_count == 1
-    @test FilterGraphs.captured_loop_properties(graph) == accepted
-    @test_throws fault process!(outputs, graph, inputs)
-    @test_throws fault replace_properties!(graph, accepted...)
-    @test_throws fault reset!(graph)
-    @test ctx.closed_copies == 4
-
-    ctx.fail_synchronize = false
-    @test reset!(graph) === graph
-    @test FilterGraphs.captured_loop_properties(graph) == accepted
-    @test process!(outputs, graph, inputs) == (output=true,)
-    @test outputs.output == zeros(Float32, 2)
-    @test FilterGraphs._set_captured_loop_values!(graph, (true, true)) === graph
-    @test process!(outputs, graph, inputs) == (output=true,)
-    @test outputs.output == inputs.input
-    @test captured_loop_update_bytes(graph, (true, true)) == 0
-    @test captured_loop_update_bytes(graph, (true, false)) == 0
-    copies = ctx.closed_copies
-    @test FilterGraphs._set_captured_loop_values!(graph, (true, false), true) === graph
-    @test ctx.closed_copies == copies + 2
-    @test FilterGraphs.captured_loop_properties(graph) == initial
-    @test TEST_CAPTURE_RECORD_COUNT[] == records
-    @test map(node -> node.prepared.plan.closed, source.nodes) == (true, false)
-end
 
 const CAPTURED_PARTLY_SUPPORTED_GRAPH = """
 filter.graph = {

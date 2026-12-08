@@ -226,6 +226,7 @@ end
 end
 
 include("conditional_availability.jl")
+include("captured_properties.jl")
 include("captured_graph.jl")
 include("captured_protocol.jl")
 include("captured_feedback.jl")

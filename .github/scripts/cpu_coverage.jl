@@ -35,6 +35,7 @@ const TEST_FILES = (
         "physical_mirror_port_schemas.jl",
     ),
     FilterGraphs=(
+        "captured_properties.jl",
         "captured_validation.jl",
         "gpu_progressive_fallback.jl",
         "cpu_loans.jl",
@@ -48,6 +49,7 @@ const TEST_FILES = (
         "stateful_example.jl",
     ),
     FilterGraphPipeWire=(
+        "captured_properties.jl",
         "application/graph_document.jl",
         "application/diagnostic_outputs.jl",
         "../../../test/diagnostic_publisher_live.jl",
