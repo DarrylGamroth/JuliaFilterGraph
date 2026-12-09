@@ -121,8 +121,8 @@ frame_bytes(output, owner, inputs) = @allocated process!(output, owner, inputs)
 end
 
 """Prepare the complete pupil graph with optional pixel export and feedback input."""
-function pupil_graph(; public_pixels=false, feedback_input=false)
-    text = replace(Fixtures.CAPTURED_PYRAMID_PUPIL_GRAPH_TEXT, "3.0e38" => "0.25")
+function pupil_graph(; public_pixels=false, feedback_input=false, fanout=false, coefficient=0.25f0)
+    text = replace(Fixtures.CAPTURED_PYRAMID_PUPIL_GRAPH_TEXT, "3.0e38" => string(coefficient))
     if public_pixels
         text = replace(text, "\"reconstruct:reconstructed\" ]" =>
             "\"reconstruct:reconstructed\" \"measure:reconstruction-pixels\" \"measure:mean-pupil-intensity\" ]")
@@ -148,6 +148,18 @@ function pupil_graph(; public_pixels=false, feedback_input=false)
                     { name = previous_pixels endpoint = "delay:reconstruction-pixels" } ]
                 """)
     end
+    if fanout
+        graph = FilterGraphs._parse_spa_json(text)["filter.graph"]
+        secondary = deepcopy(graph["nodes"][2])
+        secondary["name"] = "secondary"
+        push!(graph["nodes"], secondary)
+        push!(graph["links"], Dict("output" => "measure:reconstruction-pixels",
+            "input" => "secondary:reconstruction-pixels"))
+        push!(graph["outputs"], Dict("name" => "secondary-result",
+            "endpoint" => "secondary:reconstructed"))
+        return FilterGraphs._prepare_graph(FilterGraphs._graph_spec(graph);
+            algorithms=(PyramidPupilImageF32, PyramidPupilReconstructorF32))
+    end
     return mktemp() do path, io
         write(io, text)
         flush(io)
@@ -170,9 +182,13 @@ end
     @test reconstructor.input === pupil.output
     @test pointer(reconstructor.ordered_input) == pointer(parent(pupil.output))
     @test reconstructor.order! isa CUDAX._PupilMajorOrder
-    @test exported.nodes[1].adapter.output isa CUDA.CuArray
-    @test exported.device_outputs.var"reconstruction-pixels" === exported.nodes[1].adapter.output
-    @test !(exported.nodes[2].adapter.order! isa CUDAX._PupilMajorOrder)
+    public_pupil, public_reconstructor = exported.nodes[1].adapter, exported.nodes[2].adapter
+    @test public_pupil.output isa CUDA.CuArray{Float32,2}
+    @test exported.device_outputs.var"reconstruction-pixels" === public_pupil.output
+    @test public_reconstructor.input === public_pupil.output
+    @test public_reconstructor.order! isa CUDAX._PupilMajorOrder
+    @test public_pupil.mean!.ordered_pixels === public_reconstructor.ordered_input
+    @test !Base.mightalias(public_pupil.output, public_reconstructor.ordered_input)
     expected = map(format -> zeros(format.element_type, format.shape), cpu.output_formats)
     actual = map(copy, expected)
     output = (reconstructed=zeros(Float32, 1),)
@@ -185,6 +201,8 @@ end
         @test process!(output, internal, inputs, (image=metadata,)) == (reconstructed=true,)
         @test bits(output.reconstructed) == bits(actual.reconstructed)
         @test actual.var"reconstruction-pixels" ≈ expected.var"reconstruction-pixels" rtol=8eps(Float32)
+        @test bits(Array(public_reconstructor.ordered_input)) ==
+              bits(permutedims(actual.var"reconstruction-pixels"))
         @test actual.var"mean-pupil-intensity" ≈ expected.var"mean-pupil-intensity" rtol=8eps(Float32)
         @test all(value -> value === metadata, values(FilterGraphs.output_metadata(exported)))
         @test FilterGraphs.output_metadata(internal) == (reconstructed=metadata,)
@@ -197,6 +215,27 @@ end
     @test process!(output, internal, inputs) == (reconstructed=true,)
     @test all(iszero, output.reconstructed)
 
+    pixels = Symbol("reconstruction-pixels")
+    destination = similar(actual[pixels])
+    snapshot = FilterGraphs.prepare_output_snapshot(exported, pixels, destination)
+    try
+        prior = copy(actual[pixels])
+        @test FilterGraphs.try_snapshot!(snapshot)
+        image .*= 2.0f0
+        @test all(values(process!(actual, exported, inputs)))
+        @test actual[pixels] != prior
+        @test timedwait(() -> FilterGraphs.snapshot_ready(snapshot), 5.0) === :ok
+        @test bits(destination) == bits(prior)
+        saved = copy(actual[pixels])
+        image[1, 1] = NaN32
+        @test process!(actual, exported, inputs) === PyramidPixelImageNonFiniteInput
+        @test !FilterGraphs.try_snapshot!(snapshot)
+        @test bits(actual[pixels]) == bits(saved)
+        @test bits(Array(public_reconstructor.ordered_input)) == bits(permutedims(saved))
+    finally
+        close(snapshot)
+    end
+
     # A second real reconstructor consumer prevents the private-layout rewrite.
     nodes = (exported.nodes..., exported.nodes[2])
     routes = (public_source.input_routes..., public_source.input_routes[2])
@@ -206,6 +245,85 @@ end
         routes, (), originals)
     @test planned[1][1] === originals[1][1]
     @test planned[1][1] isa CUDA.CuArray
+
+    fanout = prepare_captured_graph(pupil_graph(; public_pixels=true, fanout=true), CUDA.device())
+    @test fanout.nodes[1].adapter.mean!.ordered_pixels === nothing
+    @test all(node -> !(node.adapter.order! isa CUDAX._PupilMajorOrder), fanout.nodes[2:3])
+    fanout_output = map(format -> zeros(format.element_type, format.shape), fanout.output_formats)
+    fanout_inputs = (image=reshape(Float32.(1:8), 2, 4),)
+    for _ in 1:2
+        @test all(values(process!(fanout_output, fanout, fanout_inputs)))
+        @test bits(fanout_output.reconstructed) == bits(fanout_output.var"secondary-result")
+    end
+end
+
+@testset "CUDA public dual-output overflow and recovery" begin
+    for (rejection, coefficient, seed, overflow, recovery, retained_gain) in (
+        (PyramidPixelImageNonFiniteOutput, 0.25f0,
+            floatmin(Float32), 8.0f0, 2.0f0, inv(floatmin(Float32))),
+        (DenseReconstructionNonFiniteOutput, 3.0f38, 1.0f0, 2.0f0, 0.5f0, 0.5f0),
+    )
+        @testset "$rejection" begin
+            cpu = pupil_graph(; public_pixels=true, coefficient)
+            gpu = prepare_captured_graph(pupil_graph(; public_pixels=true, coefficient), CUDA.device())
+            pupil, reconstructor = gpu.nodes[1].adapter, gpu.nodes[2].adapter
+            @test pupil.mean!.ordered_pixels === reconstructor.ordered_input
+            expected = map(format -> zeros(format.element_type, format.shape), cpu.output_formats)
+            actual = map(copy, expected)
+            published = map(_ -> true, actual)
+            calls = Ref(0)
+            function consume(device_outputs)
+                calls[] += 1
+                foreach((host, device) -> copyto!(host, Array(device)), actual, device_outputs)
+                return nothing
+            end
+            for (i, device) in enumerate((false, true))
+                reset!(cpu)
+                reset!(gpu)
+                calls[] = 0
+                seed_input = (image=fill(seed, 2, 4),)
+                seed_metadata = (image=SampleMetadata(3i - 2),)
+                @test process!(expected, cpu, seed_input, seed_metadata) === published
+                @test process!(actual, gpu, seed_input, seed_metadata) === published
+                @test actual == expected
+                prior = map(copy, actual)
+                prior_metadata = FilterGraphs.output_metadata(gpu)
+                @test all(==(seed_metadata.image), prior_metadata)
+
+                reject_input = (image=fill(overflow, 2, 4),)
+                reject_metadata = (image=SampleMetadata(3i - 1),)
+                @test process!(expected, cpu, reject_input, reject_metadata) === rejection
+                result = device ? process_device!(consume, gpu, reject_input, reject_metadata) :
+                         process!(actual, gpu, reject_input, reject_metadata)
+                @test result === rejection
+                @test calls[] == 0
+                @test actual == prior
+                @test FilterGraphs.output_metadata(gpu) == prior_metadata
+                @test only(Array(pupil.previous_gain)) == retained_gain
+                @test pyramid_normalization_gain(cpu.nodes[1].prepared.workspace) == retained_gain
+                staged_pixels = Array(pupil.output)
+                @test bits(Array(reconstructor.ordered_input)) == bits(permutedims(staged_pixels))
+                if rejection === PyramidPixelImageNonFiniteOutput
+                    @test all(isinf, staged_pixels)
+                else
+                    @test all(==(2.0f0), staged_pixels)
+                end
+
+                recover_input = (image=fill(recovery, 2, 4),)
+                recover_metadata = (image=SampleMetadata(3i),)
+                @test process!(expected, cpu, recover_input, recover_metadata) === published
+                result = device ? process_device!(consume, gpu, recover_input, recover_metadata) :
+                         process!(actual, gpu, recover_input, recover_metadata)
+                @test result === published
+                @test calls[] == Int(device)
+                @test actual == expected
+                normalized = recovery * retained_gain
+                @test all(==(normalized), actual.var"reconstruction-pixels")
+                @test only(actual.reconstructed) == coefficient * normalized
+                @test all(==(recover_metadata.image), FilterGraphs.output_metadata(gpu))
+            end
+        end
+    end
 end
 
 @testset "CUDA pupil layout protects selected device outputs and hidden feedback sources" begin
@@ -221,6 +339,7 @@ end
     @test keys(device_only.host_outputs) == (:reconstructed,)
     @test device_only.nodes[1].adapter.output isa CUDA.CuArray
     @test device_only.device_outputs[pixels] === device_only.nodes[1].adapter.output
+    @test device_only.nodes[1].adapter.mean!.ordered_pixels === device_only.nodes[2].adapter.ordered_input
 
     feedback_source = pupil_graph(; public_pixels=true, feedback_input=true)
     feedback = prepare_captured_graph(feedback_source, CUDA.device();
@@ -228,6 +347,7 @@ end
     @test keys(feedback.device_outputs) == (:reconstructed,)
     @test keys(feedback.device_inputs) == (:image,)
     @test feedback.nodes[1].adapter.output isa CUDA.CuArray
+    @test feedback.nodes[1].adapter.mean!.ordered_pixels === nothing
     @test !(feedback.nodes[2].adapter.order! isa CUDAX._PupilMajorOrder)
     binding = only(feedback.executable.feedback)
     @test binding.source === feedback.nodes[1].adapter.output

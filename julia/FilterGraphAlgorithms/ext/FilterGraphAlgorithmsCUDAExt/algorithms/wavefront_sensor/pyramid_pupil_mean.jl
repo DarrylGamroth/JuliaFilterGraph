@@ -10,29 +10,33 @@ function _pupil_load_map(indices)
     return sort!(Int32.(indices))
 end
 
-struct _PupilMean{Fused,K,M}
+struct _PupilMean{Fused,K,M,O}
     kernel!::K
     mapping::M
+    ordered_pixels::O
 end
 
-_PupilMean{Fused}(kernel!::K, mapping::M) where {Fused,K,M} =
-    _PupilMean{Fused,K,M}(kernel!, mapping)
+_PupilMean{Fused}(kernel!::K, mapping::M, ordered_pixels::O=nothing) where {Fused,K,M,O} =
+    _PupilMean{Fused,K,M,O}(kernel!, mapping, ordered_pixels)
 
 function (mean::_PupilMean{false})(mean_output, candidate_gain, frame_status, image, indices,
         mean_scale, input_failure, mean_failure, gain_failure; ndrange)
     mean.kernel!(mean_output, candidate_gain, frame_status, image, indices, mean_scale,
         input_failure, mean_failure, gain_failure, mean.mapping,
-        nothing, nothing, nothing, Int32(0); ndrange)
+        nothing, nothing, nothing, Int32(0), nothing, Val(false); ndrange)
     return nothing
 end
 
-function _enqueue_pupil_image!(mean::_PupilMean{true}, captured::PyramidPupilImage)
+function _enqueue_pupil_image!(
+        mean::_PupilMean{true}, captured::PyramidPupilImage, start_frame::Val=Val(false),
+)
     mean.kernel!(
         captured.mean_output, captured.candidate_gain, captured.frame_status,
         captured.image, captured.pupil_indices, captured.mean_scale,
         captured.input_failure, captured.mean_failure, captured.gain_failure, mean.mapping,
         _pupil_pixel_storage(captured.output), captured.selected_indices,
-        captured.previous_gain, captured.output_failure; ndrange=PYRAMID_PUPIL_LANES,
+        captured.previous_gain, captured.output_failure, mean.ordered_pixels, start_frame;
+        ndrange=PYRAMID_PUPIL_LANES,
     )
     return nothing
 end
@@ -73,10 +77,11 @@ end
 @kernel function _pupil_mean!(
         mean_output, candidate_gain, frame_status, image, indices, mean_scale,
         input_failure, mean_failure, gain_failure, mapping,
-        pixels, selected_indices, previous_gain, output_failure
-)
+        pixels, selected_indices, previous_gain, output_failure,
+        ordered_pixels, start_frame::Val{StartFrame},
+) where {StartFrame}
     lane = Int(@index(Local, Linear))
-    frame_valid = @inbounds iszero(frame_status[1])
+    frame_valid = StartFrame || @inbounds(iszero(frame_status[1]))
     sum = 0.0f0
     sumabs = 0.0f0
     failure = Int32(0)
@@ -115,6 +120,9 @@ end
             delta >>= 1
         end
         if frame_valid && lane == 1
+            if StartFrame
+                @inbounds frame_status[1] = Int32(0)
+            end
             _pupil_mean_result!(mean_output, candidate_gain, frame_status, image,
                 indices, mean_scale, sum, sumabs, failure,
                 input_failure, mean_failure, gain_failure)
@@ -131,6 +139,12 @@ end
             while index <= length(pixels)
                 @inbounds pixel = gain * image[selected_indices[index]]
                 @inbounds pixels[index] = pixel
+                if ordered_pixels !== nothing
+                    # Dense public pixels are column-major (pupil, selected).
+                    # GEMV columns are pupil-major with the same selected order.
+                    pupil, selected = rem(index - 1, 4), div(index - 1, 4)
+                    @inbounds ordered_pixels[pupil * size(pixels, 2) + selected + 1] = pixel
+                end
                 invalid_pixel |= !isfinite(pixel)
                 index += PYRAMID_PUPIL_LANES
             end
