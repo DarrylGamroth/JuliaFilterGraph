@@ -288,13 +288,33 @@ end
     return nothing
 end
 
+function _cuda_pupil_frame_enqueue(frame_status, nodes, feedback)
+    isempty(feedback) && !isempty(nodes) || return nothing
+    algorithms = FilterGraphs.FilterGraphAlgorithms
+    first(nodes) isa FilterGraphs.CapturedNode{algorithms.PyramidPupilImageF32} || return nothing
+    ext = Base.get_extension(algorithms, :FilterGraphAlgorithmsCUDAExt)
+    isnothing(ext) && return nothing
+    isdefined(ext, :_enqueue_pupil_image!) || return nothing
+    pupil = first(nodes).adapter
+    pupil isa ext.PyramidPupilImage && pupil.frame_status === frame_status.value || return nothing
+    applicable(ext._enqueue_pupil_image!, pupil.mean!, pupil, Val(true)) || return nothing
+
+    # The first node owns initial status publication in this ordered recording.
+    # Every later node still sees any rejection written by its predecessors.
+    return function (_, scheduled_nodes)
+        ext._enqueue_pupil_image!(pupil.mean!, pupil, Val(true))
+        return FilterGraphs._enqueue_captured_nodes!(Base.tail(scheduled_nodes))
+    end
+end
+
 function _record_captured_graph(context::CUDACapturedContext, frame_status, nodes::Tuple)
     return _record_captured_graph(context, frame_status, nodes, ())
 end
 
-function _record_captured_graph(context::CUDACapturedContext, frame_status, nodes::Tuple, feedback::Tuple)
+function _record_captured_graph(context::CUDACapturedContext, frame_status,
+        nodes::Tuple, feedback::Tuple, enqueue_frame! = _enqueue_captured_frame!)
     graph = _capture_cuda_graph() do
-        _enqueue_captured_frame!(frame_status, nodes)
+        enqueue_frame!(frame_status, nodes)
         FilterGraphs._enqueue_captured_feedback!(feedback)
     end
     outcome = CapturedFrameOutcome(frame_status.value, frame_status.host)

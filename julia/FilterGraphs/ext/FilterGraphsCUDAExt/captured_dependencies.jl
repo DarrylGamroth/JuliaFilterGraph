@@ -197,5 +197,6 @@ function FG._prepare_captured_executable(context::CUDACapturedContext, status,
         region === nothing ||
             return _record_captured_fork(context, status, nodes, feedback, region)
     end
-    return FG._capture_warm_and_record(context, status, nodes, feedback)
+    enqueue_frame! = _cuda_pupil_frame_enqueue(status, nodes, feedback)
+    return FG._capture_warm_and_record(context, status, nodes, feedback; enqueue_frame!)
 end

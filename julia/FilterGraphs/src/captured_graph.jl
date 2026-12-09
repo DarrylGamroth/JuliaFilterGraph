@@ -77,6 +77,8 @@ CapturedWorkgroupProfile(;
 
 # Backends can combine launches while retaining the graph's logical nodes.
 _prepare_captured_fusion(device, nodes, routes) = nodes
+_prepare_captured_fusion(device, nodes, routes, public_routes) =
+    _prepare_captured_fusion(device, nodes, routes)
 
 struct CapturedNode{D,A}
     adapter::A
@@ -507,8 +509,9 @@ end
     )
 end
 
-function _warm_captured!(context, frame_status, nodes, feedback)
-    _enqueue_captured_frame!(frame_status, nodes)
+function _warm_captured!(context, frame_status, nodes, feedback,
+        enqueue_frame! = _enqueue_captured_frame!)
+    enqueue_frame!(frame_status, nodes)
     _enqueue_captured_feedback!(feedback)
     _enqueue_captured_frame_status_copy!(context, frame_status)
     _synchronize_captured_graph!(context)
@@ -522,11 +525,17 @@ function _warm_captured!(context, frame_status, nodes, feedback)
     return nothing
 end
 
-function _capture_warm_and_record(context, frame_status, nodes::Tuple, feedback=())
+function _capture_warm_and_record(context, frame_status, nodes::Tuple, feedback=();
+        enqueue_frame! = nothing)
     try
         return _with_captured_workspace(context) do
-            _warm_captured!(context, frame_status, nodes, feedback)
-            return _record_captured_graph(context, frame_status, nodes, feedback)
+            _warm_captured!(context, frame_status, nodes, feedback,
+                something(enqueue_frame!, _enqueue_captured_frame!))
+            return if isnothing(enqueue_frame!)
+                _record_captured_graph(context, frame_status, nodes, feedback)
+            else
+                _record_captured_graph(context, frame_status, nodes, feedback, enqueue_frame!)
+            end
         end
     catch
         _drain_captured_storage!(context, (context, frame_status, nodes, feedback))
@@ -619,6 +628,11 @@ function prepare_captured_graph(
         throw(GraphConfigurationError("captured readback contains duplicate output Ports"))
     # Host staging follows the public Port order for every captured owner.
     staged_names = filter(name -> name in host_names, ports.outputs)
+    # Device-only publication and resident feedback also need their declared layout.
+    output_routes = NamedTuple{keys(graph.output_formats)}(graph.output_routes)
+    public_routes = map(name -> getfield(output_routes, name), ports.outputs)
+    protected_routes = map(name -> getfield(output_routes, name),
+        (ports.outputs..., values(feedback)...))
     _require_captured_feedback_support(device, feedback)
     _require_captured_support(graph.nodes, device)
     context = _prepare_captured_context(device)
@@ -628,7 +642,7 @@ function prepare_captured_graph(
         frame_status = _prepare_captured_frame_status(context)
         nodes, node_outputs = _prepare_captured_bindings(
             context, graph, device, frame_status, device_inputs, node_outputs,
-            workgroups, feedback,
+            workgroups, feedback, protected_routes,
         )
         original_nodes = nodes
         unfused_nodes = nodes
@@ -638,7 +652,9 @@ function prepare_captured_graph(
                 frame_status.value,
             )
             unfused_nodes = nodes
-            nodes = _prepare_captured_fusion(device, nodes, graph.input_routes)
+            nodes = _prepare_captured_fusion(
+                device, nodes, graph.input_routes, isempty(feedback) ? public_routes : (),
+            )
             _require_captured_methods(graph.nodes, device, nodes)
         catch
             _drain_captured_storage!(context,

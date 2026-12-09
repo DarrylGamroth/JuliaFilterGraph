@@ -10,24 +10,47 @@ function _pupil_load_map(indices)
     return sort!(Int32.(indices))
 end
 
-struct _PupilMean{K,M}
+struct _PupilMean{Fused,K,M,O}
     kernel!::K
     mapping::M
+    ordered_pixels::O
 end
 
-function (mean::_PupilMean)(mean_output, candidate_gain, frame_status, image, indices,
+_PupilMean{Fused}(kernel!::K, mapping::M, ordered_pixels::O=nothing) where {Fused,K,M,O} =
+    _PupilMean{Fused,K,M,O}(kernel!, mapping, ordered_pixels)
+
+function (mean::_PupilMean{false})(mean_output, candidate_gain, frame_status, image, indices,
         mean_scale, input_failure, mean_failure, gain_failure; ndrange)
     mean.kernel!(mean_output, candidate_gain, frame_status, image, indices, mean_scale,
-        input_failure, mean_failure, gain_failure, mean.mapping; ndrange)
+        input_failure, mean_failure, gain_failure, mean.mapping,
+        nothing, nothing, nothing, Int32(0), nothing, Val(false); ndrange)
     return nothing
 end
+
+function _enqueue_pupil_image!(
+        mean::_PupilMean{true}, captured::PyramidPupilImage, start_frame::Val=Val(false),
+)
+    mean.kernel!(
+        captured.mean_output, captured.candidate_gain, captured.frame_status,
+        captured.image, captured.pupil_indices, captured.mean_scale,
+        captured.input_failure, captured.mean_failure, captured.gain_failure, mean.mapping,
+        _pupil_pixel_storage(captured.output), captured.selected_indices,
+        captured.previous_gain, captured.output_failure, mean.ordered_pixels, start_frame;
+        ndrange=PYRAMID_PUPIL_LANES,
+    )
+    return nothing
+end
+
+# A small pupil fits in one block with at most one full-pupil sample per lane.
+_fuse_pupil_mean(indices) = length(indices) <= PYRAMID_PUPIL_LANES
 
 function _prepare_pupil_mean(device::CUDA.CuDevice, backend, indices)
     _require_capture_workgroup(device, PYRAMID_PUPIL_LANES; warp_width=32)
     mapping = _pupil_load_map(indices)
     if !isnothing(mapping)
-        return _PupilMean(_pupil_mean!(backend, PYRAMID_PUPIL_LANES),
-            _capture_array(device, mapping))
+        return _PupilMean{_fuse_pupil_mean(indices)}(
+            _pupil_mean!(backend, PYRAMID_PUPIL_LANES), _capture_array(device, mapping),
+        )
     end
     return _pyramid_pupil_mean!(backend, PYRAMID_PUPIL_LANES)
 end
@@ -53,10 +76,12 @@ end
 
 @kernel function _pupil_mean!(
         mean_output, candidate_gain, frame_status, image, indices, mean_scale,
-        input_failure, mean_failure, gain_failure, mapping
-)
+        input_failure, mean_failure, gain_failure, mapping,
+        pixels, selected_indices, previous_gain, output_failure,
+        ordered_pixels, start_frame::Val{StartFrame},
+) where {StartFrame}
     lane = Int(@index(Local, Linear))
-    frame_valid = @inbounds iszero(frame_status[1])
+    frame_valid = StartFrame || @inbounds(iszero(frame_status[1]))
     sum = 0.0f0
     sumabs = 0.0f0
     failure = Int32(0)
@@ -95,9 +120,43 @@ end
             delta >>= 1
         end
         if frame_valid && lane == 1
+            if StartFrame
+                @inbounds frame_status[1] = Int32(0)
+            end
             _pupil_mean_result!(mean_output, candidate_gain, frame_status, image,
                 indices, mean_scale, sum, sumabs, failure,
                 input_failure, mean_failure, gain_failure)
+        end
+    end
+    if pixels !== nothing
+        # Lane 1 establishes mean/gain failure before any pixels are written.
+        CUDA.sync_threads()
+        valid = @inbounds iszero(frame_status[1])
+        invalid_pixel = false
+        if valid
+            gain = @inbounds previous_gain[1]
+            index = lane
+            while index <= length(pixels)
+                @inbounds pixel = gain * image[selected_indices[index]]
+                @inbounds pixels[index] = pixel
+                if ordered_pixels !== nothing
+                    # Dense public pixels are column-major (pupil, selected).
+                    # GEMV columns are pupil-major with the same selected order.
+                    pupil, selected = rem(index - 1, 4), div(index - 1, 4)
+                    @inbounds ordered_pixels[pupil * size(pixels, 2) + selected + 1] = pixel
+                end
+                invalid_pixel |= !isfinite(pixel)
+                index += PYRAMID_PUPIL_LANES
+            end
+        end
+        # Every old-gain read precedes the commit, including on the last warp.
+        invalid_output = CUDA.sync_threads_or(invalid_pixel)
+        if valid && lane == 1
+            if invalid_output
+                @inbounds frame_status[1] = output_failure
+            else
+                @inbounds previous_gain[1] = candidate_gain[1]
+            end
         end
     end
 end

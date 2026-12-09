@@ -1,14 +1,14 @@
 # CUDA qualifies this cold pass. Other backends retain distinct node outputs.
 _prepare_captured_aliases(device, nodes, routes, inputs, outputs, protected) = outputs
 
-_prepare_captured_layouts(device, nodes, routes, output_routes, outputs, roots=nothing) = outputs
+_prepare_captured_layouts(device, nodes, routes, protected_routes, outputs, roots=nothing) = outputs
 
 _captured_storage(array) = array
 _captured_mightalias(left, right) =
     Base.mightalias(_captured_storage(left), _captured_storage(right))
 
 function _prepare_captured_bindings(
-        context, graph, device, status, inputs, outputs, workgroups, feedback)
+        context, graph, device, status, inputs, outputs, workgroups, feedback, protected_routes)
     # Lifetime roots only: retain both preparation passes until queued work drains.
     roots = Any[context, status, inputs, outputs]
     try
@@ -16,12 +16,12 @@ function _prepare_captured_bindings(
             graph.nodes, outputs, graph.input_routes, inputs, outputs, device,
             status.value, Int32(1), workgroups; roots,
         )
-        protected = map(name -> getproperty(inputs, name), keys(feedback))
+        protected_inputs = map(name -> getproperty(inputs, name), keys(feedback))
         finalized = _prepare_captured_aliases(
-            device, nodes, graph.input_routes, inputs, outputs, protected,
+            device, nodes, graph.input_routes, inputs, outputs, protected_inputs,
         )
         finalized = _prepare_captured_layouts(
-            device, nodes, graph.input_routes, graph.output_routes, finalized, roots,
+            device, nodes, graph.input_routes, protected_routes, finalized, roots,
         )
         push!(roots, finalized)
         if !_captured_aliases_unchanged(outputs, finalized)

@@ -21,3 +21,28 @@ struct _PupilMajorOrder end
 _pupil_order_kernel(backend, input::_PupilMajorPixels) = _PupilMajorOrder()
 
 _pupil_order_buffer(device, input::_PupilMajorPixels) = reshape(parent(input), length(input))
+
+_prepare_ordered_pupil_output(pupil, reconstructor) = nothing
+
+function _prepare_ordered_pupil_output(pupil::PyramidPupilImage{<:_PupilMean{true}}, reconstructor)
+    pixels = pupil.output
+    pixels isa CUDA.CuArray{Float32,2} && size(pixels, 1) == 4 || return nothing
+    reconstructor isa PyramidPupilReconstruction || return nothing
+    reconstructor.input === pixels && reconstructor.frame_status === pupil.frame_status ||
+        return nothing
+    ordered = reconstructor.ordered_input
+    ordered isa CUDA.CuArray{Float32,1} && length(ordered) == length(pixels) || return nothing
+    mean = _PupilMean{true}(pupil.mean!.kernel!, pupil.mean!.mapping, ordered)
+    producer = PyramidPupilImage(
+        mean, pupil.pixels!, pupil.validate!, pupil.reset!, pixels, pupil.mean_output,
+        pupil.frame_status, pupil.image, pupil.pupil_indices, pupil.selected_indices,
+        pupil.previous_gain, pupil.candidate_gain, pupil.mean_scale,
+        pupil.input_failure, pupil.mean_failure, pupil.gain_failure, pupil.output_failure,
+    )
+    consumer = PyramidPupilReconstruction(
+        reconstructor.validate_input!, _PupilMajorOrder(), reconstructor.projection,
+        reconstructor.validate_output!, reconstructor.output, reconstructor.frame_status,
+        pixels, ordered, reconstructor.input_failure, reconstructor.output_failure,
+    )
+    return producer, consumer
+end
