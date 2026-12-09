@@ -41,6 +41,8 @@ function FilterGraphs._prepare_captured_fusion(device::CUDA.CuDevice, nodes, rou
     all(node -> FilterGraphAlgorithms.preserves_inputs(node.adapter), nodes) || return nodes
     extension = Base.get_extension(FilterGraphAlgorithms, :FilterGraphAlgorithmsCUDAExt)
     extension === nothing && return nodes
+    # FilterGraphs also supports releases with only the staged pupil layout.
+    isdefined(extension, :_prepare_ordered_pupil_output) || return nodes
     for (index, node) in enumerate(nodes)
         node isa FilterGraphs.CapturedNode{PyramidPupilImageF32} || continue
         source = FilterGraphs.NodeOutput{index, 1}()

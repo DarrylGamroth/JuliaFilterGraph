@@ -3,6 +3,8 @@ using CUDA, FilterGraphAlgorithms, FilterGraphs, KernelAbstractions, Test
 CUDA.functional() || error("These tests require a CUDA device")
 CUDA.allowscalar(false)
 
+include("pyramid_pupil_public.jl")
+
 const ALGORITHM_TESTS = joinpath(@__DIR__, "..", "..", "julia", "FilterGraphAlgorithms", "test", "gpu")
 include(joinpath(ALGORITHM_TESTS, "pyramid_pupil_capture.jl"))
 include(joinpath(ALGORITHM_TESTS, "pupil_layout_capture.jl"))

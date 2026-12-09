@@ -294,9 +294,10 @@ function _cuda_pupil_frame_enqueue(frame_status, nodes, feedback)
     first(nodes) isa FilterGraphs.CapturedNode{algorithms.PyramidPupilImageF32} || return nothing
     ext = Base.get_extension(algorithms, :FilterGraphAlgorithmsCUDAExt)
     isnothing(ext) && return nothing
+    isdefined(ext, :_enqueue_pupil_image!) || return nothing
     pupil = first(nodes).adapter
-    pupil isa ext.PyramidPupilImage && pupil.mean! isa ext._PupilMean{true} &&
-        pupil.frame_status === frame_status.value || return nothing
+    pupil isa ext.PyramidPupilImage && pupil.frame_status === frame_status.value || return nothing
+    applicable(ext._enqueue_pupil_image!, pupil.mean!, pupil, Val(true)) || return nothing
 
     # The first node owns initial status publication in this ordered recording.
     # Every later node still sees any rejection written by its predecessors.
