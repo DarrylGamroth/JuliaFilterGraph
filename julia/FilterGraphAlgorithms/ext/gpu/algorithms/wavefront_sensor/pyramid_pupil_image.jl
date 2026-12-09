@@ -284,8 +284,10 @@ end
 
 preflight(::PyramidPupilImage) = nothing
 
-function enqueue!(captured::PyramidPupilImage)
-    captured.mean!(
+enqueue!(captured::PyramidPupilImage) = _enqueue_pupil_image!(captured.mean!, captured)
+
+function _enqueue_pupil_image!(mean!, captured)
+    mean!(
         captured.mean_output, captured.candidate_gain, captured.frame_status,
         captured.image, captured.pupil_indices, captured.mean_scale,
         captured.input_failure, captured.mean_failure, captured.gain_failure;
