@@ -69,8 +69,7 @@ function _prepare_service_diagnostics(graph, options)
     try
         for spec in options.diagnostics
             index = something(findfirst(==(spec.port), keys(graph.output_formats)))
-            source = sources[index]
-            public_index = iszero(source) ? 0 : something(findfirst(==(inputs[source]), public_inputs), 0)
+            public_index = _public_metadata_source(sources[index], inputs, public_inputs)
             publisher, route = _prepare_service_diagnostic(graph, spec, options, index)
             push!(bindings, ServiceDiagnostic(publisher, route, public_index))
         end

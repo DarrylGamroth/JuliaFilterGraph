@@ -66,6 +66,44 @@ end
     @test keys(PW._prepare_service_graph(options("--output", "next")).output_formats) === (:next,)
 end
 
+@testset "commands and diagnostics inherit the same public input" begin
+    mktemp() do path, io
+        schema = "pipewireao/controller-constraint-feedback-f32/1"
+        integrator = "label=leaky-integrator-f32 config={extent=1 initial_state=0 input_schema=$schema output_schema=$schema}"
+        write(io, """
+            filter.graph = {
+                nodes = [
+                    { type=ndarray name=hold $integrator }
+                    { type=ndarray name=mirror $integrator }
+                    { type=ndarray name=sensor $integrator }
+                    { type=ndarray name=source label=docrime-excitation-f32 config={amplitudes=[1] seed=1} }
+                ]
+                links = [{ output="hold:output" input="mirror:input" }]
+                inputs = [{ name=feedback endpoint="hold:input" } { name=camera endpoint="sensor:input" }]
+                outputs = [
+                    { name=next endpoint="mirror:output" } { name=held endpoint="hold:output" }
+                    { name=generated endpoint="source:excitation" } { name=command endpoint="sensor:output" }
+                ]
+            }
+            """)
+        flush(io)
+        settings = PW.parse_arguments(["--graph", path, "--check", "--feedback", "feedback", "next",
+            "--output", "command", "--record-output", "command", "1",
+            "--record-output", "generated", "1", "--record-output", "held", "1"])
+        graph = PW._prepare_service_graph(settings)
+        @test FilterGraphs.output_metadata_source_inputs(graph) == (1, 1, 0, 2)
+        bridge = PW.PreparedFeedbackBridge(graph, :feedback, :next, nothing)
+        @test keys(bridge.public_output_bindings) == (:held, :generated, :command)
+        @test bridge.output_metadata_source_inputs == (0, 0, 1)
+        diagnostics = PW._prepare_service_diagnostics(graph, settings)
+        try
+            @test map(d -> d.source_input, diagnostics) == (1, 0, 0)
+        finally
+            PW._close_service_diagnostics(diagnostics)
+        end
+    end
+end
+
 @testset "a disconnected reader cannot receive an outstanding offer after relinking" begin
     settings = options("--output", "command", "--record-output", "next", "1")
     graph = PW._prepare_service_graph(settings)
