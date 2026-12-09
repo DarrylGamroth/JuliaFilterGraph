@@ -1,3 +1,28 @@
+function _pack_pyramid_signal!(ordered, signal)
+    input_index = 1
+    for component in 1:2
+        for coordinate in 1:size(signal, 1)
+            value = signal[coordinate, component]
+            isfinite(value) || return false
+            ordered[input_index] = value
+            input_index += 1
+        end
+    end
+    return true
+end
+
+# The caller has checked both extents and excluded overlapping storage.
+function _pack_pyramid_signal!(ordered::Vector{T}, signal::Matrix{T}) where {T}
+    # The signal's two columns already follow the reconstructor's X/Y block order.
+    finite = true
+    @inbounds @simd for i in eachindex(signal)
+        value = signal[i]
+        ordered[i] = value
+        finite &= isfinite(value)
+    end
+    return finite
+end
+
 function _process_pyramid_reconstruction!(
     reconstructed::AbstractVector{T},
     workspace::DenseReconstructorWorkspace{T},
@@ -19,15 +44,8 @@ function _process_pyramid_reconstruction!(
         DimensionMismatch("pyramid reconstruction input has an incompatible shape"),
     )
 
-    input_index = 1
-    for component in 1:2
-        for coordinate in 1:selected_coordinate_count
-            value = signal[coordinate, component]
-            isfinite(value) || return DenseReconstructionNonFiniteInput
-            workspace.ordered_input[input_index] = value
-            input_index += 1
-        end
-    end
+    _pack_pyramid_signal!(workspace.ordered_input, signal) ||
+        return DenseReconstructionNonFiniteInput
     return _multiply_dense_reconstructor!(reconstructed, workspace, plan)
 end
 
