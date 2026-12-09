@@ -159,6 +159,12 @@ after every lane has finished reading. Larger pupils use the staged reduction.
 CUDA and AMDGPU can both write selected pixels in the single linked
 reconstructor's input order while preserving the public pixel matrix.
 
+On the Radeon 680M (`gfx1035`), use the graph's KernelAbstractions projection
+for pupil reconstruction. The stock ROCm 7.2.1 rocBLAS library lacks a GEMV
+image for this architecture, so calling `mul!` directly on dense ROCArray
+operands can segfault. The eager pyramid test also uses the shared projection
+on this target and runs with native device detection.
+
 For modern pyramid I4Q and Shack–Hartmann captures, the graph can reuse a
 finite signal or slope check when a reconstructor reads the producer's exact
 output buffer. External signals and slopes still get an input check. The
