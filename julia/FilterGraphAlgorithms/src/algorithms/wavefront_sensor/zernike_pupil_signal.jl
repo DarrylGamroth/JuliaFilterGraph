@@ -64,17 +64,6 @@ function _zernike_pupil_signal_normalization(policy::AbstractString)
     throw(ArgumentError("unknown Zernike pupil-signal normalization policy: $policy"))
 end
 
-function _zernike_pupil_signal_selected_offsets(support::AbstractMatrix{Bool})
-    Base.require_one_based_indexing(support)
-    offsets = Int[]
-    sizehint!(offsets, count(support))
-    for (ordinal, index) in enumerate(eachindex(support))
-        support[index] && push!(offsets, ordinal - 1)
-    end
-    isempty(offsets) && throw(ArgumentError("Zernike pupil support must be nonempty"))
-    return offsets
-end
-
 function ZernikePupilSignalPlan(
     image_size::NTuple{2,Int},
     support::AbstractMatrix{Bool},
@@ -99,7 +88,7 @@ function ZernikePupilSignalPlan(
     isfinite(incidence_flux) && incidence_flux >= zero(T) || throw(
         ArgumentError("Zernike incidence flux must be finite and nonnegative"),
     )
-    selected_offsets = _zernike_pupil_signal_selected_offsets(support)
+    selected_offsets = _pupil_support_offsets(support, "Zernike pupil support must be nonempty")
     return ZernikePupilSignalPlan(
         image_size,
         Matrix(support),
@@ -278,25 +267,6 @@ function process!(
     return _publish_zernike_pupil_signal!(signal, normalization_divisor, workspace)
 end
 
-function _configured_zernike_pupil_signal_support(
-    values::Union{Nothing,Vector{Bool}}, rows::Int, columns::Int,
-)
-    pixels = Base.checked_mul(rows, columns)
-    isnothing(values) && return trues(rows, columns)
-    length(values) == pixels || throw(
-        DimensionMismatch("zernike_pupil_support must contain $pixels column-major values"),
-    )
-    return reshape(copy(values), rows, columns)
-end
-
-function _configured_zernike_pupil_signal_selected_count(configuration)
-    return count(_configured_zernike_pupil_signal_support(
-        configuration.zernike_pupil_support,
-        configuration.image_size[1],
-        configuration.image_size[2],
-    ))
-end
-
 """Float32 complete-frame calibrated Zernike normalized pupil signal."""
 @algorithm ZernikePupilSignalF32 begin
     label = "zernike-pupil-signal-f32"
@@ -323,7 +293,10 @@ end
             name="frame-calibration-signature",
         ),
         output(
-            :signal, schema_element_type(ZERNIKE_PUPIL_SIGNAL_V1), (_configured_zernike_pupil_signal_selected_count(configuration),),
+            :signal, schema_element_type(ZERNIKE_PUPIL_SIGNAL_V1),
+            (_configured_pupil_support_count(
+                configuration.zernike_pupil_support, configuration.image_size, :zernike_pupil_support,
+            ),),
             ZERNIKE_PUPIL_SIGNAL_V1; metadata_from=:image,
         ),
         output(
@@ -360,10 +333,8 @@ end
     )
 
     prepare(configuration) = begin
-        support = _configured_zernike_pupil_signal_support(
-            configuration.zernike_pupil_support,
-            configuration.image_size[1],
-            configuration.image_size[2],
+        support = _configured_pupil_support(
+            configuration.zernike_pupil_support, configuration.image_size, :zernike_pupil_support,
         )
         reference = if isnothing(configuration.initial_reference_pupil_image)
             zeros(Float32, configuration.image_size[1], configuration.image_size[2])
