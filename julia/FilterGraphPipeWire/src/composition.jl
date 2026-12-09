@@ -19,6 +19,7 @@ _public_input_bindings(owner, bridge::CompositionBindings) = bridge.public_input
 function _reset_owner!(owner::PreparedGraphOwner, composition::FilterGraphs.PreparedComposition)
     _invalidate_recovery_observation!(owner)
     _invalidate_recovery_branch_readiness!(owner)
+    _frame_observer_event!(owner.frame_observer, Val(:reset))
     _adopt_pending_recovery!(owner)
     _adopt_pending_properties!(owner)
     _adopt_pending_parameters!(owner)
@@ -77,6 +78,7 @@ function _process_graph_buffers!(owner::PreparedGraphOwner,
         _cache_output_metadata!(values(owner.output_records),values(owner.input_records),
             bindings.output_metadata_source_inputs,values(published))
         _finalize_outputs!(values(availability),values(published),outputs,1,values(owner.output_records))
+        _observe_composition_frame!(owner.frame_observer, destinations, published, presence, availability)
         composition.sequence != sequence && _observe_composition_recovery!(owner)
     catch
         composition.failed = true
@@ -93,6 +95,11 @@ surface. Feedback is private and retained by the composition. No common camera
 identity, camera-rate ratio or shared trigger is required.
 `parameter_ports=false` retains cold-bound parameters without exposing live
 Parameter Ports or their sparse-update callback.
+
+`frame_observer` receives `(Val(:frame), outputs, metadata, arrivals, availability)`
+after the graph publishes. The last two arguments name camera arrivals and
+available outputs for this callback. Only read outputs marked available.
+The callback borrows output storage until it returns.
 """
 function PipeWireNode(composition::FilterGraphs.PreparedComposition;
     name::AbstractString="julia.filter-graph-island", remote=nothing, rate=nothing, connect::Bool=true, run_control::Bool=false,
@@ -108,10 +115,11 @@ function PipeWireNode(composition::FilterGraphs.PreparedComposition;
         parameter_ports && throw(ArgumentError("Captured composition parameters must be set before capture"))
         recovery === nothing || throw(ArgumentError("Captured composition requires a full reset for recovery"))
     end
-    isempty(ingress) && frame_observer === nothing ||
-        throw(ArgumentError("composition does not support single-frame ingress or observation"))
+    isempty(ingress) || throw(ArgumentError("composition does not support single-frame ingress"))
+    frame_observer === nothing || !FilterGraphs._captured_composition(composition) ||
+        throw(ArgumentError("captured composition does not support frame observation"))
     graph = composition.graph
-    owner = PreparedGraphOwner(graph, composition, boundary_layout)
+    owner = PreparedGraphOwner(graph, composition, boundary_layout; frame_observer)
     ports = _metadata_ports(_composition_ports(composition,rate;boundary_layout,parameter_ports),input_metadata,output_metadata)
     return _pipewire_graph_node(owner, graph; ports, name, remote, connect,
         independent_inputs=true, fifo_inputs, parameter_ports, run_control, channel_units,
