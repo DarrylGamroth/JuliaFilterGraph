@@ -50,6 +50,8 @@ const TEST_FILES = (
     ),
     FilterGraphPipeWire=(
         "captured_properties.jl",
+        "data/support/native_callback.jl",
+        "composition.jl",
         "application/graph_document.jl",
         "application/diagnostic_outputs.jl",
         "../../../test/diagnostic_publisher_live.jl",

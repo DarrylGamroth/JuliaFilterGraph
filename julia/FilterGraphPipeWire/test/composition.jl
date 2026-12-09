@@ -109,22 +109,25 @@ end
             a .= 0
             @test native_step!(:a,1) === nothing
             @test owned_outputs.command == [0f0]
-            # The actual callback sees one fixed camera tuple plus a presence
-            # mask. Payloads, metadata, and native buffers are prepared here.
-            header = BufferHeader(UInt32(0),UInt32(0),Int64(1),Int64(0),UInt64(1))
-            available_a = native_callback_buffer(a;header,acquisition_sequence=UInt64(1))
-            available_b = native_callback_buffer(b;header,acquisition_sequence=UInt64(1))
-            absent_a = native_callback_buffer(a;present=false)
-            absent_b = native_callback_buffer(b;present=false)
-            previous = SampleMetadata(0;terminal=true,
-                acquisition_identity=SampleAcquisitionIdentity(ntuple(index -> UInt8(index),16),7,0))
-            GC.@preserve a b owned_outputs native_outputs begin
-                output_buffers = NdArrayFilterBuffers{true}(Ptr{Cvoid}(pointer(native_outputs)),UInt32(length(native_outputs)))
-                for storage in (vcat(available_a,absent_b),vcat(absent_a,available_b),vcat(available_a,available_b))
-                    GC.@preserve storage begin
-                        input_buffers = NdArrayFilterBuffers{false}(Ptr{Cvoid}(pointer(storage)),UInt32(2))
-                        composition_callback_bytes(node,input_buffers,output_buffers,previous)
-                        @test composition_callback_bytes(node,input_buffers,output_buffers,previous) == 0
+            # Allocation instrumentation is disabled for the coverage run.
+            if Base.JLOptions().code_coverage == 0
+                # The actual callback sees one fixed camera tuple plus a presence
+                # mask. Payloads, metadata, and native buffers are prepared here.
+                header = BufferHeader(UInt32(0),UInt32(0),Int64(1),Int64(0),UInt64(1))
+                available_a = native_callback_buffer(a;header,acquisition_sequence=UInt64(1))
+                available_b = native_callback_buffer(b;header,acquisition_sequence=UInt64(1))
+                absent_a = native_callback_buffer(a;present=false)
+                absent_b = native_callback_buffer(b;present=false)
+                previous = SampleMetadata(0;terminal=true,
+                    acquisition_identity=SampleAcquisitionIdentity(ntuple(index -> UInt8(index),16),7,0))
+                GC.@preserve a b owned_outputs native_outputs begin
+                    output_buffers = NdArrayFilterBuffers{true}(Ptr{Cvoid}(pointer(native_outputs)),UInt32(length(native_outputs)))
+                    for storage in (vcat(available_a,absent_b),vcat(absent_a,available_b),vcat(available_a,available_b))
+                        GC.@preserve storage begin
+                            input_buffers = NdArrayFilterBuffers{false}(Ptr{Cvoid}(pointer(storage)),UInt32(2))
+                            composition_callback_bytes(node,input_buffers,output_buffers,previous)
+                            @test composition_callback_bytes(node,input_buffers,output_buffers,previous) == 0
+                        end
                     end
                 end
             end
