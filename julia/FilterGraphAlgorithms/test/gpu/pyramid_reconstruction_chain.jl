@@ -1,11 +1,22 @@
 using LinearAlgebra
 
+function _eager_pyramid_projection(reconstructor, status)
+    arch = AMDGPU.HIP.gcn_arch(AMDGPU.device(reconstructor))
+    if first(split(arch, ':')) == "gfx1035"
+        # Stock ROCm 7.2.1 lacks a GEMV image for the Radeon 680M.
+        ext = Base.get_extension(FilterGraphAlgorithms, :FilterGraphAlgorithmsAMDGPUExt)
+        project! = ext._projection!(KernelAbstractions.get_backend(reconstructor))
+        return (out, pixels) -> project!(out, status, reconstructor, pixels; ndrange=length(out))
+    end
+    return (out, pixels) -> mul!(out, reconstructor, pixels)
+end
+
 function _process_pyramid_reconstruction!(
     dm_error,
     pyramid_output,
     pyramid_workspace,
     pyramid_plan,
-    reconstructor,
+    project!,
     pupil_images,
 )
     process!(
@@ -14,7 +25,7 @@ function _process_pyramid_reconstruction!(
         pyramid_plan,
         pupil_images,
     )
-    mul!(dm_error, reconstructor, pyramid_output.pixels)
+    project!(dm_error, pyramid_output.pixels)
     AMDGPU.synchronize()
     commit!(pyramid_workspace)
     return dm_error
@@ -86,6 +97,7 @@ end
         pyramid_plan = prepare_pyramid_pixel_plan(TEST_DEVICE, cpu_plan)
         pyramid_workspace = PyramidPixelWorkspace(pyramid_plan)
         reconstructor = AMDGPU.ROCArray(host_reconstructor)
+        project! = _eager_pyramid_projection(reconstructor, pyramid_workspace.status)
 
         pupil_image_slots = [
             AMDGPU.zeros(T, size(pupil_frames[1])...),
@@ -120,7 +132,7 @@ end
                 pyramid_output_slots[slot],
                 pyramid_workspace,
                 pyramid_plan,
-                reconstructor,
+                project!,
                 pupil_image_slots[slot],
             )
             # Eight-term reductions may differ through GPU FMA contraction.
@@ -189,7 +201,7 @@ end
             pyramid_output_slots[1],
             pyramid_workspace,
             pyramid_plan,
-            reconstructor,
+            project!,
             pupil_image_slots[1],
         )
         @test Array(dm_error_slots[1]) == fill(T(17), length(dm_error_slots[1]))
@@ -202,7 +214,7 @@ end
                 pyramid_output_slots[slot],
                 pyramid_workspace,
                 pyramid_plan,
-                reconstructor,
+                project!,
                 pupil_image_slots[slot],
             )
         end
@@ -214,7 +226,7 @@ end
                 pyramid_output_slots[slot],
                 pyramid_workspace,
                 pyramid_plan,
-                reconstructor,
+                project!,
                 pupil_image_slots[slot],
             )
         end
