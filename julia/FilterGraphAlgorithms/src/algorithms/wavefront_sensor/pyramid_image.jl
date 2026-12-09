@@ -101,18 +101,6 @@ function _pyramid_image_origins(values::AbstractVector{<:AbstractVector{<:Intege
     end
 end
 
-function _pyramid_image_selected_offsets(support::AbstractMatrix{Bool})
-    Base.require_one_based_indexing(support)
-    offsets = Int[]
-    sizehint!(offsets, count(support))
-    # Julia's linear traversal is the required FGA column-major support order.
-    for (ordinal, index) in enumerate(eachindex(support))
-        support[index] && push!(offsets, ordinal - 1)
-    end
-    isempty(offsets) && throw(ArgumentError("pyramid I4Q support must be nonempty"))
-    return offsets
-end
-
 function PyramidImagePlan(
     image_size::NTuple{2,Int},
     pupil_size::NTuple{2,Int},
@@ -130,7 +118,7 @@ function PyramidImagePlan(
     size(support) == pupil_size || throw(
         DimensionMismatch("I4Q support extent must match pupil size"),
     )
-    selected_offsets = _pyramid_image_selected_offsets(support)
+    selected_offsets = _pupil_support_offsets(support, "pyramid I4Q support must be nonempty")
     selected = length(selected_offsets)
     size(reference_signal) == (selected, 2) || throw(
         DimensionMismatch("pyramid reference signal extent is invalid"),
@@ -432,21 +420,6 @@ function process!(
     return _publish_pyramid_image!(signal, normalization_divisor, workspace)
 end
 
-function _configured_pyramid_image_support(
-    values::Union{Nothing,Vector{Bool}},
-    rows::Int,
-    columns::Int,
-)
-    pixels = Base.checked_mul(rows, columns)
-    isnothing(values) && return trues(rows, columns)
-    length(values) == pixels || throw(
-        DimensionMismatch(
-            "i4q_support must contain $pixels column-major values",
-        ),
-    )
-    return reshape(copy(values), rows, columns)
-end
-
 """Float32 complete-frame calibrated pyramid I4Q differential signal."""
 @algorithm PyramidImageF32 begin
     label = "pyramid-image-f32"
@@ -475,12 +448,8 @@ end
             :signal,
             schema_element_type(PYRAMID_I4Q_SIGNAL_V1),
             (
-                count(
-                    _configured_pyramid_image_support(
-                        configuration.i4q_support,
-                        configuration.pupil_size[1],
-                        configuration.pupil_size[2],
-                    ),
+                _configured_pupil_support_count(
+                    configuration.i4q_support, configuration.pupil_size, :i4q_support,
                 ),
                 2,
             ),
@@ -517,12 +486,8 @@ end
             :reference_signal,
             schema_element_type(PYRAMID_REFERENCE_SIGNAL_V1),
             (
-                count(
-                    _configured_pyramid_image_support(
-                        configuration.i4q_support,
-                        configuration.pupil_size[1],
-                        configuration.pupil_size[2],
-                    ),
+                _configured_pupil_support_count(
+                    configuration.i4q_support, configuration.pupil_size, :i4q_support,
                 ),
                 2,
             ),
@@ -535,12 +500,8 @@ end
             :optical_gain,
             schema_element_type(PYRAMID_OPTICAL_GAIN_V1),
             (
-                count(
-                    _configured_pyramid_image_support(
-                        configuration.i4q_support,
-                        configuration.pupil_size[1],
-                        configuration.pupil_size[2],
-                    ),
+                _configured_pupil_support_count(
+                    configuration.i4q_support, configuration.pupil_size, :i4q_support,
                 ),
                 2,
             ),
@@ -552,10 +513,8 @@ end
     )
 
     prepare(configuration) = begin
-        support = _configured_pyramid_image_support(
-            configuration.i4q_support,
-            configuration.pupil_size[1],
-            configuration.pupil_size[2],
+        support = _configured_pupil_support(
+            configuration.i4q_support, configuration.pupil_size, :i4q_support,
         )
         selected = count(support)
         reference_values = if isnothing(configuration.initial_reference_signal)

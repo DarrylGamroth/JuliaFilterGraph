@@ -37,15 +37,17 @@ function fixture_configuration(
     signature=UInt64(FIXTURE["calibration"]["signature"]),
     normalization_policy=FIXTURE["mean_valid_flux"]["normalization_policy"],
     incidence_flux=0.0f0,
+    full_support=false,
 )
     geometry = FIXTURE["geometry"]
     calibration = FIXTURE["calibration"]
     return BiOEdgeImageF32Configuration(
         image_size=(geometry["image_size"][1], geometry["image_size"][2]),
         pupil_size=(geometry["pupil_size"][1], geometry["pupil_size"][2]),
-        pupil_origins=geometry["pupil_origins"], bi_o_edge_support=Bool.(geometry["support"]),
-        initial_reference_signal=Float32.(calibration["reference_signal"]),
-        initial_optical_gain=Float32.(calibration["optical_gain"]),
+        pupil_origins=geometry["pupil_origins"],
+        bi_o_edge_support=full_support ? nothing : Bool.(geometry["support"]),
+        initial_reference_signal=full_support ? nothing : Float32.(calibration["reference_signal"]),
+        initial_optical_gain=full_support ? nothing : Float32.(calibration["optical_gain"]),
         normalization_policy=normalization_policy, incidence_flux=incidence_flux,
         initial_calibration_signature=signature,
     )
@@ -137,6 +139,19 @@ end
         prepared.plan.normalization, prepared.plan.calibration_signature,
     )
     @test view_plan.selected_offsets == [0, 2, 3]
+    fill!(support_view, false)
+    @test view_plan.support == Bool[true true; false true]
+    @test_throws ArgumentError("Bi-O-edge pupil support must be nonempty") BiOEdgeImagePlan(
+        view_plan.image_size, view_plan.pupil_size, view_plan.origins,
+        support_view, view_plan.reference_signal, view_plan.optical_gain,
+        view_plan.normalization, view_plan.calibration_signature,
+    )
+
+    full = prepare_algorithm(BiOEdgeImageF32, fixture_configuration(full_support=true))
+    @test full.plan.selected_offsets == 0:3
+    for port in ("signal", "reference-signal", "optical-gain")
+        @test algorithm_format(full, port).shape == (4, 2)
+    end
 
     image = fixture_image()
     storage = fill(-7.0f0, 6, 2)

@@ -40,11 +40,12 @@ function fixture_configuration(
     normalization_policy="mean-valid-flux",
     incidence_flux=0.0f0,
     signature=UInt64(FIXTURE["calibration"]["signature"]),
+    full_support=false,
 )
     geometry = FIXTURE["geometry"]
     return ZernikePupilSignalF32Configuration(
         image_size=(geometry["image_size"][1], geometry["image_size"][2]),
-        zernike_pupil_support=Bool.(geometry["support"]),
+        zernike_pupil_support=full_support ? nothing : Bool.(geometry["support"]),
         initial_reference_pupil_image=Float32.(FIXTURE["calibration"]["reference_pupil_image"]),
         normalization_policy=normalization_policy, incidence_flux=incidence_flux,
         initial_calibration_signature=signature,
@@ -129,6 +130,12 @@ end
         UInt64(1),
     )
     @test view_plan.selected_offsets == [0, 1, 4, 5, 6, 8]
+    fill!(support_view, false)
+    @test view_plan.support == fixture_support()
+
+    full = prepare_algorithm(ZernikePupilSignalF32, fixture_configuration(full_support=true))
+    @test full.plan.selected_offsets == 0:8
+    @test algorithm_format(full, "signal").shape == (9,)
 
     storage = fill(-7.0f0, 12)
     signal = @view storage[1:2:end]
@@ -206,7 +213,9 @@ end
     @test_throws ArgumentError process!(
         alias_storage, @view(alias_storage[1:1]), workspace, plan, image, signature,
     )
-    @test_throws ArgumentError ZernikePupilSignalPlan((3, 3), falses(3, 3), zeros(Float32, 3, 3), ZernikePupilSignalMeanValidFlux, UInt64(1))
+    @test_throws ArgumentError("Zernike pupil support must be nonempty") ZernikePupilSignalPlan(
+        (3, 3), falses(3, 3), zeros(Float32, 3, 3), ZernikePupilSignalMeanValidFlux, UInt64(1),
+    )
     @test_throws ArgumentError ZernikePupilSignalPlan((3, 3), trues(3, 3), fill(NaN32, 3, 3), ZernikePupilSignalMeanValidFlux, UInt64(1))
     @test_throws ArgumentError ZernikePupilSignalPlan((3, 3), trues(3, 3), zeros(Float32, 3, 3), ZernikePupilSignalIncidenceFlux, UInt64(1), -1.0f0)
 

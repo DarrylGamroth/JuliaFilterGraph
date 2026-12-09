@@ -523,6 +523,13 @@ function _without_port(formats::NamedTuple, name::Symbol)
     return NamedTuple{names}(map(port -> getproperty(formats, port), names))
 end
 
+# Generated outputs and outputs sourced from a private feedback input have no
+# public input records to inherit.
+function _public_metadata_source(source_index, input_names, public_input_names)
+    iszero(source_index) && return 0
+    return something(findfirst(==(input_names[source_index]), public_input_names), 0)
+end
+
 function _public_feedback_metadata_sources(
     graph::PreparedGraph, public_inputs::NamedTuple, public_outputs::NamedTuple,
 )
@@ -533,9 +540,7 @@ function _public_feedback_metadata_sources(
     return map(keys(public_outputs)) do output_name
         output_index = findfirst(isequal(output_name), output_names)
         source_index = full_sources[something(output_index)]
-        iszero(source_index) && return 0
-        public_index = findfirst(isequal(input_names[source_index]), public_input_names)
-        return something(public_index, 0)
+        return _public_metadata_source(source_index, input_names, public_input_names)
     end
 end
 
