@@ -619,6 +619,10 @@ function prepare_captured_graph(
         throw(GraphConfigurationError("captured readback contains duplicate output Ports"))
     # Host staging follows the public Port order for every captured owner.
     staged_names = filter(name -> name in host_names, ports.outputs)
+    # Device-only publication and resident feedback also need their declared layout.
+    output_routes = NamedTuple{keys(graph.output_formats)}(graph.output_routes)
+    protected_routes = map(name -> getfield(output_routes, name),
+        (ports.outputs..., values(feedback)...))
     _require_captured_feedback_support(device, feedback)
     _require_captured_support(graph.nodes, device)
     context = _prepare_captured_context(device)
@@ -628,7 +632,7 @@ function prepare_captured_graph(
         frame_status = _prepare_captured_frame_status(context)
         nodes, node_outputs = _prepare_captured_bindings(
             context, graph, device, frame_status, device_inputs, node_outputs,
-            workgroups, feedback,
+            workgroups, feedback, protected_routes,
         )
         original_nodes = nodes
         unfused_nodes = nodes

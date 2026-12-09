@@ -120,12 +120,33 @@ frame_bytes(output, owner, inputs) = @allocated process!(output, owner, inputs)
     @test addresses == (pointer(parent(major.pixels)), pointer(major.pupil.previous_gain))
 end
 
-"""Prepare the established complete pupil graph with optional exported pixel output."""
-function pupil_graph(; public_pixels=false)
+"""Prepare the complete pupil graph with optional pixel export and feedback input."""
+function pupil_graph(; public_pixels=false, feedback_input=false)
     text = replace(Fixtures.CAPTURED_PYRAMID_PUPIL_GRAPH_TEXT, "3.0e38" => "0.25")
     if public_pixels
         text = replace(text, "\"reconstruct:reconstructed\" ]" =>
             "\"reconstruct:reconstructed\" \"measure:reconstruction-pixels\" \"measure:mean-pupil-intensity\" ]")
+    end
+    if feedback_input
+        text = replace(text, "    ]\n    links = [" => """
+                {
+                    type = ndarray
+                    name = delay
+                    label = pwfs-pupil-reconstructor-f32
+                    config = {
+                        reconstructed_count = 1
+                        selected_pixel_count = 2
+                        initial_reconstructor = null
+                        reconstructed_schema = org.example.ao.pupil-reconstruction/1
+                    }
+                }
+            ]
+            links = [
+            """,
+            "inputs = [ \"measure:image\" ]" => """
+                inputs = [ "measure:image"
+                    { name = previous_pixels endpoint = "delay:reconstruction-pixels" } ]
+                """)
     end
     return mktemp() do path, io
         write(io, text)
@@ -185,6 +206,41 @@ end
         routes, (), originals)
     @test planned[1][1] === originals[1][1]
     @test planned[1][1] isa CUDA.CuArray
+end
+
+@testset "CUDA pupil layout protects selected device outputs and hidden feedback sources" begin
+    source = pupil_graph(; public_pixels=true)
+    pixels = Symbol("reconstruction-pixels")
+    internal = prepare_captured_graph(source, CUDA.device(); outputs=(:reconstructed,))
+    @test internal.nodes[1].adapter.output isa CUDAX._PupilMajorPixels
+    @test internal.nodes[2].adapter.order! isa CUDAX._PupilMajorOrder
+
+    device_only = prepare_captured_graph(source, CUDA.device();
+        outputs=(:reconstructed, pixels), readback=(:reconstructed,))
+    @test keys(device_only.device_outputs) == (:reconstructed, pixels)
+    @test keys(device_only.host_outputs) == (:reconstructed,)
+    @test device_only.nodes[1].adapter.output isa CUDA.CuArray
+    @test device_only.device_outputs[pixels] === device_only.nodes[1].adapter.output
+
+    feedback_source = pupil_graph(; public_pixels=true, feedback_input=true)
+    feedback = prepare_captured_graph(feedback_source, CUDA.device();
+        outputs=(:reconstructed,), feedback=(previous_pixels=pixels,))
+    @test keys(feedback.device_outputs) == (:reconstructed,)
+    @test keys(feedback.device_inputs) == (:image,)
+    @test feedback.nodes[1].adapter.output isa CUDA.CuArray
+    @test !(feedback.nodes[2].adapter.order! isa CUDAX._PupilMajorOrder)
+    binding = only(feedback.executable.feedback)
+    @test binding.source === feedback.nodes[1].adapter.output
+
+    image = reshape(Float32.(1:8), 2, 4)
+    output = (reconstructed=zeros(Float32, 1),)
+    reference = (reconstructed=zeros(Float32, 1),)
+    for _ in 1:2
+        @test process!(output, feedback, (image=image,)) == (reconstructed=true,)
+        @test process!(reference, internal, (image=image,)) == (reconstructed=true,)
+        @test bits(output.reconstructed) == bits(reference.reconstructed)
+        @test bits(Array(binding.destination)) == bits(Array(binding.source))
+    end
 end
 
 end # module

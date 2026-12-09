@@ -182,7 +182,6 @@ function lifetime_fixture(; fail_sync=false)
         nodes = (LifetimeNode(), LifetimeNode()),
         input_routes = ((FilterGraphs.ExternalInput{1}(),),
                         (FilterGraphs.NodeOutput{1,1}(),)),
-        output_routes = (),
     )
     status = (value = Ref(Int32(0)),)
     return context, graph, device, status, inputs, outputs
@@ -202,7 +201,7 @@ end
     context, graph, device, status, inputs, outputs = lifetime_fixture()
     nodes, finalized = FilterGraphs._prepare_captured_bindings(
         context, graph, device, status, inputs, outputs,
-        FilterGraphs.CapturedWorkgroupProfile(), NamedTuple())
+        FilterGraphs.CapturedWorkgroupProfile(), NamedTuple(), ())
     @test context.sync_count == 1
     @test !context.pending
     @test length(context.scratch_refs) == 4
@@ -212,7 +211,7 @@ end
     failed, graph, device, status, inputs, outputs = lifetime_fixture(fail_sync=true)
     @test_throws ErrorException FilterGraphs._prepare_captured_bindings(
         failed, graph, device, status, inputs, outputs,
-        FilterGraphs.CapturedWorkgroupProfile(), NamedTuple())
+        FilterGraphs.CapturedWorkgroupProfile(), NamedTuple(), ())
     @test failed.sync_count == 2
     @test failed.pending
     @test length(failed.scratch_refs) == 4

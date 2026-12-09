@@ -7,14 +7,14 @@ FilterGraphs._captured_storage(
 ) = parent(array)
 
 function FilterGraphs._prepare_captured_layouts(
-        ::CUDA.CuDevice, nodes, routes, output_routes, outputs, roots=nothing)
+        ::CUDA.CuDevice, nodes, routes, protected_routes, outputs, roots=nothing)
     all(node -> FilterGraphAlgorithms.preserves_inputs(node.adapter), nodes) ||
         return outputs
     return ntuple(length(nodes)) do index
         node = nodes[index]
         node isa FilterGraphs.CapturedNode{PyramidPupilImageF32} || return outputs[index]
         source = FilterGraphs.NodeOutput{index, 1}()
-        source in values(output_routes) && return outputs[index]
+        source in protected_routes && return outputs[index]
         consumers = findall(routes) do inputs
             source in inputs
         end
