@@ -19,16 +19,16 @@ function fixture_image()
     )
 end
 
-function fixture_configuration(policy; incidence_flux=0.0f0)
+function fixture_configuration(policy; incidence_flux=0.0f0, full_support=false)
     geometry = FIXTURE["geometry"]
     calibration = FIXTURE["calibration"]
     return PyramidImageF32Configuration(
         image_size=(geometry["image_size"][1], geometry["image_size"][2]),
         pupil_size=(geometry["pupil_size"][1], geometry["pupil_size"][2]),
         pupil_origins=geometry["pupil_origins"],
-        i4q_support=Bool.(geometry["i4q_support"]),
-        initial_reference_signal=Float32.(calibration["reference_signal"]),
-        initial_optical_gain=Float32.(calibration["optical_gain"]),
+        i4q_support=full_support ? nothing : Bool.(geometry["i4q_support"]),
+        initial_reference_signal=full_support ? nothing : Float32.(calibration["reference_signal"]),
+        initial_optical_gain=full_support ? nothing : Float32.(calibration["optical_gain"]),
         normalization_policy=policy,
         incidence_flux=incidence_flux,
     )
@@ -219,6 +219,16 @@ end
         prepared.plan.normalization,
     )
     @test view_plan.selected_offsets == [0, 2, 3]
+    fill!(support_view, false)
+    @test view_plan.support == Bool[true true; false true]
+
+    full = prepare_algorithm(
+        PyramidImageF32, fixture_configuration(mean_case["normalization_policy"]; full_support=true),
+    )
+    @test full.plan.selected_offsets == 0:3
+    for port in ("signal", "reference-signal", "optical-gain")
+        @test algorithm_format(full, port).shape == (4, 2)
+    end
 
     storage = fill(-7.0f0, 6, 2)
     signal = @view storage[1:2:end, :]
@@ -418,7 +428,7 @@ end
         ),
     )
     empty_support = fill(false, 4)
-    @test_throws ArgumentError prepare_algorithm(
+    @test_throws ArgumentError("pyramid I4Q support must be nonempty") prepare_algorithm(
         PyramidImageF32,
         PyramidImageF32Configuration(
             image_size=(4, 4),
