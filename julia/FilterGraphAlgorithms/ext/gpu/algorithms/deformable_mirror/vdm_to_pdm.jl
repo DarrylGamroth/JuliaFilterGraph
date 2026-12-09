@@ -181,16 +181,17 @@ end
 # Sharing this adapter does not qualify a backend for validation reuse.
 
 preserves_inputs(c::VdmToPdm) =
-    _supports_validation_reuse(KernelAbstractions.get_backend(c.frame_status))
+    _supports_validation_reuse(KernelAbstractions.get_backend(c.frame_status), c)
+
+FilterGraphAlgorithms.validation_bindings(c::VdmToPdm) =
+    (; inputs=(c.input,), outputs=(c.output, c.role_output), status=c.frame_status)
 
 # Output finiteness retains the existing runtime validation.
 
-finite_output(c::VdmToPdm, ::Val{1}) =
-    _supports_validation_reuse(KernelAbstractions.get_backend(c.frame_status))
+finite_output(c::VdmToPdm, ::Val{1}) = preserves_inputs(c)
 
 function prepare_validation(c::VdmToPdm, proofs::Tuple{Bool})
-    _supports_validation_reuse(KernelAbstractions.get_backend(c.frame_status)) &&
-        only(proofs) || return c
+    preserves_inputs(c) && only(proofs) || return c
     return VdmToPdm(
         c.clear_scratch!, _FiniteInput(), c.complete_vdm, c.project_pdm,
         c.validate_output!, c.output, c.role_output, c.correction_roles, c.frame_status,

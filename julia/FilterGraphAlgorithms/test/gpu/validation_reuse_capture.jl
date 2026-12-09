@@ -15,58 +15,9 @@ function skipped_adapter_checks(adapter)
         fieldnames(typeof(adapter)); init = 0)
 end
 
-function projection_graph(controller, physical; integrate = false)
-    extent = size(controller, 2)
-    active = size(controller, 1)
-    prefix = integrate ? """
-        { type = ndarray name = integrate label = leaky-integrator-f32
-          config = { extent = $extent initial_state = 0.0
-            input_schema = $(CONTROLLER_RESIDUAL_ERROR_V1)
-            output_schema = $(CONTROLLER_COMMAND_V1) }
-          props = { gain = 0.25 pole = 0.5 } }
-        """ : ""
-    prefix_link = integrate ?
-                  "{ output = \"integrate:output\" input = \"project:controller-command\" }" :
-                  ""
-    input = integrate ? "integrate:input" : "project:controller-command"
-    return mktemp() do path, io
-        write(io, """
-        filter.graph = {
-          nodes = [ $prefix
-            { type = ndarray name = project label = controller-to-vdm-f32
-              config = { controller_command_count = $extent active_vdm_count = $active } }
-            { type = ndarray name = physical label = vdm-to-pdm-f32
-              config = { active_vdm_count = $active full_vdm_count = $active
-                physical_actuator_count = $(size(physical, 1)) } } ]
-          links = [ $prefix_link
-            { output = "project:vdm-command" input = "physical:vdm-command" } ]
-          inputs = [ "$input" "project:controller-to-vdm"
-            "physical:active-to-full" "physical:vdm-to-pdm" ]
-          outputs = [ "physical:requested-pdm-command" "physical:correction-role" ]
-        }
-        """)
-        flush(io)
-        graph = prepare_graph(path; algorithms = (ControllerToVdmF32, VdmToPdmF32,
-            LeakyIntegratorF32))
-        replace_parameters!(graph, Symbol("controller-to-vdm") => controller,
-            Symbol("active-to-full") => Matrix{Float32}(I, active, active),
-            Symbol("vdm-to-pdm") => physical)
-        return graph
-    end
-end
+include("controller_projection_validation.jl")
+using .ControllerProjectionValidationTests: projection_graph, outputs, sentinel!, check_sentinel
 
-function outputs(count)
-    return (var"requested-pdm-command" = fill(71.0f0, count),
-        var"correction-role" = fill(UInt8(71), count))
-end
-function sentinel!(values)
-    fill!(values.var"requested-pdm-command", 71.0f0)
-    fill!(values.var"correction-role", UInt8(71))
-end
-function check_sentinel(values)
-    @test all(==(71.0f0), values.var"requested-pdm-command")
-    @test all(==(UInt8(71)), values.var"correction-role")
-end
 frame_bytes(output, graph, input) = @allocated process!(output, graph, input)
 
 function check_reuse(graph)

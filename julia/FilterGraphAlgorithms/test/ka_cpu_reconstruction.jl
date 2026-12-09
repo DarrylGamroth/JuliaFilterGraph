@@ -87,3 +87,85 @@ end
         @test status == Int32[PYRAMID_ROW_OUTPUT_FAILURE]
     end
 end
+
+@testset "modern WFS captured validation proofs" begin
+    @testset "Pyramid input proof retains normalization and staged output checks" begin
+        prepared = prepare_algorithm(PyramidImageF32, PyramidImageF32Configuration(
+            image_size=(4, 4), pupil_size=(2, 2),
+            pupil_origins=[[0, 0], [2, 0], [2, 2], [0, 2]],
+            i4q_support=[true, false, true, true],
+            initial_reference_signal=nothing, initial_optical_gain=nothing,
+            incidence_flux=0.0f0, normalization_policy="mean-valid-flux",
+        ))
+        image = fill(2.0f0, 4, 4)
+        outputs = (fill(71.0f0, 3, 2), Float32[73])
+        status = zeros(Int32, 1)
+        ordinary = _prepare_capture(CompleteTransition(), TEST_DEVICE, prepared,
+            outputs, (image,), status, Int32(1))
+        @test FilterGraphAlgorithms.validation_bindings(ordinary) ===
+            (; inputs=(image,), outputs, status)
+        @test FilterGraphAlgorithms.finite_output(ordinary, Val(1))
+        @test FilterGraphAlgorithms.finite_output(ordinary, Val(2))
+        @test FilterGraphAlgorithms.prepare_validation(ordinary, (false,)) === ordinary
+        proven = FilterGraphAlgorithms.prepare_validation(ordinary, (true,))
+        @test proven.validate! isa _FiniteInput
+        @test proven.validate_output! === ordinary.validate_output!
+        enqueued = (adapter, expected) -> begin
+            fill!(status, 0)
+            enqueue!(adapter)
+            KernelAbstractions.synchronize(BACKEND)
+            @test complete!(adapter, only(status)) === expected
+        end
+        enqueued(proven, nothing)
+        @test outputs == (zeros(Float32, 3, 2), Float32[8])
+        fill!(image, 0.0f0)
+        enqueued(proven, PyramidImageInvalidNormalization)
+        @test outputs == (zeros(Float32, 3, 2), Float32[8])
+        # The second selected-mask coordinate is deliberately omitted. Even
+        # these pixels must be validated in the unproven external-input mode.
+        omitted = only(setdiff(0:3, prepared.plan.selected_offsets))
+        image[mod(omitted, 2) + 1, div(omitted, 2) + 1] = NaN32
+        enqueued(ordinary, PyramidImageNonFiniteInput)
+        @test outputs == (zeros(Float32, 3, 2), Float32[8])
+    end
+
+    @testset "reconstruction input refinement retains output rejection" begin
+        for (declaration, configuration) in (
+            (PyramidReconstructorF32, PyramidReconstructorF32Configuration(
+                reconstructed_count=1, selected_coordinate_count=1,
+                initial_reconstructor=fill(floatmax(Float32), 2),
+                reconstructed_schema="org.example.reconstructed/1",
+            )),
+            (ShackHartmannReconstructorF32, ShackHartmannReconstructorF32Configuration(
+                reconstructed_count=1, subaperture_count=1,
+                initial_reconstructor=fill(floatmax(Float32), 2),
+                reconstructed_schema="org.example.reconstructed/1",
+            )),
+        )
+            prepared = prepare_algorithm(declaration, configuration)
+            input, output, status = fill(0.125f0, 1, 2), Float32[71], zeros(Int32, 1)
+            ordinary = _prepare_capture(CompleteTransition(), TEST_DEVICE, prepared,
+                (output,), (input,), status, Int32(2))
+            @test FilterGraphAlgorithms.validation_bindings(ordinary) ===
+                (; inputs=(input,), outputs=(output,), status)
+            @test FilterGraphAlgorithms.prepare_validation(ordinary, (false,)) === ordinary
+            proven = FilterGraphAlgorithms.prepare_validation(ordinary, (true,))
+            @test proven.validate_input! isa _FiniteInput
+            @test proven.validate_output! === ordinary.validate_output!
+            enqueue!(proven)
+            KernelAbstractions.synchronize(BACKEND)
+            @test complete!(proven, only(status)) === nothing
+            @test only(output) == 0.25f0 * floatmax(Float32)
+
+            fill!(input, 2.0f0)
+            enqueue!(proven)
+            KernelAbstractions.synchronize(BACKEND)
+            @test complete!(proven, only(status)) === DenseReconstructionNonFiniteOutput
+            fill!(status, 0)
+            input[1] = NaN32
+            enqueue!(ordinary)
+            KernelAbstractions.synchronize(BACKEND)
+            @test complete!(ordinary, only(status)) === DenseReconstructionNonFiniteInput
+        end
+    end
+end

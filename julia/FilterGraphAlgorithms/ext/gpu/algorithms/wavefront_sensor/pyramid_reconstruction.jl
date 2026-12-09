@@ -193,3 +193,16 @@ function complete!(
 end
 
 reset!(captured::PyramidReconstruction) = captured
+
+FilterGraphAlgorithms.preserves_inputs(::PyramidReconstruction) = true
+FilterGraphAlgorithms.finite_output(::PyramidReconstruction, ::Val{1}) = true
+FilterGraphAlgorithms.validation_bindings(c::PyramidReconstruction) =
+    (; inputs=(c.input,), outputs=(c.output,), status=c.frame_status)
+
+function FilterGraphAlgorithms.prepare_validation(c::PyramidReconstruction, proofs::Tuple{Bool})
+    only(proofs) || return c
+    return PyramidReconstruction(
+        _FiniteInput(), c.reconstruct!, c.validate_output!, c.output, c.frame_status,
+        c.transposed_reconstructor, c.input, c.lanes, c.input_failure, c.output_failure,
+    )
+end

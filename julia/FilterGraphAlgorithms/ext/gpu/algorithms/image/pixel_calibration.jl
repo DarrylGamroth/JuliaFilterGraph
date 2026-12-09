@@ -8,8 +8,13 @@ import FilterGraphAlgorithms:
     preflight,
     reset!
 
-@kernel function _pixel_calibration!(output, flat, background, input)
+@kernel function _pixel_calibration!(output, flat, background, input, initial_status)
     index = @index(Global, Linear)
+    # Calibration has no status readers. One lane can initialize the shared
+    # status before the next kernel in a serial graph starts.
+    if initial_status !== nothing && index == 1
+        @inbounds initial_status[1] = Int32(0)
+    end
     if index <= length(output)
         @inbounds output[index] = _calibrated_pixel(
             input[index],
@@ -19,12 +24,13 @@ import FilterGraphAlgorithms:
     end
 end
 
-struct PixelCalibration{Calibrate,O,F,B,I,Bounds}
+struct PixelCalibration{Calibrate,O,F,B,I,S,Bounds}
     calibrate!::Calibrate
     output::O
     flat::F
     background::B
     input::I
+    frame_status::S
     bounds::Bounds
 end
 
@@ -72,18 +78,22 @@ function _prepare_capture(
         flat,
         background,
         input,
+        frame_status,
         _capture_pixel_bounds(device, prepared.plan),
     )
 end
 
 preflight(::PixelCalibration) = nothing
 
-function enqueue!(captured::PixelCalibration)
+enqueue!(captured::PixelCalibration) = _enqueue_pixel_calibration!(captured, nothing)
+
+function _enqueue_pixel_calibration!(captured::PixelCalibration, initial_status)
     captured.calibrate!(
         captured.output,
         captured.flat,
         captured.background,
-        captured.input;
+        captured.input,
+        initial_status;
         ndrange=length(captured.output),
     )
     return nothing
@@ -92,13 +102,12 @@ end
 complete!(::PixelCalibration, ::Int32) = nothing
 reset!(captured::PixelCalibration) = captured
 
-import FilterGraphAlgorithms: _supports_validation_reuse, preserves_inputs
+FilterGraphAlgorithms.preserves_inputs(::PixelCalibration) = true
+FilterGraphAlgorithms.validation_bindings(c::PixelCalibration) =
+    (; inputs=(c.input,), outputs=(c.output,), status=c.frame_status)
 
-preserves_inputs(c::PixelCalibration) =
-    _supports_validation_reuse(KernelAbstractions.get_backend(c.output))
-
-# Finite calibration coefficients do not bound overflow; this adapter has no
-# finite_output guarantee.
+# Finiteness requires proving the Float32 result at both UInt16 endpoints.
+FilterGraphAlgorithms.finite_output(c::PixelCalibration, ::Val{1}) = c.bounds !== nothing
 
 # Cold certificates for fixed Float32 calibration. No bound calculation runs
 # during replay, and an unavailable certificate retains the checked adapter.
@@ -127,6 +136,9 @@ function _pixel_bounds(flat, background)
     quantum = nothing
     for (coefficient, offset) in zip(flat, background)
         all(isfinite, (coefficient, offset)) || return nothing
+        # UInt16 to Float32 conversion is exact. The rounded subtraction
+        # and fixed-coefficient multiplication are monotone (in either
+        # direction), so finite endpoints bound the whole input domain.
         lower = FilterGraphAlgorithms._calibrated_pixel(UInt16(0), coefficient, offset)
         upper = FilterGraphAlgorithms._calibrated_pixel(typemax(UInt16), coefficient, offset)
         all(isfinite, (lower, upper)) || return nothing

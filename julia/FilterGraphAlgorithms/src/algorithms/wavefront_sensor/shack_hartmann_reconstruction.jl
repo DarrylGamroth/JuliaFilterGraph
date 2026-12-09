@@ -1,3 +1,28 @@
+function _pack_shack_hartmann_slopes!(ordered, slopes)
+    for subaperture in 1:size(slopes, 1)
+        input_index = 2 * subaperture - 1
+        x_slope = slopes[subaperture, 1]
+        y_slope = slopes[subaperture, 2]
+        isfinite(x_slope) && isfinite(y_slope) ||
+            return false
+        ordered[input_index] = x_slope
+        ordered[input_index + 1] = y_slope
+    end
+    return true
+end
+
+# The caller has checked both extents and excluded overlapping storage.
+function _pack_shack_hartmann_slopes!(ordered::Vector{T}, slopes::Matrix{T}) where {T}
+    finite = true
+    @inbounds @simd for i in axes(slopes, 1)
+        x, y = slopes[i, 1], slopes[i, 2]
+        ordered[2i - 1] = x
+        ordered[2i] = y
+        finite &= isfinite(x) & isfinite(y)
+    end
+    return finite
+end
+
 function _process_shack_hartmann_reconstruction!(
     reconstructed::AbstractVector{T},
     workspace::DenseReconstructorWorkspace{T},
@@ -19,15 +44,8 @@ function _process_shack_hartmann_reconstruction!(
         DimensionMismatch("Shack-Hartmann slope input has an incompatible shape"),
     )
 
-    for subaperture in 1:subaperture_count
-        input_index = 2 * subaperture - 1
-        x_slope = slopes[subaperture, 1]
-        y_slope = slopes[subaperture, 2]
-        isfinite(x_slope) && isfinite(y_slope) ||
-            return DenseReconstructionNonFiniteInput
-        workspace.ordered_input[input_index] = x_slope
-        workspace.ordered_input[input_index + 1] = y_slope
-    end
+    _pack_shack_hartmann_slopes!(workspace.ordered_input, slopes) ||
+        return DenseReconstructionNonFiniteInput
     return _multiply_dense_reconstructor!(reconstructed, workspace, plan)
 end
 

@@ -312,5 +312,8 @@ end
     end
     if CAPTURE_BACKEND === :cuda
         include(joinpath(@__DIR__, "cuda", "progressive_dense_exposure.jl"))
+        include(joinpath(@__DIR__, "cuda", "readout_status.jl"))
+        include(joinpath(@__DIR__, "cuda", "modern_wfs_validation.jl"))
+        include(joinpath(@__DIR__, "cuda", "controller_projection_validation.jl"))
     end
 end

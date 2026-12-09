@@ -82,25 +82,7 @@ end
 ) where {StartFrame}
     lane = Int(@index(Local, Linear))
     frame_valid = StartFrame || @inbounds(iszero(frame_status[1]))
-    sum = 0.0f0
-    sumabs = 0.0f0
-    failure = Int32(0)
-    entry = lane
-    while frame_valid && entry <= length(mapping)
-        value = @inbounds image[mapping[entry]]
-        if !isfinite(value)
-            failure = Int32(1)
-        else
-            sum += value
-            sumabs += abs(value)
-            !isfinite(sum) && (failure = Int32(1))
-            # Conservatively detect possible serial-prefix overflow, even when
-            # a parallel tree cancels; exceptional frames retain failure priority.
-            abs(value) >= floatmax(Float32) * mean_scale * 0.5f0 &&
-                (failure = Int32(1))
-        end
-        entry += PYRAMID_PUPIL_LANES
-    end
+    sum, sumabs, failure = _pupil_mean_partial(image, mapping, mean_scale, lane, frame_valid)
     # One block-wide join, followed by register reductions in the first warp.
     sums = @localmem Float32 (PYRAMID_PUPIL_LANES,)
     magnitudes = @localmem Float32 (PYRAMID_PUPIL_LANES,)
@@ -132,23 +114,9 @@ end
         # Lane 1 establishes mean/gain failure before any pixels are written.
         CUDA.sync_threads()
         valid = @inbounds iszero(frame_status[1])
-        invalid_pixel = false
-        if valid
-            gain = @inbounds previous_gain[1]
-            index = lane
-            while index <= length(pixels)
-                @inbounds pixel = gain * image[selected_indices[index]]
-                @inbounds pixels[index] = pixel
-                if ordered_pixels !== nothing
-                    # Dense public pixels are column-major (pupil, selected).
-                    # GEMV columns are pupil-major with the same selected order.
-                    pupil, selected = rem(index - 1, 4), div(index - 1, 4)
-                    @inbounds ordered_pixels[pupil * size(pixels, 2) + selected + 1] = pixel
-                end
-                invalid_pixel |= !isfinite(pixel)
-                index += PYRAMID_PUPIL_LANES
-            end
-        end
+        invalid_pixel = _write_pupil_pixels!(
+            pixels, ordered_pixels, image, selected_indices, previous_gain, lane, valid,
+        )
         # Every old-gain read precedes the commit, including on the last warp.
         invalid_output = CUDA.sync_threads_or(invalid_pixel)
         if valid && lane == 1

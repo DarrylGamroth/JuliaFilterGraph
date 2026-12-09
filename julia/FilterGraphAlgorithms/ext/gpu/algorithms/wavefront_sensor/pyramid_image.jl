@@ -328,3 +328,22 @@ function complete!(captured::PyramidImage, status::Int32)
 end
 
 reset!(captured::PyramidImage) = captured
+
+FilterGraphAlgorithms.preserves_inputs(::PyramidImage) = true
+FilterGraphAlgorithms.finite_output(::PyramidImage, ::Union{Val{1},Val{2}}) = true
+FilterGraphAlgorithms.validation_bindings(c::PyramidImage) =
+    (; inputs=(c.image,), outputs=(c.signal, c.normalization_divisor), status=c.frame_status)
+
+(::_FiniteInput)(status, image, rows, columns, failure; ndrange) = nothing
+
+function FilterGraphAlgorithms.prepare_validation(c::PyramidImage, proofs::Tuple{Bool})
+    only(proofs) || return c
+    return PyramidImage(
+        _FiniteInput(), c.normalize!, c.stage!, c.validate_output!, c.adopt!,
+        c.signal, c.normalization_divisor, c.staged_signal, c.staged_divisor,
+        c.frame_status, c.image, c.validation_rows, c.validation_columns,
+        c.selected_rows, c.selected_columns, c.origin_rows, c.origin_columns,
+        c.reference_signal, c.optical_gain, c.mean_valid_flux, c.incidence_flux,
+        c.input_failure, c.normalization_failure, c.output_failure,
+    )
+end

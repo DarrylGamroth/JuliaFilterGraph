@@ -365,3 +365,10 @@ end
 
 complete!(::ShackHartmannImage, ::Int32) = nothing
 reset!(captured::ShackHartmannImage) = captured
+
+FilterGraphAlgorithms.preserves_inputs(::ShackHartmannImage) = true
+
+# Invalid centroids produce zero slopes, but the flux itself may be nonfinite.
+FilterGraphAlgorithms.finite_output(::ShackHartmannImage, ::Val{1}) = true
+FilterGraphAlgorithms.validation_bindings(c::ShackHartmannImage) =
+    (; inputs=(c.image,), outputs=(c.slopes, c.flux, c.validity), status=c.frame_status)
