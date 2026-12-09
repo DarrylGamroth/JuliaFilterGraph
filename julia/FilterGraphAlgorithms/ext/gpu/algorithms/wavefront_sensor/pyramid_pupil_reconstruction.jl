@@ -99,13 +99,11 @@ import FilterGraphAlgorithms: _supports_validation_reuse, preserves_inputs, fini
 # Sharing this adapter does not qualify another backend for validation reuse.
 # Qualified backends preserve supplied inputs in their ordered stream.
 
-preserves_inputs(c::PyramidPupilReconstruction) =
-    _supports_validation_reuse(KernelAbstractions.get_backend(c.frame_status))
+preserves_inputs(c::PyramidPupilReconstruction) = _pupil_validation_reuse(c)
 
 # Output finiteness retains the existing runtime validation.
 
-finite_output(c::PyramidPupilReconstruction, ::Val{1}) =
-    _supports_validation_reuse(KernelAbstractions.get_backend(c.frame_status))
+finite_output(c::PyramidPupilReconstruction, ::Val{1}) = _pupil_validation_reuse(c)
 
 # Backend specializations may retain qualified storage optimizations. The
 # ordinary pupil ordering above presents the same dense vector to this fallback.
@@ -116,8 +114,7 @@ _prepare_pupil_projection(device, matrix, output, input, lanes::Integer) =
 import FilterGraphAlgorithms: prepare_validation
 
 function prepare_validation(c::PyramidPupilReconstruction, proofs::Tuple{Bool})
-    _supports_validation_reuse(KernelAbstractions.get_backend(c.frame_status)) &&
-        only(proofs) || return c
+    _pupil_validation_reuse(c) && only(proofs) || return c
     return PyramidPupilReconstruction(
         _FiniteInput(), c.order!, c.projection, c.validate_output!,
         c.output, c.frame_status, c.input, c.ordered_input, c.input_failure, c.output_failure

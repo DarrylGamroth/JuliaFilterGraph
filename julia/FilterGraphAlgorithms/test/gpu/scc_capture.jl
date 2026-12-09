@@ -6,6 +6,17 @@ import FilterGraphAlgorithms:
     prepare_capture,
     process!
 
+function _check_scc_rejected_count_reset(adapter, synchronize)
+    upstream_failure = Int32(0x301)
+    fill!(adapter.valid_count, Int32(17))
+    fill!(adapter.frame_status, upstream_failure)
+    fill!(adapter.pair_status, UInt8(ChoppedImagePriming))
+    enqueue!(adapter)
+    synchronize()
+    @test only(Array(adapter.valid_count)) == 0
+    @test only(Array(adapter.frame_status)) == upstream_failure
+end
+
 function _check_scc_capture(device, upload, allocate, device_fill, synchronize)
     roi = Bool[
         true,
@@ -97,6 +108,7 @@ function _check_scc_capture(device, upload, allocate, device_fill, synchronize)
             @test published == previous
         end
     end
+    _check_scc_rejected_count_reset(captured_spatial, synchronize)
 
     interaction = Float32[1 0; 0 1; 1 1; 2 -1]
     regularization_operator = Float32[1 0; 0 1]
@@ -192,7 +204,7 @@ function _check_scc_capture(device, upload, allocate, device_fill, synchronize)
     @test Array(singular_output) == fill(71.0f0, 2)
 end
 
-function _check_scc_residual(device, upload, allocate)
+function _check_scc_residual(device, upload, allocate, synchronize)
     configuration = (
         pixel_count=3, mask=Bool[true, false, true],
         initial_reference_image=Float32[1, 10, -1], minimum_valid_fraction=0.5f0,
@@ -206,9 +218,10 @@ function _check_scc_residual(device, upload, allocate)
     outputs = (zeros(Float32, 2), fill(false, 2), zeros(Float32, 1))
     capture_outputs = upload.(outputs)
     capture_status = allocate(Int32, 1)
-    prepare_capture(CompleteTransition(), device, prepared, capture_outputs,
+    adapter = prepare_capture(CompleteTransition(), device, prepared, capture_outputs,
         input, capture_status, Int32(1))
     @test Array.(input) == (difference, validity, status)
+    _check_scc_rejected_count_reset(adapter, synchronize)
 
     document = (;
         nodes=((name=:residual, label="scc-pixel-residual-f32", config=configuration),),
@@ -374,7 +387,7 @@ function run_scc_capture_tests(device, upload, allocate, device_fill, synchroniz
         _check_scc_capture(device, upload, allocate, device_fill, synchronize)
     end
     @testset "SCC pixel residual begins with caller-owned input storage" begin
-        _check_scc_residual(device, upload, allocate)
+        _check_scc_residual(device, upload, allocate, synchronize)
     end
     @testset "SCC residual proves the adjacent reconstruction input on $device" begin
         _check_scc_reconstruction_capture(device, allocate)

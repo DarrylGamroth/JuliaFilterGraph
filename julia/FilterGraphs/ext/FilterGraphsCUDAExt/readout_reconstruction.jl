@@ -1,6 +1,11 @@
-@kernel function _cuda_readout_merge_status!(status, local_status)
-    if @inbounds(iszero(status[1]) && !iszero(local_status[1]))
-        @inbounds status[1] = (Int32(1) << 8) | local_status[1]
+@kernel function _cuda_readout_merge_status!(status, local_status, first::Bool)
+    if first || @inbounds(iszero(status[1]))
+        @inbounds code = local_status[1]
+        if !iszero(code)
+            @inbounds status[1] = (Int32(1) << 8) | code
+        elseif first
+            @inbounds status[1] = Int32(0)
+        end
     end
 end
 
@@ -69,20 +74,25 @@ end
 function _enqueue_cuda_readout_reconstruction!(
         wfs, candidate, matrix, frame_status, failures, ordinal, lanes)
     terminal = ordinal == length(wfs.storage.packets)
+    first = ordinal == 1
     empty_block = _empty_raw_pyramid_block(wfs, ordinal)
-    if empty_block && ordinal == 1
+    if empty_block && first
         fill!(candidate, zero(eltype(candidate)))
     end
     # Raw pixels were certified finite at preparation. A nonterminal block
     # with no selected pixels contributes neither a failure nor a term.
-    empty_block && !terminal && return nothing
+    if empty_block && !terminal
+        first && frame_status.clear!(frame_status.value; ndrange = 1)
+        return nothing
+    end
     backend = KernelAbstractions.get_backend(candidate)
-    _cuda_readout_merge_status!(backend, 1)(frame_status.value, wfs.storage.statuses[ordinal]; ndrange = 1)
+    _cuda_readout_merge_status!(backend, 1)(
+        frame_status.value, wfs.storage.statuses[ordinal], first; ndrange = 1)
     terminal && _enqueue_cuda_readout_terminal!(wfs, frame_status.value)
     empty_block && return nothing
     _cuda_readout_reconstruct!(backend, (lanes, 1))(
         candidate, matrix, wfs.storage.packets[ordinal], frame_status.value,
-        failures, ordinal == 1, Val(lanes); ndrange = (lanes, length(candidate))
+        failures, first, Val(lanes); ndrange = (lanes, length(candidate))
     )
     _cuda_readout_reconstruction_status!(backend, 256)(frame_status.value, failures; ndrange = 256)
     return nothing

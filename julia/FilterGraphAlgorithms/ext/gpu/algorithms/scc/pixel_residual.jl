@@ -12,24 +12,23 @@ import FilterGraphAlgorithms:
     preflight,
     reset!
 
-@kernel function _clear_scc_valid_count!(valid_count)
-    index = @index(Global, Linear)
-    index == 1 && @inbounds(valid_count[1] = Int32(0))
-end
-
 @kernel function _validate_scc_pair_status!(
+    valid_count,
     frame_status,
     pair_status,
     incomplete_failure,
     invalid_failure,
 )
     index = @index(Global, Linear)
-    if index == 1 && @inbounds(iszero(frame_status[1]))
-        @inbounds status = pair_status[1]
-        if status == UInt8(ChoppedImagePriming)
-            @inbounds frame_status[1] = incomplete_failure
-        elseif status != UInt8(ChoppedImageComplete)
-            @inbounds frame_status[1] = invalid_failure
+    if index == 1
+        @inbounds valid_count[1] = Int32(0)
+        if @inbounds iszero(frame_status[1])
+            @inbounds status = pair_status[1]
+            if status == UInt8(ChoppedImagePriming)
+                @inbounds frame_status[1] = incomplete_failure
+            elseif status != UInt8(ChoppedImageComplete)
+                @inbounds frame_status[1] = invalid_failure
+            end
         end
     end
 end
@@ -89,7 +88,6 @@ end
 end
 
 struct SccPixelResidual{
-    Clear,
     Pair,
     Gather,
     Finish,
@@ -104,7 +102,6 @@ struct SccPixelResidual{
     I,
     C,
 }
-    clear!::Clear
     validate_pair!::Pair
     gather!::Gather
     finish!::Finish
@@ -177,7 +174,6 @@ function _prepare_capture(
     valid_count = _capture_zeros(device, Int32, 1)
     backend = KernelAbstractions.get_backend(selected_residuals)
     return SccPixelResidual(
-        _clear_scc_valid_count!(backend, 1),
         _validate_scc_pair_status!(backend, 1),
         _scc_pixel_residual!(
             backend,
@@ -215,8 +211,8 @@ FilterGraphAlgorithms.finite_output(::SccPixelResidual, ::Val{1}) = true
 preflight(::SccPixelResidual) = nothing
 
 function enqueue!(captured::SccPixelResidual)
-    captured.clear!(captured.valid_count; ndrange=1)
     captured.validate_pair!(
+        captured.valid_count,
         captured.frame_status,
         captured.pair_status,
         captured.incomplete_failure,

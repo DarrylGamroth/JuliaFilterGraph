@@ -265,13 +265,12 @@ function run_structured_projection_graph_tests(device, synchronize, used_memory)
         for matrix in (Matrix{Float32}(I, 3, 3), Float32[0 0 1; 1 0 0])
             cpu, gpu = graph(matrix), prepare_captured_graph(graph(matrix), device)
             adapter = only(gpu.nodes).adapter
-            reuse = FilterGraphAlgorithms._supports_validation_reuse(
-                KernelAbstractions.get_backend(adapter.frame_status))
-            @test FilterGraphAlgorithms.preserves_inputs(adapter) == reuse
-            @test FilterGraphAlgorithms.finite_output(adapter, Val(1)) == reuse
-            if !reuse
+            @test FilterGraphAlgorithms.preserves_inputs(adapter)
+            @test FilterGraphAlgorithms.finite_output(adapter, Val(1))
+            if !FilterGraphAlgorithms._supports_validation_reuse(
+                    KernelAbstractions.get_backend(adapter.frame_status))
                 @test FilterGraphAlgorithms.alias_input(adapter, Val(1)) === nothing
-                @test FilterGraphAlgorithms.prepare_validation(adapter, (true,)) === adapter
+                @test adapter.output !== adapter.input
             end
             output = (var"vdm-command"=zeros(Float32, size(matrix, 1)),)
             expected = deepcopy(output)

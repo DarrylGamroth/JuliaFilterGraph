@@ -33,6 +33,11 @@ run_structured_projection_tests(TEST_DEVICE,
     Base.get_extension(FilterGraphAlgorithms, :FilterGraphAlgorithmsAMDGPUExt),
     AMDGPU.ROCArray, AMDGPU.zeros, AMDGPU.synchronize)
 run_structured_projection_graph_tests(TEST_DEVICE, AMDGPU.synchronize, AMDGPU.used_memory)
+include("controller_projection_validation.jl")
+ControllerProjectionValidationTests.run_tests(
+    TEST_DEVICE, Base.get_extension(FilterGraphAlgorithms, :FilterGraphAlgorithmsAMDGPUExt),
+    AMDGPU.ROCArray, AMDGPU.synchronize,
+)
 include("weighted_scc_amdgpu.jl")
 include("numerical_range_capture.jl")
 run_numerical_range_capture_tests(TEST_DEVICE, AMDGPU.ROCArray, AMDGPU.zeros, AMDGPU.synchronize)
@@ -50,6 +55,7 @@ run_pdm_offset_capture_tests(TEST_DEVICE, AMDGPU.ROCArray, AMDGPU.zeros, AMDGPU.
 include("pyramid_pupil_capture.jl")
 run_pyramid_pupil_capture_tests(TEST_DEVICE, AMDGPU.ROCArray, AMDGPU.zeros,
     AMDGPU.synchronize, AMDGPU.used_memory)
+include("pyramid_pupil_amdgpu.jl")
 include("dense_vector_capture.jl")
 include("dense_vector_captured_graph.jl")
 include("compact_dense_vector_capture.jl")
@@ -91,6 +97,11 @@ run_curvature_paired_signal_capture_tests(
 include("pyramid_image_capture.jl")
 run_pyramid_image_capture_tests(
     TEST_DEVICE, AMDGPU.ROCArray, AMDGPU.fill, AMDGPU.zeros, AMDGPU.synchronize,
+)
+
+include("modern_wfs_validation.jl")
+ModernWfsValidationTests.run_tests(
+    TEST_DEVICE, Base.get_extension(FilterGraphAlgorithms, :FilterGraphAlgorithmsAMDGPUExt),
 )
 
 # Complete GPI2 temporal/vector adapters share the portable device contract.

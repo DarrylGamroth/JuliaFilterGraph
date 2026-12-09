@@ -54,7 +54,6 @@ function _capture_cuda_readout_stages(
     end
     reconstruction_graphs = map(eachindex(wfs.storage.packets)) do ordinal
         _capture_cuda_graph() do
-            ordinal == 1 && status.clear!(status.value; ndrange = 1)
             _enqueue_cuda_readout_reconstruction!(
                 wfs, candidate, matrix, status, failures, ordinal, lanes)
         end

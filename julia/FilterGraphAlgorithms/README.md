@@ -149,8 +149,24 @@ For example, compare these files when reviewing Shack–Hartmann centroids:
 
 For pupil processing, image formation and reconstruction have separate files,
 as on CPU. Progressive pyramid and Shack–Hartmann readout measurement kernels
-also have separate algorithm files. CUDA's `readout_kernels.jl` only assembles
+also have separate algorithm files. CUDA's `readout_kernels.jl` assembles
 the kernel bundle consumed by the graph's progressive executor.
+
+The AMDGPU complete-frame `pyramid-pupil-image-f32` adapter uses one workgroup
+when the four full pupils together contain at most 256 samples. It publishes
+selected pixels with the previous accepted gain, then commits the next gain
+after every lane has finished reading. Larger pupils use the staged reduction.
+CUDA and AMDGPU can both write selected pixels in the single linked
+reconstructor's input order while preserving the public pixel matrix.
+
+For modern pyramid I4Q and Shack–Hartmann captures, the graph can reuse a
+finite signal or slope check when a reconstructor reads the producer's exact
+output buffer. External signals and slopes still get an input check. The
+reconstructed output is checked for overflow in either case. A fixed UInt16
+calibration can also qualify the modern pyramid image input when both
+calibrated endpoints are finite at every pixel. The same buffer and status
+checks qualify the controller-to-VDM numeric output for a linked VDM-to-PDM
+projection on both GPUs.
 
 Some primitives deliberately serve several Algorithms:
 

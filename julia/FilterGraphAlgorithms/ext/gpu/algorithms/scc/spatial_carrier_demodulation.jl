@@ -145,7 +145,6 @@ end
 end
 
 struct SccSpatialCarrier{
-    Clear,
     Pair,
     Prepare,
     Horizontal,
@@ -169,7 +168,6 @@ struct SccSpatialCarrier{
     CR,
     VC,
 }
-    clear!::Clear
     validate_pair!::Pair
     prepare!::Prepare
     horizontal!::Horizontal
@@ -295,7 +293,6 @@ function _prepare_capture(
     valid_count = _capture_zeros(device, Int32, 1)
     backend = KernelAbstractions.get_backend(measurements)
     return SccSpatialCarrier(
-        _clear_scc_valid_count!(backend, 1),
         _validate_scc_pair_status!(backend, 1),
         _prepare_scc_spatial_carrier!(
             backend,
@@ -354,8 +351,8 @@ end
 preflight(::SccSpatialCarrier) = nothing
 
 function enqueue!(captured::SccSpatialCarrier)
-    captured.clear!(captured.valid_count; ndrange=1)
     captured.validate_pair!(
+        captured.valid_count,
         captured.frame_status,
         captured.pair_status,
         captured.incomplete_failure,

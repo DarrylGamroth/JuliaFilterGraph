@@ -219,10 +219,11 @@ function _record_captured_graph(context::HIPCapturedContext, frame_status, nodes
     return _record_captured_graph(context, frame_status, nodes, ())
 end
 
-function _record_captured_graph(context::HIPCapturedContext, frame_status, nodes::Tuple, feedback::Tuple)
+function _record_captured_graph(context::HIPCapturedContext, frame_status,
+        nodes::Tuple, feedback::Tuple, enqueue_frame! = _enqueue_captured_frame!)
     graph = try
         AMDGPU.HIP.capture() do
-            _enqueue_captured_frame!(frame_status, nodes)
+            enqueue_frame!(frame_status, nodes)
             FilterGraphs._enqueue_captured_feedback!(feedback)
         end
     catch
@@ -254,6 +255,9 @@ const algorithm_extension = :FilterGraphAlgorithmsAMDGPUExt
 include("captured_composition.jl")
 include("FilterGraphsAMDGPUExt/output_snapshot.jl")
 include("captured_scc_pixels.jl")
+include("captured_pupils.jl")
+include("captured_frame_status.jl")
+include("FilterGraphsAMDGPUExt/captured_layouts.jl")
 
 function FG._prepare_captured_validation(
     ::AMDGPU.HIPDevice, nodes, routes, outputs, device_inputs, node_outputs, frame_status,

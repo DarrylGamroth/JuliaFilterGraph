@@ -130,20 +130,21 @@ reset!(captured::ControllerToVdm) = captured
 # Sharing this adapter does not qualify a backend for validation reuse.
 
 preserves_inputs(c::ControllerToVdm) =
-    _supports_validation_reuse(KernelAbstractions.get_backend(c.frame_status))
+    _supports_validation_reuse(KernelAbstractions.get_backend(c.frame_status), c)
+
+FilterGraphAlgorithms.validation_bindings(c::ControllerToVdm) =
+    (; inputs=(c.input,), outputs=(c.output,), status=c.frame_status)
 
 # Output finiteness retains the existing runtime validation.
 
-finite_output(c::ControllerToVdm, ::Val{1}) =
-    _supports_validation_reuse(KernelAbstractions.get_backend(c.frame_status))
+finite_output(c::ControllerToVdm, ::Val{1}) = preserves_inputs(c)
 
 alias_input(c::ControllerToVdm, index::Val{1}) =
     _supports_validation_reuse(KernelAbstractions.get_backend(c.frame_status)) ?
     alias_input(c.project, index) : nothing
 
 function prepare_validation(c::ControllerToVdm, proofs::Tuple{Bool})
-    _supports_validation_reuse(KernelAbstractions.get_backend(c.frame_status)) &&
-        only(proofs) || return c
+    preserves_inputs(c) && only(proofs) || return c
     return ControllerToVdm(
         _FiniteInput(), c.project, _identity_validation(c), c.output,
         c.frame_status, c.projection, c.input, c.input_failure, c.output_failure

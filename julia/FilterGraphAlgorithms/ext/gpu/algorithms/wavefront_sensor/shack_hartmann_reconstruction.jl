@@ -209,3 +209,17 @@ end
 
 reset!(captured::ShackHartmannReconstruction) =
     captured
+
+FilterGraphAlgorithms.preserves_inputs(::ShackHartmannReconstruction) = true
+FilterGraphAlgorithms.finite_output(::ShackHartmannReconstruction, ::Val{1}) = true
+FilterGraphAlgorithms.validation_bindings(c::ShackHartmannReconstruction) =
+    (; inputs=(c.slopes,), outputs=(c.output,), status=c.frame_status)
+
+function FilterGraphAlgorithms.prepare_validation(c::ShackHartmannReconstruction, proofs::Tuple{Bool})
+    only(proofs) || return c
+    return ShackHartmannReconstruction(
+        _FiniteInput(), c.reconstruct!, c.validate_output!, c.output, c.frame_status,
+        c.x_reconstructor, c.y_reconstructor, c.slopes, c.lanes,
+        c.input_failure, c.output_failure,
+    )
+end

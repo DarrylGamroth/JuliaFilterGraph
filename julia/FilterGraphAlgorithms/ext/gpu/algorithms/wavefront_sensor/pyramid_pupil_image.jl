@@ -2,6 +2,63 @@
 # previous frame's gain. These ports are distinct from the modern I4Q signal.
 const PYRAMID_PUPIL_LANES = 256
 
+@inline function _pupil_mean_partial(image, indices, mean_scale, lane, frame_valid)
+    sum = 0.0f0
+    sumabs = 0.0f0
+    failure = Int32(0)
+    index = Int(lane)
+    while frame_valid && index <= length(indices)
+        value = @inbounds image[indices[index]]
+        if !isfinite(value)
+            failure = Int32(1)
+        else
+            sum += value
+            sumabs += abs(value)
+            !isfinite(sum) && (failure = Int32(1))
+            # Rescan if a serial prefix might overflow even when the tree cancels.
+            abs(value) >= floatmax(Float32) * mean_scale * 0.5f0 &&
+                (failure = Int32(1))
+        end
+        index += PYRAMID_PUPIL_LANES
+    end
+    return sum, sumabs, failure
+end
+
+@inline function _pupil_mean_stride!(sums, magnitudes, failures, lane, stride)
+    if lane <= stride
+        @inbounds begin
+            sum = sums[lane] + sums[lane + stride]
+            sums[lane] = sum
+            magnitudes[lane] += magnitudes[lane + stride]
+            failures[lane] = max(failures[lane], failures[lane + stride])
+            !isfinite(sum) && (failures[lane] = Int32(1))
+        end
+    end
+    return nothing
+end
+
+@inline function _write_pupil_pixels!(
+        pixels, ordered_pixels, image, selected_indices, previous_gain, lane, valid)
+    invalid = false
+    if valid
+        gain = @inbounds previous_gain[1]
+        index = Int(lane)
+        while index <= length(pixels)
+            @inbounds pixel = gain * image[selected_indices[index]]
+            @inbounds pixels[index] = pixel
+            if ordered_pixels !== nothing
+                # Dense public pixels are column-major (pupil, selected).
+                # GEMV columns are pupil-major with the same selected order.
+                pupil, selected = rem(index - 1, 4), div(index - 1, 4)
+                @inbounds ordered_pixels[pupil * size(pixels, 2) + selected + 1] = pixel
+            end
+            invalid |= !isfinite(pixel)
+            index += PYRAMID_PUPIL_LANES
+        end
+    end
+    return invalid
+end
+
 @inline function _pupil_mean_result!(mean_output, candidate_gain, frame_status,
         image, indices, mean_scale, sum, sumabs, rescan, input_failure, mean_failure, gain_failure)
     @inbounds begin
@@ -56,26 +113,7 @@ end
     magnitudes = @localmem Float32 (PYRAMID_PUPIL_LANES,)
     failures = @localmem Int32 (PYRAMID_PUPIL_LANES,)
     @uniform frame_valid = @inbounds iszero(frame_status[1])
-    sum = 0.0f0
-    sumabs = 0.0f0
-    failure = Int32(0)
-    index = Int(lane)
-    while frame_valid && index <= length(indices)
-        value = @inbounds image[indices[index]]
-        if !isfinite(value)
-            failure = Int32(1)
-        else
-            sum += value
-            sumabs += abs(value)
-            !isfinite(sum) && (failure = Int32(1))
-            # If any serial prefix could overflow, at least one sample exceeds
-            # this conservative bound. Rescan those extreme finite frames even
-            # when the parallel tree cancels to a finite result.
-            abs(value) >= floatmax(Float32) * mean_scale * 0.5f0 &&
-                (failure = Int32(1))
-        end
-        index += PYRAMID_PUPIL_LANES
-    end
+    sum, sumabs, failure = _pupil_mean_partial(image, indices, mean_scale, lane, frame_valid)
     @inbounds begin
         sums[lane] = sum
         magnitudes[lane] = sumabs
@@ -83,15 +121,7 @@ end
     end
     @synchronize
     for stride in (128, 64, 32, 16, 8, 4, 2, 1)
-        if lane <= stride
-            @inbounds begin
-                sum = sums[lane] + sums[lane + stride]
-                sums[lane] = sum
-                magnitudes[lane] += magnitudes[lane + stride]
-                failures[lane] = max(failures[lane], failures[lane + stride])
-                !isfinite(sum) && (failures[lane] = Int32(1))
-            end
-        end
+        _pupil_mean_stride!(sums, magnitudes, failures, lane, stride)
         @synchronize
     end
     if frame_valid && lane == 1
@@ -183,6 +213,9 @@ _pupil_selected_indices(output, indices) = indices
 _pupil_order_kernel(backend, input) =
     _order_pyramid_pupil_pixels!(backend, PROJECTION_WORKGROUP_SIZE)
 _pupil_order_buffer(device, input) = _capture_zeros(device, Float32, length(input))
+struct _PupilMajorOrder end
+(::_PupilMajorOrder)(output, status, input; ndrange) = nothing
+
 _prepare_pupil_mean(device, backend, indices) =
     _pyramid_pupil_mean!(backend, PYRAMID_PUPIL_LANES)
 
@@ -324,13 +357,14 @@ import FilterGraphAlgorithms: _supports_validation_reuse, preserves_inputs, fini
 # Sharing this adapter does not qualify another backend for validation reuse.
 # Qualified backends preserve supplied inputs in their ordered stream.
 
-preserves_inputs(c::PyramidPupilImage) =
+_pupil_validation_reuse(c) =
     _supports_validation_reuse(KernelAbstractions.get_backend(c.frame_status))
+
+preserves_inputs(c::PyramidPupilImage) = _pupil_validation_reuse(c)
 
 # Output finiteness retains the existing runtime validation.
 
-finite_output(c::PyramidPupilImage, ::Val{1}) =
-    _supports_validation_reuse(KernelAbstractions.get_backend(c.frame_status))
+finite_output(c::PyramidPupilImage, ::Val{1}) = _pupil_validation_reuse(c)
 
 
 @kernel function _adopt_pyramid_readout_gain!(committed_gain, candidate_gain, global_status)

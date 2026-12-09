@@ -211,6 +211,9 @@ prepare_validation(adapter, finite_inputs::Tuple) = adapter
 # Sharing equations does not qualify another backend to elide its checks.
 _supports_validation_reuse(backend) = false
 
+# Backends may qualify individual adapters independently of their default.
+_supports_validation_reuse(backend, adapter) = _supports_validation_reuse(backend)
+
 """
     preflight(adapter)
 
