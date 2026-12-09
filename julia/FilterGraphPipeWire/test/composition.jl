@@ -27,7 +27,24 @@ end
         @test ports[2].format.rate == SPA.Fraction(3,1)
         @test length(ports) == 7
         @test only(port for port in ports if port.name == "command").schema == FGA.DEMANDED_PDM_COMMAND_V1
-        node = FGP.PipeWireNode(composition;connect=false,rate=100//1,fifo_inputs=true)
+        observed = Ref((false, false, false, false, false))
+        function observe(phase, args...)
+            if phase === Val(:reset)
+                observed[] = (false, false, false, false, false)
+            elseif phase === Val(:frame)
+                outputs, metadata, arrivals, availability = args
+                !availability.command || isfinite(only(outputs.command)) ||
+                    error("nonfinite mirror command")
+                availability.command == metadata.command.present ||
+                    error("command metadata and availability differ")
+                observed[] = (arrivals.var"a-image", arrivals.var"b-image",
+                    availability.var"a-correction", availability.var"b-correction",
+                    availability.command)
+            end
+            return nothing
+        end
+        node = FGP.PipeWireNode(composition;connect=false,rate=100//1,fifo_inputs=true,
+            frame_observer=observe)
         try
             @test keys(FGP._public_input_bindings(node.owner)) == (Symbol("a-image"),Symbol("b-image"))
             @test node.owner.graph === composition.graph
@@ -45,7 +62,7 @@ end
             owned_outputs = map(f -> zeros(f.element_type,f.shape),JFG.output_formats(composition))
             native_outputs = vcat((native_callback_buffer(array;header_available=true,properties_available=true)
                 for array in values(owned_outputs))...)
-            function native_step!(which,sequence)
+            function native_step!(which,sequence; accepted=true)
                 header = BufferHeader(UInt32(0),UInt32(0),Int64(sequence),Int64(0),UInt64(sequence))
                 native_inputs = vcat(native_callback_buffer(a;present=which !== :b,header,properties_available=true),
                     native_callback_buffer(b;present=which !== :a,header,properties_available=true))
@@ -62,7 +79,9 @@ end
                         name = Symbol(string(branch) * "-correction")
                         index = findfirst(==(name),keys(owned_outputs))
                         properties = metadata_records(outputs[index])
-                        @test parentmodule(@__MODULE__).native_callback_custom_value(native_outputs,index) == sequence + 100
+                        if accepted
+                            @test parentmodule(@__MODULE__).native_callback_custom_value(native_outputs,index) == sequence + 100
+                        end
                     end
                     command_index = findfirst(==(:command),keys(owned_outputs))
                     @test parentmodule(@__MODULE__).native_callback_custom_value(native_outputs,command_index) === nothing
@@ -71,34 +90,44 @@ end
             end
             @test native_step!(:b,1) === nothing
             @test owned_outputs.command ≈ [.2f0]
+            @test observed[] == (false, true, false, true, true)
             @test native_step!(:a,1) === nothing
             @test owned_outputs.command ≈ [.3f0]
+            @test observed[] == (true, false, true, false, true)
             @test native_step!(:a,2) === nothing
             @test owned_outputs.command ≈ [.4f0]
             command_index = findfirst(==(:command),keys(owned_outputs))
             @test native_callback_header(native_outputs,command_index).sequence == 3
             @test JFG.composition_observation(composition).trigger == (:a,)
+            a[1] = -99f0
+            @test native_step!(:a,3; accepted=false) === nothing
+            @test observed[] == (true, false, false, false, false)
+            @test !FGP._frame_observer_failed(node.owner.frame_observer)
             FGP._reset_owner!(node.owner)
             @test JFG.composition_observation(composition).sequence == 0
+            @test observed[] == (false, false, false, false, false)
             a .= 0
             @test native_step!(:a,1) === nothing
             @test owned_outputs.command == [0f0]
-            # The actual callback sees one fixed camera tuple plus a presence
-            # mask. Payloads, metadata, and native buffers are prepared here.
-            header = BufferHeader(UInt32(0),UInt32(0),Int64(1),Int64(0),UInt64(1))
-            available_a = native_callback_buffer(a;header,acquisition_sequence=UInt64(1))
-            available_b = native_callback_buffer(b;header,acquisition_sequence=UInt64(1))
-            absent_a = native_callback_buffer(a;present=false)
-            absent_b = native_callback_buffer(b;present=false)
-            previous = SampleMetadata(0;terminal=true,
-                acquisition_identity=SampleAcquisitionIdentity(ntuple(index -> UInt8(index),16),7,0))
-            GC.@preserve a b owned_outputs native_outputs begin
-                output_buffers = NdArrayFilterBuffers{true}(Ptr{Cvoid}(pointer(native_outputs)),UInt32(length(native_outputs)))
-                for storage in (vcat(available_a,absent_b),vcat(absent_a,available_b),vcat(available_a,available_b))
-                    GC.@preserve storage begin
-                        input_buffers = NdArrayFilterBuffers{false}(Ptr{Cvoid}(pointer(storage)),UInt32(2))
-                        composition_callback_bytes(node,input_buffers,output_buffers,previous)
-                        @test composition_callback_bytes(node,input_buffers,output_buffers,previous) == 0
+            # Allocation instrumentation is disabled for the coverage run.
+            if Base.JLOptions().code_coverage == 0
+                # The actual callback sees one fixed camera tuple plus a presence
+                # mask. Payloads, metadata, and native buffers are prepared here.
+                header = BufferHeader(UInt32(0),UInt32(0),Int64(1),Int64(0),UInt64(1))
+                available_a = native_callback_buffer(a;header,acquisition_sequence=UInt64(1))
+                available_b = native_callback_buffer(b;header,acquisition_sequence=UInt64(1))
+                absent_a = native_callback_buffer(a;present=false)
+                absent_b = native_callback_buffer(b;present=false)
+                previous = SampleMetadata(0;terminal=true,
+                    acquisition_identity=SampleAcquisitionIdentity(ntuple(index -> UInt8(index),16),7,0))
+                GC.@preserve a b owned_outputs native_outputs begin
+                    output_buffers = NdArrayFilterBuffers{true}(Ptr{Cvoid}(pointer(native_outputs)),UInt32(length(native_outputs)))
+                    for storage in (vcat(available_a,absent_b),vcat(absent_a,available_b),vcat(available_a,available_b))
+                        GC.@preserve storage begin
+                            input_buffers = NdArrayFilterBuffers{false}(Ptr{Cvoid}(pointer(storage)),UInt32(2))
+                            composition_callback_bytes(node,input_buffers,output_buffers,previous)
+                            @test composition_callback_bytes(node,input_buffers,output_buffers,previous) == 0
+                        end
                     end
                 end
             end

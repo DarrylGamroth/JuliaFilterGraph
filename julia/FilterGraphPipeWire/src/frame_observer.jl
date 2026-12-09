@@ -49,6 +49,21 @@ end
     return nothing
 end
 
+@inline _observe_composition_frame!(::Nothing, outputs, metadata, arrivals, availability) = nothing
+@inline function _observe_composition_frame!(observer::FrameObserver, outputs, metadata,
+                                            arrivals, availability)
+    observer.failed[] && return nothing
+    observer.update_sequence += UInt64(1)
+    try
+        current = map((sample, available) ->
+            available ? sample : FilterGraphAlgorithms._NO_SAMPLE_METADATA, metadata, availability)
+        observer.callback(Val(:frame), map(_readonly_frame_array, outputs), current, arrivals, availability)
+    catch
+        observer.failed[] = true
+    end
+    return nothing
+end
+
 const _FRAME_OBSERVER_STATE = "pipewireao.frame-observer.state"
 _frame_observer_property_info(owner) = PipeWireAO.SPA.PropInfo[]
 _frame_observer_property_info(::Nothing) = PipeWireAO.SPA.PropInfo[]

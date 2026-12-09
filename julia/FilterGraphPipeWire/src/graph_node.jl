@@ -800,8 +800,10 @@ function PreparedGraphOwner(
     local_output::Union{Nothing,Pair{Symbol}}=nothing,
 )
     _require_supported_graph(graph)
-    !isnothing(frame_observer) && (join !== nothing || defer_first_input) && throw(
-        ArgumentError("frame observation requires an ordinary complete-frame Graph"),
+    !isnothing(frame_observer) &&
+        (defer_first_input ||
+         (join !== nothing && !(join isa FilterGraphs.PreparedComposition))) && throw(
+        ArgumentError("frame observation requires a complete-frame Graph or composition"),
     )
     input_bindings = _port_bindings(graph.input_formats, boundary_layout)
     parameter_bindings = _port_bindings(graph.parameter_formats, boundary_layout)
