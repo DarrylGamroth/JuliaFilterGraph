@@ -11,15 +11,12 @@ function pupil_graph(rows; ordered)
         nodes=[(name="pupil", label="pyramid-pupil-image-f32",
             config=(image_size=(4rows, 1), pupil_size=(rows, 1),
                     pupil_origins=[[0, 0], [rows, 0], [2rows, 0], [3rows, 0]],
-                    pupil_mask=nothing))],
+                    pupil_mask=nothing, ordered_sum=ordered))],
         links=Pair{String,String}[],
         inputs=["pupil:image"],
         outputs=["pupil:reconstruction-pixels", "pupil:mean-pupil-intensity"],
     )
-    graph = prepare_graph(description; algorithms=(PyramidPupilImageF32,))
-    prepared = only(graph.nodes).prepared
-    prepared.plan = FGA.PyramidPixelImagePlan(prepared.plan, ordered)
-    return graph
+    return prepare_graph(description; algorithms=(PyramidPupilImageF32,))
 end
 
 outputs(rows) = (var"reconstruction-pixels"=fill(71.0f0, 4, rows),

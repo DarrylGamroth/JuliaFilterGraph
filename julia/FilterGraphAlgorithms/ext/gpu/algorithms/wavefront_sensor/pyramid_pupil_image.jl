@@ -234,8 +234,12 @@ struct _PupilMajorOrder end
 _prepare_pupil_mean(device, backend, indices) =
     _pyramid_pupil_mean!(backend, PYRAMID_PUPIL_LANES)
 
-_prepare_pupil_mean(device, backend, indices, ordered::Bool) =
-    _prepare_pupil_mean(device, backend, indices)
+function _prepare_pupil_mean(device, backend, indices, ordered::Bool)
+    ordered && throw(
+        ArgumentError("ordered pyramid pupil summation is unsupported on this capture device"),
+    )
+    return _prepare_pupil_mean(device, backend, indices)
+end
 
 struct PyramidPupilImage{
     Mean, Pixels, Validate, Reset, O, M, S, I, Indices, G}

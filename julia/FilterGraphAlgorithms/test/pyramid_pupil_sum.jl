@@ -69,6 +69,26 @@ Base.IndexStyle(::Type{<:ZeroBasedImage}) = IndexCartesian()
 Base.getindex(image::ZeroBasedImage, row::Int, column::Int) =
     image.parent[row + 1, column + 1]
 
+@testset "Explicit ordered Float32 pupil sum is retained through parameter replacement" begin
+    geometry = ((32, 32), (16, 16), [[0, 0], [0, 16], [16, 0], [16, 16]], nothing)
+    ordinary = prepare_algorithm(PyramidPupilImageF32, PyramidPupilImageF32Configuration(geometry...))
+    ordered = prepare_algorithm(PyramidPupilImageF32, PyramidPupilImageF32Configuration(geometry..., true))
+    @test !ordinary.plan.ordered_sum
+    @test ordered.plan.ordered_sum
+    image = fill(Float32(0x1p-17), 32, 32)
+    image[1, 1] = 512f0
+    default_outputs, ordered_outputs = outputs(ordinary), outputs(ordered)
+    @test process!(default_outputs..., ordinary, image) === nothing
+    @test only(default_outputs[2]) > 0.5f0
+    @test process!(ordered_outputs..., ordered, image) === nothing
+    @test only(ordered_outputs[2]) === 0.5f0
+    replace_parameter!(ordered, "pupil-origins", UInt32[0 0; 0 16; 16 0; 16 16])
+    replace_parameter!(ordered, "pupil-mask", trues(16, 16))
+    @test ordered.plan.ordered_sum
+    @test process!(ordered_outputs..., ordered, image) === nothing
+    @test only(ordered_outputs[2]) === 0.5f0
+end
+
 @testset "CPU pupil mean has a bounded error through both Float32 roundings" begin
     prepared = prepared_pupils(17, 19)
     n = prod(prepared.plan.pupil_regions.image_size)

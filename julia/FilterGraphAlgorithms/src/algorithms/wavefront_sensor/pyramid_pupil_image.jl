@@ -1,5 +1,5 @@
 """
-    PyramidPixelImagePlan(image_size, pupil_size, pupil_origins, pupil_mask)
+    PyramidPixelImagePlan(image_size, pupil_size, pupil_origins, pupil_mask; ordered_sum=false)
 
 Prepare four detector-image pupil regions and shared previous-frame pyramid
 normalization as one image-backed scientific operation. Image and pupil sizes
@@ -11,8 +11,8 @@ it does not materialize an intermediate four-pupil slab. It prepares selected
 image indices in mask order for canonical storage and the dense parent of a
 logical transpose. Plan storage is logically read-only; replace pupil origins
 or masks through parameters to rebuild both lookups. Full-pupil reductions
-may reassociate floating-point additions; numerical accuracy and previous-frame
-normalization semantics are preserved, without a cross-backend bitwise guarantee.
+may reassociate floating-point additions by default. Set `ordered_sum=true`
+to use Float32 additions in pupil, row, and column order on CPU and CUDA.
 """
 struct PyramidPixelImagePlan <: AbstractAlgorithmPlan
     pupil_regions::RegionExtractionPlan
@@ -106,11 +106,12 @@ function PyramidPixelImagePlan(
     image_size::NTuple{2,Int},
     pupil_size::NTuple{2,Int},
     pupil_origins,
-    pupil_mask::AbstractVector{Bool},
+    pupil_mask::AbstractVector{Bool};
+    ordered_sum::Bool=false,
 )
     regions = RegionExtractionPlan(image_size, pupil_origins, pupil_size)
     normalization = PyramidPixelPlan{Float32}(pupil_mask)
-    return PyramidPixelImagePlan(regions, normalization)
+    return PyramidPixelImagePlan(regions, normalization, ordered_sum)
 end
 
 function _configured_pyramid_image_origins(
@@ -424,12 +425,17 @@ end
     label = "pyramid-pupil-image-f32"
     failure = PyramidPixelImageFailure
 
-    """Configuration for PyramidPupilImageF32."""
+    """
+    Configuration for PyramidPupilImageF32. Set `ordered_sum=true` to sum in
+    pupil, row, and column order using Float32 additions on CPU and CUDA.
+    The default uses the backend's ordinary reduction policy.
+    """
     @configuration PyramidPupilImageF32Configuration begin
         image_size::NTuple{2,Int} => graph_rebuild
         pupil_size::NTuple{2,Int} => graph_rebuild
         pupil_origins::Vector{Vector{Int}} => graph_rebuild
         pupil_mask::Union{Nothing,Vector{Bool}} => construction
+        (ordered_sum::Bool = false) => construction
     end
 
     ports(configuration) = (
@@ -498,7 +504,8 @@ end
             configuration.image_size,
             configuration.pupil_size,
             _configured_pyramid_image_origins(configuration.pupil_origins),
-            pupil_mask,
+            pupil_mask;
+            ordered_sum=configuration.ordered_sum,
         )
         (plan=plan, workspace=PyramidPixelWorkspace(plan.normalization))
     end
@@ -521,3 +528,6 @@ end
         )
     end
 end
+
+PyramidPupilImageF32Configuration(image_size, pupil_size, pupil_origins, pupil_mask) =
+    PyramidPupilImageF32Configuration(image_size, pupil_size, pupil_origins, pupil_mask, false)

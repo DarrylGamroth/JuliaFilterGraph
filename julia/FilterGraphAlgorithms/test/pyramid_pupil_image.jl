@@ -43,6 +43,7 @@ end
         :pupil_size,
         :pupil_origins,
         :pupil_mask,
+        :ordered_sum,
     )
     @test map(port -> port.name, algorithm_ports(PyramidPupilImageF32)) == (
         :image,
