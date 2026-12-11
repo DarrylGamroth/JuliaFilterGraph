@@ -2,6 +2,64 @@
 # sorted map preserves overlapping-pupil multiplicity and allows coalesced loads;
 # ordinary sums may differ in rounding from the general logical-order fallback.
 const _PUPIL_MEAN_LIMIT = 4096
+const _PUPIL_MEAN_TILE = 2048
+
+function _prepare_pupil_mean(device::CUDA.CuDevice, backend, indices, ordered::Bool)
+    ordered || return _prepare_pupil_mean(device, backend, indices)
+    _require_capture_workgroup(device, PYRAMID_PUPIL_LANES;
+        shared_memory=_PUPIL_MEAN_TILE * sizeof(Float32))
+    return _ordered_pupil_mean!(backend, PYRAMID_PUPIL_LANES)
+end
+
+@inline function _sum_pupil_tile(tile, count, total)
+    # Preload groups from shared memory but retain one chain of FP32 adds.
+    prefix = count - rem(count, 64)
+    for first in 1:64:prefix
+        Base.Cartesian.@nexprs 64 i -> sample_i = @inbounds tile[first + i - 1]
+        Base.Cartesian.@nexprs 64 i -> total += sample_i
+    end
+    for index in (prefix + 1):count
+        total += @inbounds tile[index]
+    end
+    return total
+end
+
+@kernel unsafe_indices=true function _ordered_pupil_mean!(
+        mean_output, candidate_gain, frame_status, image, indices, mean_scale,
+        input_failure, mean_failure, gain_failure, gain_buffers=nothing)
+    lane = Int(@index(Local, Linear))
+    tile = @localmem Float32 (_PUPIL_MEAN_TILE,)
+    # All lanes see the same prior status. Only lane one can change it, after
+    # all barriers. The supplied indices retain pupil, row, and column order.
+    if @inbounds iszero(frame_status[1])
+        total = 0.0f0
+        for first in 1:_PUPIL_MEAN_TILE:length(indices)
+            count = min(_PUPIL_MEAN_TILE, length(indices) - first + 1)
+            offset = lane
+            while offset <= count
+                @inbounds tile[offset] = image[indices[first + offset - 1]]
+                offset += PYRAMID_PUPIL_LANES
+            end
+            CUDA.sync_threads()
+            if lane == 1
+                total = _sum_pupil_tile(tile, count, total)
+            end
+            CUDA.sync_threads()
+        end
+        if lane == 1
+            # A nonfinite serial prefix cannot turn finite. Only a rejected
+            # sum needs a second pass to distinguish the first error.
+            if isfinite(total)
+                _publish_pupil_mean!(mean_output, candidate_gain, frame_status,
+                    total, mean_scale, Int32(0), mean_failure, gain_failure, gain_buffers)
+            else
+                _pupil_mean_result!(mean_output, candidate_gain, frame_status,
+                    image, indices, mean_scale, total, 0.0f0, Int32(1),
+                    input_failure, mean_failure, gain_failure, gain_buffers)
+            end
+        end
+    end
+end
 
 function _pupil_load_map(indices)
     0 < length(indices) <= _PUPIL_MEAN_LIMIT || return nothing

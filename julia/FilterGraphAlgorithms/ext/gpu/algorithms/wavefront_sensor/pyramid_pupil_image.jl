@@ -89,25 +89,32 @@ end
             # Its successful rescan is authoritative for this frame too.
             iszero(failure) && (sum = serial_sum)
         end
-        mean = sum * mean_scale
-        gain = mean > 0.0f0 ? inv(mean) : 0.0f0
-        if iszero(failure)
-            failure = !isfinite(mean) ? mean_failure :
-                      !isfinite(gain) ? gain_failure : Int32(0)
+    end
+    _publish_pupil_mean!(mean_output, candidate_gain, frame_status,
+        sum, mean_scale, failure, mean_failure, gain_failure, gain_buffers)
+    return nothing
+end
+
+@inline function _publish_pupil_mean!(mean_output, candidate_gain, frame_status,
+        sum, mean_scale, failure, mean_failure, gain_failure, gain_buffers)
+    mean = sum * mean_scale
+    gain = mean > 0.0f0 ? inv(mean) : 0.0f0
+    if iszero(failure)
+        failure = !isfinite(mean) ? mean_failure :
+                  !isfinite(gain) ? gain_failure : Int32(0)
+    end
+    @inbounds if iszero(failure)
+        mean_output[1] = mean
+        candidate_gain[1] = gain
+        if gain_buffers !== nothing
+            # When the bound excludes pixel failure, preserve this
+            # exposure's gain before committing the next one. The
+            # subsequent pixel launch reads only the snapshot.
+            gain_buffers.current[1] = gain_buffers.committed[1]
+            gain_buffers.committed[1] = gain
         end
-        if iszero(failure)
-            mean_output[1] = mean
-            candidate_gain[1] = gain
-            if gain_buffers !== nothing
-                # When the bound excludes pixel failure, preserve this
-                # exposure's gain before committing the next one. The
-                # subsequent pixel launch reads only the snapshot.
-                gain_buffers.current[1] = gain_buffers.committed[1]
-                gain_buffers.committed[1] = gain
-            end
-        else
-            frame_status[1] = failure
-        end
+    else
+        frame_status[1] = failure
     end
     return nothing
 end
@@ -227,6 +234,9 @@ struct _PupilMajorOrder end
 _prepare_pupil_mean(device, backend, indices) =
     _pyramid_pupil_mean!(backend, PYRAMID_PUPIL_LANES)
 
+_prepare_pupil_mean(device, backend, indices, ordered::Bool) =
+    _prepare_pupil_mean(device, backend, indices)
+
 struct PyramidPupilImage{
     Mean, Pixels, Validate, Reset, O, M, S, I, Indices, G}
     mean!::Mean
@@ -307,7 +317,7 @@ function _prepare_capture(
         shared_memory=PYRAMID_PUPIL_LANES * (sizeof(Float32) + sizeof(Int32)))
     backend = KernelAbstractions.get_backend(_pupil_pixel_storage(output))
     return PyramidPupilImage(
-        _prepare_pupil_mean(device, backend, pupil_indices),
+        _prepare_pupil_mean(device, backend, pupil_indices, prepared.plan.ordered_sum),
         _pyramid_pupil_pixels!(backend, PROJECTION_WORKGROUP_SIZE),
         _finalize_pyramid_pupil!(backend, VALIDATION_WORKGROUP_SIZE),
         _reset_pyramid_pupil_gain!(backend, 1),
