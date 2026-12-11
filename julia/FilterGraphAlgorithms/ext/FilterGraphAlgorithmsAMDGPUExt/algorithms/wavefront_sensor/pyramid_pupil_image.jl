@@ -37,7 +37,8 @@ function _enqueue_pupil_image!(
         captured.image, captured.pupil_indices, captured.mean_scale,
         captured.input_failure, captured.mean_failure, captured.gain_failure,
         _pupil_pixel_storage(captured.output), captured.selected_indices,
-        captured.previous_gain, captured.output_failure, mean.ordered_pixels, start_frame;
+        captured.previous_gain, captured.output_failure, mean.ordered_pixels, start_frame,
+        captured.minimum_mean_pupil_intensity, captured.flux_failure;
         ndrange=PYRAMID_PUPIL_LANES,
     )
     return nothing
@@ -48,6 +49,7 @@ end
         input_failure, mean_failure, gain_failure,
         pixels, selected_indices, previous_gain, output_failure,
         ordered_pixels, start_frame::Val{StartFrame},
+        minimum_mean=nothing, flux_failure=Int32(0),
 ) where {StartFrame}
     lane = @index(Local, Linear)
     sums = @localmem Float32 (PYRAMID_PUPIL_LANES,)
@@ -72,7 +74,7 @@ end
         end
         @inbounds _pupil_mean_result!(mean_output, candidate_gain, frame_status,
             image, indices, mean_scale, sums[1], magnitudes[1], failures[1],
-            input_failure, mean_failure, gain_failure)
+            input_failure, mean_failure, gain_failure, nothing, minimum_mean, flux_failure)
     end
     @synchronize
     valid = @inbounds iszero(frame_status[1])

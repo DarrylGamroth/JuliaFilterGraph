@@ -130,14 +130,14 @@ function _capture_segment(f, graph, after, context, workspace=context.workspace)
     end
 end
 
-function _record_captured_fork(context, status, nodes, feedback, region)
+function _record_captured_fork(context, status, nodes, feedback, region, pupil_region)
     branch_status = similar(status.value)
     adoption = region.commit === nothing ? nothing : similar(status.value)
     workspace = similar(context.workspace)
     command = region.commit === nothing ? nothing : nodes[region.commit].adapter
     pdm_failure = command === nothing ? Int32(0) :
         max(command.input_failure, command.output_failure)
-    roots = (context, status, nodes, feedback, branch_status, adoption, workspace)
+    roots = (context, status, nodes, feedback, branch_status, adoption, workspace, pupil_region)
     try
         prefix = nodes[1:first(region.early)-1]
         suffix = nodes[last(region.late)+1:end]
@@ -158,10 +158,15 @@ function _record_captured_fork(context, status, nodes, feedback, region)
         end
 
         graph = CUDA.CuGraph()
-        head = _capture_segment(graph, CUDA.CuGraphNode[], context) do
-            status.clear!(status.value; ndrange=1)
-            FG._enqueue_captured_nodes!(prefix)
-            copy!(branch_status, status.value; ndrange=1)
+        head = if pupil_region === nothing
+            _capture_segment(graph, CUDA.CuGraphNode[], context) do
+                status.clear!(status.value; ndrange=1)
+                FG._enqueue_captured_nodes!(prefix)
+                copy!(branch_status, status.value; ndrange=1)
+            end
+        else
+            _capture_ordered_pupil(graph, context, status, nodes, pupil_region,
+                length(prefix), () -> copy!(branch_status, status.value; ndrange=1))
         end
         first_branch = _capture_segment(graph, head, context) do
             FG._enqueue_captured_nodes!(earlier)
@@ -194,8 +199,11 @@ function FG._prepare_captured_executable(context::CUDACapturedContext, status,
     if _CUDA_CAN_CAPTURE_DEPENDENCIES && CUDA.driver_version() >= v"12.3" &&
             !iszero(CUDA.attribute(context.device, CUDA.CUDACore.CU_DEVICE_ATTRIBUTE_CONCURRENT_KERNELS))
         region = _cuda_fork_regions(nodes, routes, inputs, outputs)
+        pupil_region = _cuda_ordered_pupil_region(nodes, routes, status.value, region)
         region === nothing ||
-            return _record_captured_fork(context, status, nodes, feedback, region)
+            return _record_captured_fork(context, status, nodes, feedback, region, pupil_region)
+        pupil_region === nothing ||
+            return _record_captured_ordered_pupil(context, status, nodes, feedback, pupil_region)
     end
     enqueue_frame! = _serial_frame_enqueue(status, nodes, feedback)
     return FG._capture_warm_and_record(context, status, nodes, feedback; enqueue_frame!)

@@ -1,6 +1,6 @@
 # Pupil reconstruction uses four normalized pupil images, with the
 # previous frame's gain. These ports are distinct from the modern I4Q signal.
-const PYRAMID_PUPIL_LANES = 256
+const PYRAMID_PUPIL_LANES = FilterGraphAlgorithms._PYRAMID_PARALLEL_SUM_LANES
 
 @inline function _pupil_mean_partial(image, indices, mean_scale, lane, frame_valid)
     sum = 0.0f0
@@ -59,51 +59,55 @@ end
     return invalid
 end
 
+# Preserve the first rejection in pupil, row, and column order.
+@inline function _serial_pupil_sum(image, indices, input_failure, mean_failure)
+    sum = 0.0f0
+    @inbounds for entry in eachindex(indices)
+        value = image[indices[entry]]
+        isfinite(value) || return sum, input_failure
+        sum += value
+        isfinite(sum) || return sum, mean_failure
+    end
+    return sum, Int32(0)
+end
+
 @inline function _pupil_mean_result!(mean_output, candidate_gain, frame_status,
         image, indices, mean_scale, sum, sumabs, rescan, input_failure, mean_failure, gain_failure,
-        gain_buffers=nothing)
-    @inbounds begin
-        # On exceptional frames, establish the CPU's first rejection in
-        # pupil-major, row-then-column order. A later NaN must not replace
-        # an earlier serial accumulation overflow (or vice versa).
-        failure = Int32(0)
-        # Near cancellation or reciprocal overflow, use the CPU order.
-        # The term count bound also covers larger pupil geometries.
-        cancellation = max(0.01f0, 2.0f0 * eps(Float32) * Float32(length(indices)))
-        if !iszero(rescan) || abs(sum) <= cancellation * sumabs ||
-                abs(sum) * mean_scale < floatmin(Float32)
-            serial_sum = 0.0f0
-            for entry in eachindex(indices)
-                value = image[indices[entry]]
-                if !isfinite(value)
-                    failure = input_failure
-                    break
-                end
-                serial_sum += value
-                if !isfinite(serial_sum)
-                    failure = mean_failure
-                    break
-                end
-            end
-            # A finite serial sum can survive a parallel tree overflow.
-            # Its successful rescan is authoritative for this frame too.
-            iszero(failure) && (sum = serial_sum)
-        end
+        gain_buffers=nothing, minimum_mean=nothing, flux_failure=Int32(0))
+    failure = Int32(0)
+    # Near cancellation or reciprocal overflow, use the CPU order.
+    # The term count bound also covers larger pupil geometries.
+    cancellation = max(0.01f0, 2.0f0 * eps(Float32) * Float32(length(indices)))
+    if !iszero(rescan) || abs(sum) <= cancellation * sumabs ||
+            abs(sum) * mean_scale < floatmin(Float32)
+        sum, failure = _serial_pupil_sum(image, indices, input_failure, mean_failure)
     end
     _publish_pupil_mean!(mean_output, candidate_gain, frame_status,
-        sum, mean_scale, failure, mean_failure, gain_failure, gain_buffers)
+        sum * mean_scale, failure, mean_failure, gain_failure, gain_buffers,
+        minimum_mean, flux_failure)
     return nothing
 end
 
 @inline function _publish_pupil_mean!(mean_output, candidate_gain, frame_status,
-        sum, mean_scale, failure, mean_failure, gain_failure, gain_buffers)
-    mean = sum * mean_scale
-    gain = mean > 0.0f0 ? inv(mean) : 0.0f0
-    if iszero(failure)
-        failure = !isfinite(mean) ? mean_failure :
-                  !isfinite(gain) ? gain_failure : Int32(0)
-    end
-    @inbounds if iszero(failure)
+        mean, failure, mean_failure, gain_failure, gain_buffers, minimum_mean, flux_failure)
+    @inbounds begin
+        if !iszero(failure)
+            frame_status[1] = failure
+            return nothing
+        end
+        if !isfinite(mean)
+            frame_status[1] = mean_failure
+            return nothing
+        end
+        if minimum_mean !== nothing && mean <= minimum_mean
+            frame_status[1] = flux_failure
+            return nothing
+        end
+        gain = mean > 0.0f0 ? inv(mean) : 0.0f0
+        if !isfinite(gain)
+            frame_status[1] = gain_failure
+            return nothing
+        end
         mean_output[1] = mean
         candidate_gain[1] = gain
         if gain_buffers !== nothing
@@ -113,15 +117,14 @@ end
             gain_buffers.current[1] = gain_buffers.committed[1]
             gain_buffers.committed[1] = gain
         end
-    else
-        frame_status[1] = failure
     end
     return nothing
 end
 
 @kernel function _pyramid_pupil_mean!(
         mean_output, candidate_gain, frame_status, image, indices, mean_scale,
-        input_failure, mean_failure, gain_failure, gain_buffers=nothing
+        input_failure, mean_failure, gain_failure, gain_buffers=nothing,
+        minimum_mean=nothing, flux_failure=Int32(0),
 )
     lane = @index(Local, Linear)
     sums = @localmem Float32 (PYRAMID_PUPIL_LANES,)
@@ -142,7 +145,7 @@ end
     if frame_valid && lane == 1
         @inbounds _pupil_mean_result!(mean_output, candidate_gain, frame_status,
             image, indices, mean_scale, sums[1], magnitudes[1], failures[1],
-            input_failure, mean_failure, gain_failure, gain_buffers)
+            input_failure, mean_failure, gain_failure, gain_buffers, minimum_mean, flux_failure)
     end
 end
 
@@ -204,6 +207,7 @@ import FilterGraphAlgorithms:
                               PyramidPixelImageNonFiniteMean,
                               PyramidPixelImageNonFiniteNormalizationGain,
                               PyramidPixelImageNonFiniteOutput,
+                              PyramidPixelImageInsufficientFlux,
                               PyramidPupilReconstructorF32,
                               DenseReconstructorPlan,
                               DenseReconstructorWorkspace,
@@ -234,11 +238,22 @@ struct _PupilMajorOrder end
 _prepare_pupil_mean(device, backend, indices) =
     _pyramid_pupil_mean!(backend, PYRAMID_PUPIL_LANES)
 
-_prepare_pupil_mean(device, backend, indices, ordered::Bool) =
-    _prepare_pupil_mean(device, backend, indices)
+function _prepare_pupil_mean(device, backend, indices, ordered::Bool)
+    ordered && throw(
+        ArgumentError("ordered pyramid pupil summation is unsupported on this capture device"),
+    )
+    return _prepare_pupil_mean(device, backend, indices)
+end
+
+function _prepare_pupil_mean(device, backend, indices, ordered::Bool, parallel::Bool)
+    parallel && throw(
+        ArgumentError("parallel pyramid pupil summation is unsupported on this capture device"),
+    )
+    return _prepare_pupil_mean(device, backend, indices, ordered)
+end
 
 struct PyramidPupilImage{
-    Mean, Pixels, Validate, Reset, O, M, S, I, Indices, G}
+    Mean, Pixels, Validate, Reset, O, M, S, I, Indices, G, Floor}
     mean!::Mean
     pixels!::Pixels
     validate!::Validate
@@ -256,6 +271,8 @@ struct PyramidPupilImage{
     mean_failure::Int32
     gain_failure::Int32
     output_failure::Int32
+    minimum_mean_pupil_intensity::Floor
+    flux_failure::Int32
 end
 
 function _prepare_capture(
@@ -317,7 +334,8 @@ function _prepare_capture(
         shared_memory=PYRAMID_PUPIL_LANES * (sizeof(Float32) + sizeof(Int32)))
     backend = KernelAbstractions.get_backend(_pupil_pixel_storage(output))
     return PyramidPupilImage(
-        _prepare_pupil_mean(device, backend, pupil_indices, prepared.plan.ordered_sum),
+        _prepare_pupil_mean(device, backend, pupil_indices, prepared.plan.ordered_sum,
+            prepared.plan.parallel_sum),
         _pyramid_pupil_pixels!(backend, PROJECTION_WORKGROUP_SIZE),
         _finalize_pyramid_pupil!(backend, VALIDATION_WORKGROUP_SIZE),
         _reset_pyramid_pupil_gain!(backend, 1),
@@ -329,7 +347,9 @@ function _prepare_capture(
         _failure_code(node_index, PyramidPixelImageNonFiniteInput),
         _failure_code(node_index, PyramidPixelImageNonFiniteMean),
         _failure_code(node_index, PyramidPixelImageNonFiniteNormalizationGain),
-        _failure_code(node_index, PyramidPixelImageNonFiniteOutput)
+        _failure_code(node_index, PyramidPixelImageNonFiniteOutput),
+        prepared.plan.minimum_mean_pupil_intensity,
+        _failure_code(node_index, PyramidPixelImageInsufficientFlux),
     )
 end
 
@@ -340,12 +360,7 @@ enqueue!(captured::PyramidPupilImage) = _enqueue_pupil_image!(captured.mean!, ca
 function _enqueue_pupil_image!(mean!, captured)
     snapshot = _pupil_gain_snapshot(captured.validate!)
     gain_buffers = snapshot === nothing ? nothing : (; committed=captured.previous_gain, current=snapshot)
-    mean!(
-        captured.mean_output, captured.candidate_gain, captured.frame_status,
-        captured.image, captured.pupil_indices, captured.mean_scale,
-        captured.input_failure, captured.mean_failure, captured.gain_failure, gain_buffers;
-        ndrange = PYRAMID_PUPIL_LANES
-    )
+    _enqueue_pupil_mean!(mean!, captured, gain_buffers)
     captured.pixels!(
         _pupil_pixel_storage(captured.output), captured.frame_status, captured.image,
         captured.selected_indices, snapshot === nothing ? captured.previous_gain : snapshot;
@@ -361,11 +376,24 @@ function _enqueue_pupil_image!(mean!, captured)
     return nothing
 end
 
+function _enqueue_pupil_mean!(mean!, captured, gain_buffers)
+    minimum_mean = captured.minimum_mean_pupil_intensity
+    floor_args = minimum_mean === nothing ? () : (minimum_mean, captured.flux_failure)
+    mean!(
+        captured.mean_output, captured.candidate_gain, captured.frame_status,
+        captured.image, captured.pupil_indices, captured.mean_scale,
+        captured.input_failure, captured.mean_failure, captured.gain_failure, gain_buffers,
+        floor_args...; ndrange=PYRAMID_PUPIL_LANES,
+    )
+    return nothing
+end
+
 function complete!(captured::PyramidPupilImage, status::Int32)
     status == captured.input_failure && return PyramidPixelImageNonFiniteInput
     status == captured.mean_failure && return PyramidPixelImageNonFiniteMean
     status == captured.gain_failure && return PyramidPixelImageNonFiniteNormalizationGain
     status == captured.output_failure && return PyramidPixelImageNonFiniteOutput
+    status == captured.flux_failure && return PyramidPixelImageInsufficientFlux
     return nothing
 end
 
@@ -395,13 +423,18 @@ finite_output(c::PyramidPupilImage, ::Val{1}) = _pupil_validation_reuse(c)
     end
 end
 
-function _pupil_bound(bounds::_PixelBounds, mean_scale::Float32, initial_gain::Float32)
+function _pupil_bound(bounds::_PixelBounds, mean_scale::Float32, initial_gain::Float32;
+        sample_count=nothing)
     _supported_bound_arithmetic() || return nothing
     isfinite(initial_gain) || return nothing
     isfinite(mean_scale) && mean_scale > 0 || return nothing
     iszero(bounds.magnitude) && return _FiniteBound(0.0)
     isnothing(bounds.quantum_exponent) && return nothing
-    minimum_mean = Float32(ldexp(Float64(mean_scale), bounds.quantum_exponent))
+    minimum_mean = if sample_count === nothing
+        Float32(ldexp(Float64(mean_scale), bounds.quantum_exponent))
+    else
+        Float32(ldexp(1.0, bounds.quantum_exponent) / Float64(sample_count))
+    end
     # Do not depend on subnormal reciprocal/flush behavior. The positive mean
     # must have a normal lower bound before the finite-output proof is selected.
     isfinite(minimum_mean) && minimum_mean >= floatmin(Float32) || return nothing
@@ -425,6 +458,7 @@ end
 _pupil_gain_snapshot(validation) = nothing
 _pupil_gain_snapshot(validation::_BoundedPupil) = validation.snapshot
 _pupil_mean_adopts_gain(mean) = false
+_pupil_mean_divides_by_count(mean) = false
 
 _capture_output_bound(c::PyramidPupilImage, ::Val{1}) =
     _pupil_output_bound(c.validate!)
@@ -437,7 +471,8 @@ function _prepare_bounded_validation(c::PyramidPupilImage,
     # Preparation is outside capture. Include the actual retained initial gain;
     # reset is zero and subsequent successful gains obey the lattice bound.
     initial_gain = only(Array(c.previous_gain))
-    bound = _pupil_bound(only(inputs), c.mean_scale, initial_gain)
+    sample_count = _pupil_mean_divides_by_count(c.mean!) ? length(c.pupil_indices) : nothing
+    bound = _pupil_bound(only(inputs), c.mean_scale, initial_gain; sample_count)
     isnothing(bound) && return c
     snapshot = _pupil_mean_adopts_gain(c.mean!) ? nothing : similar(c.previous_gain)
     validation = _BoundedPupil(snapshot, bound)
@@ -446,5 +481,6 @@ function _prepare_bounded_validation(c::PyramidPupilImage,
         c.frame_status, c.image, c.pupil_indices, c.selected_indices,
         c.previous_gain, c.candidate_gain, c.mean_scale,
         c.input_failure, c.mean_failure, c.gain_failure, c.output_failure,
+        c.minimum_mean_pupil_intensity, c.flux_failure,
     )
 end

@@ -9,10 +9,12 @@ const FGA = FilterGraphAlgorithms
 
 function prepared_pupils(rows, columns; image_size=(2rows, 2columns),
     origins=[[0, 0], [0, columns], [rows, 0], [rows, columns]],
-    mask=trues(rows * columns))
+    mask=trues(rows * columns), ordered_sum=false, parallel_sum=false,
+    minimum_mean_pupil_intensity=nothing)
     return prepare_algorithm(PyramidPupilImageF32,
-        PyramidPupilImageF32Configuration(image_size=(image_size[1], image_size[2]), pupil_size=(rows, columns),
-            pupil_origins=origins, pupil_mask=mask))
+        PyramidPupilImageF32Configuration(; image_size=(image_size[1], image_size[2]), pupil_size=(rows, columns),
+            pupil_origins=origins, pupil_mask=mask, ordered_sum, parallel_sum,
+            minimum_mean_pupil_intensity))
 end
 
 outputs(prepared) = (zeros(Float32, 4, count(prepared.plan.normalization.mask)),
@@ -68,6 +70,93 @@ Base.axes(image::ZeroBasedImage) = map(n -> 0:(n - 1), size(image.parent))
 Base.IndexStyle(::Type{<:ZeroBasedImage}) = IndexCartesian()
 Base.getindex(image::ZeroBasedImage, row::Int, column::Int) =
     image.parent[row + 1, column + 1]
+
+@testset "Explicit ordered Float32 pupil sum is retained through parameter replacement" begin
+    geometry = ((32, 32), (16, 16), [[0, 0], [0, 16], [16, 0], [16, 16]], nothing)
+    ordinary = prepare_algorithm(PyramidPupilImageF32, PyramidPupilImageF32Configuration(geometry...))
+    ordered = prepare_algorithm(PyramidPupilImageF32, PyramidPupilImageF32Configuration(geometry..., true))
+    @test !ordinary.plan.ordered_sum
+    @test ordered.plan.ordered_sum
+    image = fill(Float32(0x1p-17), 32, 32)
+    image[1, 1] = 512f0
+    default_outputs, ordered_outputs = outputs(ordinary), outputs(ordered)
+    @test process!(default_outputs..., ordinary, image) === nothing
+    @test only(default_outputs[2]) > 0.5f0
+    @test process!(ordered_outputs..., ordered, image) === nothing
+    @test only(ordered_outputs[2]) === 0.5f0
+    replace_parameter!(ordered, "pupil-origins", UInt32[0 0; 0 16; 16 0; 16 16])
+    replace_parameter!(ordered, "pupil-mask", trues(16, 16))
+    @test ordered.plan.ordered_sum
+    @test process!(ordered_outputs..., ordered, image) === nothing
+    @test only(ordered_outputs[2]) === 0.5f0
+end
+
+@testset "Parallel pupil mean retains the 256-lane tree and ordered validation" begin
+    columns = 131
+    origins = [[row, 0] for row in 0:3]
+    mask = [column in (2, columns) for column in 1:columns]
+    prepared = prepared_pupils(1, columns; image_size=(4, columns), origins, mask, parallel_sum=true)
+    image = zeros(Float32, 4, columns)
+    out = outputs(prepared)
+    for large in (Float32(0x1p80), floatmax(Float32))
+        reset!(prepared.workspace)
+        # Lane 0 loses the unit in its second sample. The first join adds
+        # lanes 0 and 128, preserving the value from lane 1 in the final sum.
+        image[1, 1] = large
+        image[2, 126] = 1f0
+        image[1, 129] = -large
+        image[1, 2] = 21f0
+        @test process!(out..., prepared, image) === nothing
+        @test only(out[2]) === Float32(21.0 / (4columns))
+        @test all(iszero, out[1])
+        @test process_bytes(out, prepared, image) == 0
+    end
+    image[1, 3] = NaN32
+    @test process!(out..., prepared, image) === PyramidPixelImageNonFiniteInput
+    image[1, 2] = floatmax(Float32)
+    @test process!(out..., prepared, image) === PyramidPixelImageNonFiniteMean
+    @test only(out[2]) === Float32(21.0 / (4columns))
+
+    # Duplicate origins contribute independently, and the mean includes
+    # pixels outside the reconstruction mask on both storage layouts.
+    overlap = prepared_pupils(1, 3; image_size=(3, 3), origins=[[0, 0], [1, 0], [0, 0], [2, 0]],
+        mask=Bool[true, false, false], parallel_sum=true)
+    image = Float32[1 2 0; 0 1 0; 0 0 1]
+    out = outputs(overlap)
+    for storage in (image, transpose(permutedims(image)))
+        @test process!(out..., overlap, storage) === nothing
+        @test only(out[2]) === Float32(8.0 / 12.0)
+    end
+end
+
+@testset "Pupil mean floor rejects equality before gain and preserves committed output" begin
+    @test_throws ArgumentError prepared_pupils(1, 3; ordered_sum=true, parallel_sum=true)
+    for minimum_mean_pupil_intensity in (-1f0, NaN32, Inf32, -Inf32)
+        @test_throws ArgumentError prepared_pupils(1, 3; minimum_mean_pupil_intensity)
+    end
+    for (ordered_sum, parallel_sum) in ((false, false), (true, false), (false, true))
+        prepared = prepared_pupils(1, 3; ordered_sum, parallel_sum, minimum_mean_pupil_intensity=1f0)
+        replace_parameter!(prepared, "pupil-origins", UInt32[0 0; 0 3; 1 0; 1 3])
+        replace_parameter!(prepared, "pupil-mask", trues(1, 3))
+        @test prepared.plan.ordered_sum == ordered_sum
+        @test prepared.plan.parallel_sum == parallel_sum
+        @test prepared.plan.minimum_mean_pupil_intensity === 1f0
+        out = outputs(prepared)
+        @test process!(out..., prepared, fill(2f0, 2, 6)) === nothing
+        accepted_pixels = copy(out[1])
+        for level in (1f0, 0.5f0, nextfloat(0f0), 0f0, -1f0)
+            @test process!(out..., prepared, fill(level, 2, 6)) === PyramidPixelImageInsufficientFlux
+            @test only(out[2]) === 2f0
+            @test out[1] == accepted_pixels
+            @test pyramid_normalization_gain(prepared.workspace) === 0.5f0
+        end
+        @test process!(out..., prepared, fill(NaN32, 2, 6)) === PyramidPixelImageNonFiniteInput
+        @test process!(out..., prepared, fill(4f0, 2, 6)) === nothing
+        @test only(out[2]) === 4f0
+        @test all(==(2f0), out[1])
+        @test pyramid_normalization_gain(prepared.workspace) === 0.25f0
+    end
+end
 
 @testset "CPU pupil mean has a bounded error through both Float32 roundings" begin
     prepared = prepared_pupils(17, 19)

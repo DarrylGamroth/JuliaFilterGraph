@@ -690,3 +690,92 @@ end
     end
     close(node)
 end
+
+struct PipeWireTestCapturedPupil{P,O,I,S}
+    prepared::P
+    outputs::O
+    input::I
+    frame_status::S
+    node_index::Int32
+end
+
+FilterGraphAlgorithms.capture_support(
+    ::Type{PyramidPupilImageF32}, ::PipeWireTestCapturedDevice,
+) = SupportsCapture()
+
+function FilterGraphAlgorithms.prepare_capture(
+    ::CompleteTransition,
+    ::PipeWireTestCapturedDevice,
+    prepared::FilterGraphAlgorithms.PreparedAlgorithm{PyramidPupilImageF32},
+    outputs::Tuple,
+    inputs::Tuple,
+    frame_status,
+    node_index::Int32,
+)
+    return PipeWireTestCapturedPupil(prepared, outputs, only(inputs), frame_status, node_index)
+end
+
+FilterGraphAlgorithms.preflight(::PipeWireTestCapturedPupil) = nothing
+
+function FilterGraphAlgorithms.enqueue!(captured::PipeWireTestCapturedPupil)
+    iszero(only(captured.frame_status)) || return nothing
+    failure = FilterGraphAlgorithms.process!(captured.outputs..., captured.prepared, captured.input)
+    if failure !== nothing
+        captured.frame_status[1] = (captured.node_index << 8) | Int32(failure)
+    end
+    return nothing
+end
+
+function FilterGraphAlgorithms.complete!(captured::PipeWireTestCapturedPupil, status::Int32)
+    status >> 8 == captured.node_index || return nothing
+    return PyramidPixelImageFailure(UInt8(status & 0xff))
+end
+
+FilterGraphAlgorithms.reset!(captured::PipeWireTestCapturedPupil) =
+    FilterGraphAlgorithms.reset!(captured.prepared)
+
+@testset "Captured PipeWire owner drops low flux and retains its other reset policies" begin
+    description = """
+    filter.graph = {
+        nodes = [
+            { type = ndarray name = pupil label = pyramid-pupil-image-f32
+              config = { image_size = [1 4] pupil_size = [1 1]
+                         pupil_origins = [[0 0] [0 1] [0 2] [0 3]]
+                         pupil_mask = null parallel_sum = true minimum_mean_pupil_intensity = 1.0 } }
+        ]
+        links = []
+        inputs = [ "pupil:image" ]
+        outputs = [ "pupil:reconstruction-pixels" "pupil:mean-pupil-intensity" ]
+    }
+    """
+    checked = prepare_graph_text(description; algorithms=(PyramidPupilImageF32,))
+    captured = prepare_captured_graph(checked, PipeWireTestCapturedDevice())
+    node = PipeWireNode(captured; connect=false, require_reset_on_rejection=true)
+    try
+        FilterGraphPipeWire._prepare_owner(node.owner)
+        pixels = fill(71f0, 4)
+        mean = Float32[72]
+        for (sequence, level, accepted, published_mean, published_pixels) in (
+                (1, 2f0, true, 2f0, 0f0), (2, 1f0, false, 2f0, 0f0), (3, 4f0, true, 4f0, 2f0))
+            header = BufferHeader(UInt32(0), UInt32(0), Int64(sequence), Int64(0), UInt64(sequence))
+            native = captured_pipewire_callback(node, fill(level, 4), pixels, mean; input_header=header)
+            @test all(i -> iszero(native_callback_flags(native, i) & CAPTURED_OUTPUT_UNAVAILABLE) == accepted, 1:2)
+            @test only(mean) === published_mean
+            @test all(==(published_pixels), pixels)
+            if !accepted
+                @test FilterGraphs.rejection_context(captured).reason === PyramidPixelImageInsufficientFlux
+                @test captured.fault === nothing
+            end
+        end
+        header = BufferHeader(UInt32(0), UInt32(0), Int64(4), Int64(0), UInt64(4))
+        @test_throws CapturedGraphFault captured_pipewire_callback(
+            node, fill(NaN32, 4), pixels, mean; input_header=header,
+        )
+        @test FilterGraphs.rejection_context(captured).reason === PyramidPixelImageNonFiniteInput
+        @test_throws CapturedGraphFault captured_pipewire_callback(
+            node, fill(2f0, 4), pixels, mean; input_header=header,
+        )
+    finally
+        close(node)
+    end
+end

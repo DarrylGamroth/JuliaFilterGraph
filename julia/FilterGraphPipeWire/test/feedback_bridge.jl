@@ -79,9 +79,9 @@ filter.graph = {
 const CALLBACK_FEEDBACK_PAIR =
     Symbol("constraint-feedback") => Symbol("controller-constraint-feedback")
 
-function prepared_callback_feedback_graph(; extra_output=nothing)
-    description = extra_output === nothing ? CALLBACK_FEEDBACK_GRAPH :
-        replace(CALLBACK_FEEDBACK_GRAPH, "outputs = [" => "outputs = [\n        \"$extra_output\"")
+function prepared_callback_feedback_graph(; extra_output=nothing, graph_text=CALLBACK_FEEDBACK_GRAPH)
+    description = extra_output === nothing ? graph_text :
+        replace(graph_text, "outputs = [" => "outputs = [\n        \"$extra_output\"")
     graph = prepare_graph_text(description; algorithms=algorithms())
     identity = ones(Float32, 1, 1)
     zero_projection = zeros(Float32, 1, 1)
@@ -363,4 +363,110 @@ end
     residual[1] = 2.0f0
     @test process_one!() ≈ 0.8f0 atol=2.0f-7
     close(node)
+end
+
+function prepared_pupil_feedback_graph(; stateful_prefix=false)
+    prefix = stateful_prefix ? """
+        { type = ndarray name = history label = leaky-integrator-f32
+          config = { extent = 1 initial_state = 0.0
+                     input_schema = $CONTROLLER_RESIDUAL_ERROR_V1
+                     output_schema = $CONTROLLER_RESIDUAL_ERROR_V1 }
+          props = { gain = 1.0 pole = 0.5 } }
+        """ : ""
+    nodes = """
+        $prefix
+        { type = ndarray name = calibrate label = pixel-calibration-u16-f32
+          config = { image_size = [1 4] initial_flat = null initial_background = null } }
+        { type = ndarray name = pupil label = pyramid-pupil-image-f32
+          config = { image_size = [1 4] pupil_size = [1 1]
+                     pupil_origins = [[0 0] [0 1] [0 2] [0 3]]
+                     pupil_mask = null parallel_sum = true minimum_mean_pupil_intensity = 1.0 } }
+        { type = ndarray name = reconstruct label = pwfs-pupil-reconstructor-f32
+          config = { reconstructed_count = 1 selected_pixel_count = 1
+                     initial_reconstructor = [1.0 0.0 0.0 0.0]
+                     reconstructed_schema = $CONTROLLER_RESIDUAL_ERROR_V1 } }
+        """
+    links = """
+        { output = "calibrate:calibrated" input = "pupil:image" }
+        { output = "pupil:reconstruction-pixels" input = "reconstruct:reconstruction-pixels" }
+        { output = "reconstruct:reconstructed" input = "correction:residual-error" }
+        """
+    history_input = stateful_prefix ? "\"history:input\"" : ""
+    graph_text = replace(CALLBACK_FEEDBACK_GRAPH,
+        "nodes = [" => "nodes = [\n$nodes",
+        "links = [" => "links = [\n$links",
+        "\"correction:residual-error\"" => "\"calibrate:raw\" $history_input",
+    )
+    return prepared_callback_feedback_graph(; graph_text)
+end
+
+function process_pupil_feedback!(node, raw, demanded, sequence; history=nothing)
+    header = BufferHeader(UInt32(0), UInt32(0), Int64(sequence), Int64(0), UInt64(sequence))
+    native_inputs = native_callback_buffer(raw; header, acquisition_sequence=UInt64(sequence))
+    if history !== nothing
+        native_inputs = vcat(native_inputs, native_callback_buffer(history; header, acquisition_sequence=UInt64(sequence)))
+    end
+    native_outputs = native_callback_buffer(demanded; header_available=true, properties_available=true)
+    GC.@preserve raw history demanded native_inputs native_outputs begin
+        inputs = NdArrayFilterBuffers{false}(Ptr{Cvoid}(pointer(native_inputs)), UInt32(length(native_inputs)))
+        outputs = NdArrayFilterBuffers{true}(Ptr{Cvoid}(pointer(native_outputs)), UInt32(length(native_outputs)))
+        node.filter.callbacks.on_process(node.filter, inputs, outputs)
+    end
+    return native_outputs
+end
+
+@testset "PipeWire feedback retains the last accepted frame on insufficient pupil flux" begin
+    graph = prepared_pupil_feedback_graph()
+    node = PipeWireNode(graph; connect=false, feedback=CALLBACK_FEEDBACK_PAIR)
+    reference = PipeWireNode(prepared_pupil_feedback_graph(); connect=false, feedback=CALLBACK_FEEDBACK_PAIR)
+    try
+        FilterGraphPipeWire._prepare_owner(node.owner)
+        FilterGraphPipeWire._prepare_owner(reference.owner)
+        actual, expected = zeros(Float32, 1), zeros(Float32, 1)
+        bridge = node.owner.feedback
+        reference_bridge = reference.owner.feedback
+        unavailable = PipeWireAO.LibPipeWire.PW_NDARRAY_FILTER_BUFFER_FLAG_OUTPUT_UNAVAILABLE
+        for (sequence, level) in ((1, 2), (2, 8), (3, 1), (4, 2))
+            raw = fill(UInt16(level), 4)
+            native = process_pupil_feedback!(node, raw, actual, sequence)
+            if sequence == 3
+                @test !iszero(native_callback_flags(native) & unavailable)
+                @test FilterGraphs.rejection_context(graph).reason === PyramidPixelImageInsufficientFlux
+                @test pyramid_normalization_gain(graph.nodes[2].prepared.workspace) === 0.125f0
+                @test !bridge.failed
+            else
+                process_pupil_feedback!(reference, raw, expected, sequence)
+                @test iszero(native_callback_flags(native) & unavailable)
+            end
+            @test actual == expected
+            @test bridge.slot == reference_bridge.slot
+            if sequence == 2
+                @test only(bridge.slot) > 0f0
+            end
+        end
+    finally
+        close(node)
+        close(reference)
+    end
+end
+
+@testset "Insufficient pupil flux still requires feedback reset after prior history commits" begin
+    graph = prepared_pupil_feedback_graph(; stateful_prefix=true)
+    node = PipeWireNode(graph; connect=false, feedback=CALLBACK_FEEDBACK_PAIR)
+    try
+        FilterGraphPipeWire._prepare_owner(node.owner)
+        raw = fill(UInt16(1), 4)
+        demanded = Float32[71]
+        @test_throws InvalidStateException process_pupil_feedback!(node, raw, demanded, 1; history=Float32[2])
+        @test FilterGraphs.rejection_context(graph).reason === PyramidPixelImageInsufficientFlux
+        @test graph.nodes[1].name === :history
+        @test leaky_integrator_state(graph.nodes[1].prepared.workspace) == Float32[2]
+        @test node.owner.feedback.failed
+        @test only(demanded) == 71f0
+        @test_throws InvalidStateException process_pupil_feedback!(
+            node, fill(UInt16(2), 4), demanded, 2; history=Float32[2],
+        )
+    finally
+        close(node)
+    end
 end

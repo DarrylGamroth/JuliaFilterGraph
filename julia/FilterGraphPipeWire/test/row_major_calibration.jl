@@ -1,7 +1,7 @@
 import FilterGraphAlgorithms: process!, reset!
 
 function row_major_calibration_graph(; image_size=(71, 69), pupil_size=(33, 33),
-                                     consumer=:pyramid, pupil_parameters=false)
+                                     consumer=:pyramid, pupil_parameters=false, pupil_options="")
     rows, columns = image_size
     pupil_rows, pupil_columns = pupil_size
     node = consumer === :pyramid ? """
@@ -10,7 +10,7 @@ function row_major_calibration_graph(; image_size=(71, 69), pupil_size=(33, 33),
                      pupil_size = [$pupil_rows $pupil_columns]
                      pupil_origins = [ [0 0] [$pupil_rows 0]
                                        [$pupil_rows $pupil_columns] [0 $pupil_columns] ]
-                     pupil_mask = null } }
+                     pupil_mask = null $pupil_options } }
         """ : consumer === :regions ? """
         { type = ndarray name = measure label = region-extraction-f32
           config = { image_size = [$rows $columns] region_size = [1 1]
@@ -175,6 +175,27 @@ end
             @test pyramid_normalization_gain(canonical_workspace) === inv(expected_mean)
             @test pyramid_normalization_gain(detached_workspace) === inv(expected_mean)
         end
+    end
+end
+
+@testset "Row-major calibration retains the parallel pupil mean and floor" begin
+    image_size = (4, 6)
+    source = row_major_calibration_graph(; image_size, pupil_size=(2, 3),
+        pupil_options="parallel_sum = true minimum_mean_pupil_intensity = 1")
+    replace_parameters!(source, :flat => ones(Float32, image_size),
+        :background => zeros(Float32, image_size))
+    detached = prepare_row_major_calibration(source)
+    @test detached.nodes[2].prepared.plan.parallel_sum
+    @test detached.nodes[2].prepared.plan.minimum_mean_pupil_intensity === 1f0
+    expected, actual = row_major_outputs(source), row_major_outputs(detached)
+    for (level, failure, mean) in ((2, nothing, 2f0), (1, PyramidPixelImageInsufficientFlux, 2f0),
+            (4, nothing, 4f0))
+        input = (raw=fill(UInt16(level), image_size),)
+        result = process!(expected, source, input)
+        @test isnothing(failure) ? all(values(result)) : result === failure
+        @test process!(actual, detached, input) === result
+        @test map(row_major_bits, values(actual)) == map(row_major_bits, values(expected))
+        @test only(last(values(actual))) === mean
     end
 end
 

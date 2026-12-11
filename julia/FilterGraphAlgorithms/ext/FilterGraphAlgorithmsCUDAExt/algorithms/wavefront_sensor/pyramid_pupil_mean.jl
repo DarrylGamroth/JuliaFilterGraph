@@ -4,11 +4,76 @@
 const _PUPIL_MEAN_LIMIT = 4096
 const _PUPIL_MEAN_TILE = 2048
 
+struct _OrderedPupilMean{K}
+    kernel!::K
+end
+
+(mean::_OrderedPupilMean)(args...; ndrange) = mean.kernel!(args...; ndrange)
+
 function _prepare_pupil_mean(device::CUDA.CuDevice, backend, indices, ordered::Bool)
     ordered || return _prepare_pupil_mean(device, backend, indices)
     _require_capture_workgroup(device, PYRAMID_PUPIL_LANES;
         shared_memory=_PUPIL_MEAN_TILE * sizeof(Float32))
-    return _ordered_pupil_mean!(backend, PYRAMID_PUPIL_LANES)
+    return _OrderedPupilMean(_ordered_pupil_mean!(backend, PYRAMID_PUPIL_LANES))
+end
+
+struct _ParallelPupilMean{K}
+    kernel!::K
+end
+
+(mean::_ParallelPupilMean)(args...; ndrange) = mean.kernel!(args...; ndrange)
+
+_pupil_mean_divides_by_count(::_ParallelPupilMean) = true
+
+function _prepare_pupil_mean(device::CUDA.CuDevice, backend, indices, ordered::Bool, parallel::Bool)
+    parallel || return _prepare_pupil_mean(device, backend, indices, ordered)
+    _require_capture_workgroup(device, PYRAMID_PUPIL_LANES;
+        shared_memory=PYRAMID_PUPIL_LANES * (sizeof(Float64) + sizeof(Int32)))
+    return _ParallelPupilMean(_parallel_pupil_mean!(backend, PYRAMID_PUPIL_LANES))
+end
+
+@kernel function _parallel_pupil_mean!(
+        mean_output, candidate_gain, frame_status, image, indices, mean_scale,
+        input_failure, mean_failure, gain_failure, gain_buffers=nothing,
+        minimum_mean=nothing, flux_failure=Int32(0),
+)
+    lane = Int(@index(Local, Linear))
+    sums = @localmem Float64 (PYRAMID_PUPIL_LANES,)
+    failures = @localmem Int32 (PYRAMID_PUPIL_LANES,)
+    @uniform frame_valid = @inbounds iszero(frame_status[1])
+    count = length(indices)
+    limit = floatmax(Float32) * mean_scale * 0.5f0
+    total = 0.0
+    rescan = Int32(0)
+    index = lane
+    while frame_valid && index <= count
+        value = @inbounds image[indices[index]]
+        total += Float64(value)
+        rescan |= Int32(!(abs(value) < limit))
+        index += PYRAMID_PUPIL_LANES
+    end
+    @inbounds begin
+        sums[lane] = total
+        failures[lane] = rescan
+    end
+    @synchronize
+    for stride in (128, 64, 32, 16, 8, 4, 2, 1)
+        if lane <= stride
+            @inbounds sums[lane] += sums[lane + stride]
+        end
+        _reduce_validation!(failures, lane, stride)
+        @synchronize
+    end
+    if frame_valid && lane == 1
+        @inbounds total = sums[1]
+        failure = Int32(0)
+        if !iszero(@inbounds failures[1])
+            _, failure = _serial_pupil_sum(image, indices, input_failure, mean_failure)
+        end
+        mean = Float32(total / Float64(count))
+        _publish_pupil_mean!(mean_output, candidate_gain, frame_status,
+            mean, failure, mean_failure, gain_failure, gain_buffers, minimum_mean, flux_failure)
+    end
 end
 
 @inline function _sum_pupil_tile(tile, count, total)
@@ -26,7 +91,9 @@ end
 
 @kernel unsafe_indices=true function _ordered_pupil_mean!(
         mean_output, candidate_gain, frame_status, image, indices, mean_scale,
-        input_failure, mean_failure, gain_failure, gain_buffers=nothing)
+        input_failure, mean_failure, gain_failure, gain_buffers=nothing,
+        minimum_mean=nothing, flux_failure=Int32(0),
+)
     lane = Int(@index(Local, Linear))
     tile = @localmem Float32 (_PUPIL_MEAN_TILE,)
     # All lanes see the same prior status. Only lane one can change it, after
@@ -51,11 +118,12 @@ end
             # sum needs a second pass to distinguish the first error.
             if isfinite(total)
                 _publish_pupil_mean!(mean_output, candidate_gain, frame_status,
-                    total, mean_scale, Int32(0), mean_failure, gain_failure, gain_buffers)
+                    total * mean_scale, Int32(0), mean_failure, gain_failure, gain_buffers,
+                    minimum_mean, flux_failure)
             else
                 _pupil_mean_result!(mean_output, candidate_gain, frame_status,
                     image, indices, mean_scale, total, 0.0f0, Int32(1),
-                    input_failure, mean_failure, gain_failure, gain_buffers)
+                    input_failure, mean_failure, gain_failure, gain_buffers, minimum_mean, flux_failure)
             end
         end
     end
@@ -80,10 +148,12 @@ _PupilMean{Fused}(kernel!::K, mapping::M, ordered_pixels::O=nothing) where {Fuse
 _pupil_mean_adopts_gain(::_PupilMean{true}) = true
 
 function (mean::_PupilMean{false})(mean_output, candidate_gain, frame_status, image, indices,
-        mean_scale, input_failure, mean_failure, gain_failure, gain_buffers=nothing; ndrange)
+        mean_scale, input_failure, mean_failure, gain_failure, gain_buffers=nothing,
+        minimum_mean=nothing, flux_failure=Int32(0); ndrange)
     mean.kernel!(mean_output, candidate_gain, frame_status, image, indices, mean_scale,
         input_failure, mean_failure, gain_failure, mean.mapping,
-        nothing, nothing, nothing, Int32(0), nothing, Val(false), gain_buffers; ndrange)
+        nothing, nothing, nothing, Int32(0), nothing, Val(false), gain_buffers,
+        minimum_mean, flux_failure; ndrange)
     return nothing
 end
 
@@ -95,7 +165,8 @@ function _enqueue_pupil_image!(
         captured.image, captured.pupil_indices, captured.mean_scale,
         captured.input_failure, captured.mean_failure, captured.gain_failure, mean.mapping,
         _pupil_pixel_storage(captured.output), captured.selected_indices,
-        captured.previous_gain, captured.output_failure, mean.ordered_pixels, start_frame;
+        captured.previous_gain, captured.output_failure, mean.ordered_pixels, start_frame,
+        nothing, captured.minimum_mean_pupil_intensity, captured.flux_failure;
         ndrange=PYRAMID_PUPIL_LANES,
     )
     return nothing
@@ -139,6 +210,7 @@ end
         input_failure, mean_failure, gain_failure, mapping,
         pixels, selected_indices, previous_gain, output_failure,
         ordered_pixels, start_frame::Val{StartFrame}, gain_buffers=nothing,
+        minimum_mean=nothing, flux_failure=Int32(0),
 ) where {StartFrame}
     lane = Int(@index(Local, Linear))
     frame_valid = StartFrame || @inbounds(iszero(frame_status[1]))
@@ -167,7 +239,7 @@ end
             end
             _pupil_mean_result!(mean_output, candidate_gain, frame_status, image,
                 indices, mean_scale, sum, sumabs, failure,
-                input_failure, mean_failure, gain_failure, gain_buffers)
+                input_failure, mean_failure, gain_failure, gain_buffers, minimum_mean, flux_failure)
         end
     end
     if pixels !== nothing
