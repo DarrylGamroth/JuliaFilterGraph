@@ -180,8 +180,7 @@ function run_gpi2_control_tests(device, to_device, device_zeros, synchronize;
         end
     end
 
-    @testset "Biquad validation reuse preserves numerical rejection and alias facts" begin
-        n = 257
+    @testset "Biquad validation reuse preserves numerical rejection and alias facts (extent $n)" for n in (2, 257)
         coefficients = zeros(Float32, 5, 2, 1)
         coefficients[1, :, :] .= 1f0
         coefficients[2, 2, 1] = floatmax(Float32)
@@ -259,9 +258,8 @@ function run_gpi2_control_tests(device, to_device, device_zeros, synchronize;
     end
 
     @testset "GPI2 shifted input/output views stage before publication" begin
-        n = 513
         coefficients = reshape(Float32[0.5,0.25,0.125,-0.3,0.05], 5, 1, 1)
-        for controller in (false, true)
+        for (controller, n) in ((false, 2), (false, 513), (true, 513))
             cpu = controller ? integrator(n) : cascade(n, coefficients)
             source = controller ? integrator(n) : cascade(n, coefficients)
             backing = device_zeros(Float32, n+1)

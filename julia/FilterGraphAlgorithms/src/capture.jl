@@ -198,12 +198,16 @@ The Graph must establish input preservation and exclude output/input aliases
 before supplying these proofs, except for an exact identity output classified
 by [`alias_input`](@ref). External inputs must remain unproven.
 
-A supporting implementation may omit redundant finite-input validation and a
-finite-output scan of an exact bit-preserving identity of a proven finite input.
-It must retain all other checks, scientific work, buffers, failure identities,
-status guards and state adoption. It must not mutate scientific state during
-preparation, add replay bookkeeping, or weaken arithmetic output/overflow
-validation. These proofs are not user-facing options to disable checks.
+A supporting implementation may omit redundant finite-input validation. It may
+also omit an output scan when every output copies a proven finite input bit for
+bit, or when a numerical bound guarantees finite output for all such inputs
+under the arithmetic mode used to record the operation. Exact identities and
+column selections preserve bits. Selections require their own output storage,
+including when columns repeat.
+
+Retain the checks wherever the proof does not apply. Preserve the scientific
+work, buffers, failure identities, status guards and state adoption. Preparation
+must leave scientific state untouched and must not add replay bookkeeping.
 """
 prepare_validation(adapter, finite_inputs::Tuple) = adapter
 

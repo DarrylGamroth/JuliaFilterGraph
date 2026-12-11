@@ -65,6 +65,7 @@ include("gpu/algorithms/deformable_mirror/vdm_feedback_to_controller.jl")
 
 include("gpu/algorithms/control/closed_loop_integrator.jl")
 include("gpu/algorithms/control/biquad_cascade.jl")
+include("FilterGraphAlgorithmsCUDAExt/algorithms/control/biquad_cascade.jl")
 include("gpu/algorithms/vector/vector_linear_combination.jl")
 include("FilterGraphAlgorithmsCUDAExt/algorithms/vector/vector_linear_combination.jl")
 include("gpu/algorithms/vector/vector_offset.jl")

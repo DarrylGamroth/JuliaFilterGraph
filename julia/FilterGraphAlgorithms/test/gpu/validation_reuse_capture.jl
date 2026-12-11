@@ -64,6 +64,59 @@ end
     @test captured_graph_state(gpu) == CapturedGraphReady
 end
 
+@testset "CUDA selection of a proven finite input requires only a gather" begin
+    columns = [3, 1, 3]
+    selection = Float32[0 0 1 0; 1 0 0 0; 0 0 1 0]
+    dense = prepare_algorithm(DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(input_count=4, output_count=3,
+            initial_reconstructor=collect(vec(transpose(selection))),
+            input_schema="org.example.ao.input/1", output_schema="org.example.ao.output/1",
+            reconstructor_schema="org.example.ao.matrix/1"))
+    mirror = prepare_algorithm(ControllerToVdmF32,
+        ControllerToVdmF32Configuration(controller_command_count=4, active_vdm_count=3))
+    replace_parameter!(mirror, "controller-to-vdm", selection)
+    for (prepared, projection_field, failure) in (
+        (dense, :reconstruct, DenseReconstructionNonFiniteInput),
+        (mirror, :project, ControllerToVdmNonFiniteInput),
+    )
+        input, output = CUDA.zeros(Float32, 4), CUDA.zeros(Float32, 3)
+        status = CUDA.zeros(Int32, 1)
+        original = prepare_capture(CompleteTransition(), CUDA.device(), prepared, (output,),
+            (input,), status, Int32(2))
+        if prepared === mirror
+            @test original.project isa CUDAX.SelectionProjection
+        end
+        @test FilterGraphAlgorithms.prepare_validation(original, (false,)) === original
+        refined = FilterGraphAlgorithms.prepare_validation(original, (true,))
+        @test getproperty(refined, projection_field) isa CUDAX.CompactReconstructorProjection
+        @test refined.validate_input! isa CUDAX._FiniteInput
+        @test refined.validate_output! isa CUDAX._FiniteInput
+        values = Float32[-0f0, 9f0, nextfloat(0f0), 8f0]
+        copyto!(input, values)
+        enqueue!(refined)
+        @test reinterpret(UInt32, Array(output)) == reinterpret(UInt32, values[columns])
+        # A rejected upstream release gates every write, even with an unchecked NaN
+        # in a discarded column. The unrefined external input attributes that error.
+        bad = copy(values)
+        bad[2] = NaN32
+        copyto!(input, bad)
+        fill!(output, 71f0)
+        fill!(status, Int32(0x103))
+        enqueue!(refined)
+        @test only(Array(status)) == 0x103
+        @test Array(output) == fill(71f0, 3)
+        fill!(status, 0)
+        enqueue!(original)
+        @test complete!(original, only(Array(status))) === failure
+        @test Array(output) == fill(71f0, 3)
+        fill!(status, 0)
+        copyto!(input, values)
+        enqueue!(refined)
+        @test only(Array(status)) == 0
+        @test reinterpret(UInt32, Array(output)) == reinterpret(UInt32, values[columns])
+    end
+end
+
 @testset "CUDA direct adapter retains external input validation" begin
     prepared = prepare_algorithm(VdmToPdmF32,
         VdmToPdmF32Configuration(active_vdm_count = 3, full_vdm_count = 3,

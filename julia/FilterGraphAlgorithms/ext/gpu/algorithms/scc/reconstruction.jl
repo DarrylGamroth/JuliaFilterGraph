@@ -90,6 +90,16 @@ end
 
 _projection_matrix(::CompactReconstructorProjection) = nothing
 
+# A compact array of column indices performs no floating-point arithmetic.
+# Diagonal coefficients and uniform scales keep their ordinary output check.
+function _projection_with_finite_input(
+    project::CompactReconstructorProjection{K,C}, validate!,
+) where {K,C<:AbstractVector{<:Integer}}
+    _supports_validation_reuse(KernelAbstractions.get_backend(project.coefficients)) ||
+        return project, validate!
+    return project, _FiniteInput()
+end
+
 function _prepare_capture(
     ::CompleteTransition,
     device,
@@ -146,6 +156,8 @@ preflight(::DenseVectorReconstruction) = nothing
 enqueue!(captured::DenseVectorReconstruction) =
     _enqueue_dense_vector_reconstruction!(captured.reconstruct, captured)
 
+_finite_dense_reconstruction_output(projection, validate_input!) = false
+
 function _enqueue_dense_vector_reconstruction!(projection, captured::DenseVectorReconstruction)
     captured.validate_input!(
         captured.frame_status,
@@ -159,12 +171,14 @@ function _enqueue_dense_vector_reconstruction!(projection, captured::DenseVector
         captured.frame_status,
         captured.input,
     )
-    captured.validate_output!(
-        captured.frame_status,
-        captured.output,
-        captured.output_failure;
-        ndrange=VALIDATION_WORKGROUP_SIZE,
-    )
+    if !_finite_dense_reconstruction_output(projection, captured.validate_input!)
+        captured.validate_output!(
+            captured.frame_status,
+            captured.output,
+            captured.output_failure;
+            ndrange=VALIDATION_WORKGROUP_SIZE,
+        )
+    end
     return nothing
 end
 
@@ -192,8 +206,9 @@ FilterGraphAlgorithms.finite_output(c::DenseVectorReconstruction, ::Val{1}) =
 
 function FilterGraphAlgorithms.prepare_validation(c::DenseVectorReconstruction, proofs::Tuple{Bool})
     only(proofs) || return c
+    project, validate! = _projection_with_finite_input(c.reconstruct, c.validate_output!)
     return DenseVectorReconstruction(
-        _FiniteInput(), c.reconstruct, c.validate_output!, c.output, c.frame_status,
+        _FiniteInput(), project, validate!, c.output, c.frame_status,
         c.reconstructor, c.input, c.input_failure, c.output_failure,
     )
 end
