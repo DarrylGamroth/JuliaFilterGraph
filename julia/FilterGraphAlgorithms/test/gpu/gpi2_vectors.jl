@@ -222,6 +222,36 @@ function run_gpi2_vector_capture_tests(device, to_device, device_zeros, synchron
         end
     end
 
+    @testset "shape offset stages publication above the bounded readback extent" begin
+        # A long physical readback alone must select the staged publisher, even
+        # when the independent command fits within one validation workgroup.
+        n, physical = 3, 16 * 256 + 1
+        prepared = prepare_algorithm(VdmShapeOffsetF32,
+            VdmShapeOffsetF32Configuration(active_vdm_count=n,
+                full_vdm_count=n, physical_actuator_count=physical))
+        inverse = zeros(Float32, n, physical)
+        for i in 1:n; inverse[i,i] = 1; end
+        replace_parameter!(prepared, "pdm-to-vdm", inverse)
+        offset = fill(0.125f0, physical)
+        offset[1], offset[2], offset[end] = -0.0f0, floatmax(Float32), -0.25f0
+        replace_parameter!(prepared, "shape-offset", offset)
+        case = fixture(prepared, (n,physical), (n,))
+        @test case.captured.publish! !== nothing
+        @test step!(case,(Float32[-0.0,0.25,-0.5],)) === nothing
+        @test bits((case.outputs[2],)) == (reinterpret(UInt32,offset),)
+        @test step!(case,(Float32[0,0,NaN32],)) === VectorLinearCombinationNonFiniteInput
+        @test step!(case,(Float32[0,floatmax(Float32),0],)) === VectorLinearCombinationNonFiniteOutput
+        retained = (case.outputs...,case.inputs...,case.captured.active_offset,
+            case.captured.shape_offset,case.captured.candidate_output,case.status)
+        addresses = map(pointer,retained)
+        gated!(case,retained)
+        @test reset!(case.captured) === case.captured
+        synchronize()
+        @test step!(case,(zeros(Float32,n),)) === nothing
+        @test bits((case.outputs[2],)) == (reinterpret(UInt32,offset),)
+        @test map(pointer,retained) == addresses
+    end
+
     @testset "Physical DM and tip/tilt commands preserve capture state and feedback" begin
         for n in (2,3,277,513), slew in (nothing,0.125f0)
             settings = (; command_limits=(-1f0,1f0), slew_limit=slew, initial_current=zeros(Float32,n))
