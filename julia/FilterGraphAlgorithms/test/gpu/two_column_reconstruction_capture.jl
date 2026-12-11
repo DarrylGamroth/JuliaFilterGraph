@@ -1,0 +1,109 @@
+module TwoColumnReconstructionCaptureTests
+
+using CUDA, FilterGraphAlgorithms, FilterGraphs, Test
+import FilterGraphAlgorithms: enqueue!, prepare_capture
+import FilterGraphs: process!, reset!
+
+const FGA = FilterGraphAlgorithms
+const CUDAX = Base.get_extension(FGA, :FilterGraphAlgorithmsCUDAExt)
+
+function reconstruction_graph(matrix)
+    rows = size(matrix, 1)
+    graph = mktemp() do path, io
+        write(io, """
+        filter.graph = {
+          nodes = [
+            { type = ndarray name = upstream label = vector-offset-f32
+              config = { extent = 2 schema = org.example.test.reconstruction-input/1 } }
+            { type = ndarray name = reconstruct label = dense-vector-reconstructor-f32
+              config = { input_count = 2 output_count = $rows initial_reconstructor = null
+                input_schema = org.example.test.reconstruction-input/1
+                output_schema = org.example.test.reconstruction-output/1
+                reconstructor_schema = org.example.test.reconstructor/1 } }
+          ]
+          links = [ { output = "upstream:output" input = "reconstruct:ordered-input" } ]
+          inputs = [ "upstream:requested" "reconstruct:reconstructor" ]
+          outputs = [ "reconstruct:output" ]
+        }
+        """)
+        flush(io)
+        prepare_graph(path; algorithms=(VectorOffsetF32, DenseVectorReconstructorF32))
+    end
+    replace_parameters!(graph, :reconstructor => matrix)
+    return graph
+end
+
+function native_node_count(adapter)
+    enqueue!(adapter)
+    CUDA.synchronize()
+    graph = CUDA.capture(() -> enqueue!(adapter))
+    count = Ref{Csize_t}(0)
+    CUDA.CUDACore.cuGraphGetNodes(graph, C_NULL, count)
+    return count[]
+end
+
+@testset "CUDA two-column GEMV bound and captured failure priority" begin
+    old_mode, old_precision = CUDA.CUDACore.math_mode(), CUDA.CUDACore.math_precision()
+    try
+        CUDA.math_mode!(CUDA.PEDANTIC_MATH)
+        matrix = Float32[0.5 0.4375; -0.625 0.125; 0.125 -0.75]
+        oversized = copy(matrix)
+        oversized[1, :] .= (0.75f0, 0.5f0)
+        @test CUDAX._finite_two_column_gemv(matrix)
+        @test !CUDAX._finite_two_column_gemv(oversized)
+        @test !CUDAX._finite_two_column_gemv(reshape(Float32[0.5, 0.5], 1, 2))
+        @test !CUDAX._finite_two_column_gemv(hcat(matrix, zeros(Float32, 3)))
+        @test !CUDAX._finite_two_column_gemv(Float64.(matrix))
+
+        cpu = reconstruction_graph(matrix)
+        prepared = last(cpu.nodes).prepared
+        input, output, status = CUDA.zeros(Float32, 2), CUDA.zeros(Float32, 3), CUDA.zeros(Int32, 1)
+        ordinary = prepare_capture(CompleteTransition(), CUDA.device(), prepared,
+            (output,), (input,), status, Int32(2))
+        proven = FGA.prepare_validation(ordinary, (true,))
+        @test proven.reconstruct === ordinary.reconstruct
+        @test proven.reconstruct isa CUDAX.CUBLASProjection
+        @test native_node_count(ordinary) == native_node_count(proven) + 2
+
+        # These adapters were prepared with pedantic mode. Restore the output
+        # check if their commands are recorded in a different task math mode.
+        for mode in (CUDA.DEFAULT_MATH, CUDA.FAST_MATH)
+            CUDA.math_mode!(mode)
+            @test native_node_count(ordinary) == native_node_count(proven) + 1
+        end
+        CUDA.math_mode!(CUDA.PEDANTIC_MATH)
+
+        captured = prepare_captured_graph(cpu, CUDA.device())
+        bad_graph = prepare_captured_graph(reconstruction_graph(oversized), CUDA.device())
+        bounded = last(captured.nodes).adapter
+        unbounded = last(bad_graph.nodes).adapter
+        @test bounded.validate_input! isa CUDAX._FiniteInput
+        @test CUDAX._finite_dense_reconstruction_output(bounded.reconstruct, bounded.validate_input!)
+        @test !CUDAX._finite_dense_reconstruction_output(unbounded.reconstruct, unbounded.validate_input!)
+        outputs = (output=fill(71f0, 3),)
+        near_max = (requested=fill(floatmax(Float32), 2),)
+        finite = (requested=Float32[0.125, -0.25],)
+        invalid = (requested=Float32[NaN, floatmax(Float32)],)
+        for (graph, rejected, failure, valid) in (
+            (captured, invalid, VectorLinearCombinationNonFiniteInput, near_max),
+            (bad_graph, near_max, DenseReconstructionNonFiniteOutput, finite),
+            (bad_graph, invalid, VectorLinearCombinationNonFiniteInput, finite),
+        )
+            fill!(outputs.output, 71f0)
+            @test process!(outputs, graph, rejected) === failure
+            @test outputs.output == fill(71f0, 3)
+            @test process!(outputs, graph, valid) == (output=true,)
+            @test all(isfinite, outputs.output)
+            reference = Float64.(graph === captured ? matrix : oversized) * Float64.(valid.requested)
+            @test Float64.(outputs.output) ≈ reference rtol=8 * eps(Float32)
+            replay = copy(outputs.output)
+            reset!(graph)
+            @test process!(outputs, graph, valid) == (output=true,)
+            @test reinterpret(UInt32, outputs.output) == reinterpret(UInt32, replay)
+        end
+    finally
+        CUDA.math_mode!(old_mode; precision=old_precision)
+    end
+end
+
+end

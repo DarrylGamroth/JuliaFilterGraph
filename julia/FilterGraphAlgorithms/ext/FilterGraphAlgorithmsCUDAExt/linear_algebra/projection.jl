@@ -16,6 +16,34 @@ struct CUBLASProjection{Matrix, Scalar}
     alpha::Scalar
     beta::Scalar
     maxabs::Float64
+    finite_two_column::Bool
+end
+
+CUBLASProjection(matrix, alpha, beta, maxabs) =
+    CUBLASProjection(matrix, alpha, beta, maxabs, false)
+
+_finite_two_column_gemv(matrix) = false
+
+function _finite_two_column_gemv(matrix::AbstractMatrix{Float32})
+    size(matrix, 2) == 2 && _supported_bound_arithmetic() || return false
+    # With |x| ≤ floatmax(Float32), the absolute sum of both exact products
+    # is at most the row L1 norm times floatmax. Leave room for both product
+    # roundings, the final FP32 addition, and subnormal errors. Round the
+    # host sum outward; alpha=1 and beta=0 add no arithmetic range.
+    l1_limit = 1.0 - 8 * eps(Float32)
+    first, second = axes(matrix, 2)
+    return all(axes(matrix, 1)) do row
+        l1 = abs(Float64(matrix[row, first])) + abs(Float64(matrix[row, second]))
+        nextfloat(l1) <= l1_limit
+    end
+end
+
+function _finite_dense_reconstruction_output(projection::CUBLASProjection, ::_FiniteInput)
+    # CUDA.jl selects the task's math mode when it submits GEMV. Test it
+    # here so a change after preparation keeps the validation launch. The
+    # resulting native graph records the selected GEMV implementation.
+    return projection.finite_two_column &&
+        CUDA.CUDACore.math_mode() === CUDA.PEDANTIC_MATH
 end
 
 function _prepare_projection(
@@ -61,7 +89,8 @@ function _prepare_cublas_projection(device, matrix, ::Type{T}) where {T}
         _capture_array(device, permutedims(matrix)),
         _capture_array(device, fill(one(T), 1)),
         _capture_array(device, fill(zero(T), 1)),
-        _coefficient_bound(matrix)
+        _coefficient_bound(matrix),
+        _finite_two_column_gemv(matrix),
     )
 end
 

@@ -156,6 +156,8 @@ preflight(::DenseVectorReconstruction) = nothing
 enqueue!(captured::DenseVectorReconstruction) =
     _enqueue_dense_vector_reconstruction!(captured.reconstruct, captured)
 
+_finite_dense_reconstruction_output(projection, validate_input!) = false
+
 function _enqueue_dense_vector_reconstruction!(projection, captured::DenseVectorReconstruction)
     captured.validate_input!(
         captured.frame_status,
@@ -169,12 +171,14 @@ function _enqueue_dense_vector_reconstruction!(projection, captured::DenseVector
         captured.frame_status,
         captured.input,
     )
-    captured.validate_output!(
-        captured.frame_status,
-        captured.output,
-        captured.output_failure;
-        ndrange=VALIDATION_WORKGROUP_SIZE,
-    )
+    if !_finite_dense_reconstruction_output(projection, captured.validate_input!)
+        captured.validate_output!(
+            captured.frame_status,
+            captured.output,
+            captured.output_failure;
+            ndrange=VALIDATION_WORKGROUP_SIZE,
+        )
+    end
     return nothing
 end
 
