@@ -22,7 +22,9 @@ function _prepare_pdm_execution(device::CUDA.CuDevice, backend, demanded, feedba
         _require_capture_workgroup(device, PDM_COMMAND_LANES)
         return _PdmBlock(_pdm_command_block!(backend, PDM_COMMAND_LANES))
     end
-    return _PdmStages()
+    # The ordered adoption kernel, including deferred graph-branch adoption,
+    # still runs after every block has checked its candidate.
+    return _PdmStages(true)
 end
 
 @kernel unsafe_indices=true function _pdm_command_block!(

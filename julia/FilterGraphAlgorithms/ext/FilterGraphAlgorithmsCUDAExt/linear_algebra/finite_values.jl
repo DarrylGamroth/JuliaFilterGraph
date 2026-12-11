@@ -3,6 +3,24 @@ struct _CUDAFiniteValidation{Single,Multiple}
     multiple!::Multiple
 end
 
+function _candidate_failure_code(
+        status::CUDA.CuArray{Int32,1,CUDA.DeviceMemory}, failure::Int32, arrays...)
+    any(array -> _capture_arrays_overlap(status, array), arrays) && return nothing
+    return failure
+end
+
+# All status accesses in the producer are atomic. Further candidate writes
+# can stop on failure. The subsequent ordered kernel controls state adoption.
+@inline _candidate_active(status, ::Int32) =
+    iszero(KernelAbstractions.@atomic :monotonic status[1])
+
+@inline function _check_candidate!(status, failure::Int32, values...)
+    if !all(isfinite, values)
+        KernelAbstractions.@atomicreplace(:monotonic, status[1], Int32(0) => failure)
+    end
+    return nothing
+end
+
 function _validate_projection_values!(backend::CUDA.CUDACore.CUDABackend,
         lanes::Integer)
     lanes == VALIDATION_WORKGROUP_SIZE ||

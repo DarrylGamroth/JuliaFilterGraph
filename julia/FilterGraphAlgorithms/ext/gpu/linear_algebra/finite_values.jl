@@ -84,3 +84,9 @@ struct _FiniteInput end
 # Recorded only after cold Graph preparation proves the exact input unchanged
 # and finite while status is zero. A failed frame already skips the old check.
 (::_FiniteInput)(status, values, failure; ndrange) = nothing
+
+# With ordered validation and adoption, a qualified backend can check each
+# candidate as it is produced.
+_candidate_failure_code(status, failure, arrays...) = nothing
+@inline _candidate_active(status, ::Nothing) = iszero(status[1])
+@inline _check_candidate!(status, ::Nothing, values...) = nothing

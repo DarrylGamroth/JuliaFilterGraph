@@ -183,6 +183,34 @@ function run_gpi2_vector_capture_tests(device, to_device, device_zeros, synchron
             @test all(a -> all(iszero, Array(a)), scratch)
             @test step!(case,(zeros(Float32,n),)) === nothing
             @test map(pointer,retained) == addresses
+            if shape
+                requested = only(case.inputs)
+                current = case.outputs[2]
+                in_place = prepare_capture(CompleteTransition(), device, prepared,
+                    (requested, current), case.inputs, case.status, Int32(1))
+                launch_in_place! = record(in_place)
+                bad[1], bad[2] = NaN32, floatmax(Float32)
+                copyto!(requested, bad)
+                fill!(current, 71.0f0)
+                fill!(case.status, Int32(0))
+                launch_in_place!()
+                synchronize()
+                @test complete!(in_place, only(Array(case.status))) ===
+                      VectorLinearCombinationNonFiniteInput
+                @test bits((requested,)) == (reinterpret(UInt32, bad),)
+                @test Array(current) == fill(71.0f0, physical)
+
+                sample = fill(-0.0f0, n)
+                output = zeros(Float32, n)
+                offset_readback = zeros(Float32, physical)
+                @test process!(output, offset_readback, prepared, sample) === nothing
+                copyto!(requested, sample)
+                fill!(case.status, Int32(0))
+                launch_in_place!()
+                synchronize()
+                @test complete!(in_place, only(Array(case.status))) === nothing
+                @test bits((requested, current)) == bits((output, offset_readback))
+            end
             @test_throws (shape ? DimensionMismatch : ArgumentError) prepare_capture(CompleteTransition(),device,prepared,
                 (case.outputs[1],case.outputs[1]),case.inputs,case.status,Int32(1))
             # Adopting a host replacement after capture cannot mutate the retained

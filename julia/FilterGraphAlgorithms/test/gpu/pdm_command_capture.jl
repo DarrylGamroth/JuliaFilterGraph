@@ -255,7 +255,7 @@ end
             native_graph, executable = record_step(case)
             reference_graph, reference = record_step(staged, CUDAX._PdmStages())
             @test native_graph_node_count(native_graph) ==
-                  (extent <= 512 ? 1 : 4)
+                  (extent <= 512 ? 1 : 3)
             @test native_graph_node_count(reference_graph) == 4
             storage = map(field -> getfield(case.adapter, field), PDM_CAPTURE_ARRAYS)
             addresses = map(pointer, storage)
@@ -319,13 +319,12 @@ end
     end
 end
 
-@testset "CUDA bounded PDM rejects before any state commitment" begin
-    extent = 257
+@testset "CUDA PDM rejects before any state commitment" begin
     bound = floatmax(Float32)
-    lower, upper, initial = fill(-0.8f0, extent), fill(0.8f0, extent), zeros(Float32, extent)
-    lower[1] = upper[1] = initial[1] = -bound
-    lower[end] = upper[end] = initial[end] = -bound
-    for slew in (:none, :independent)
+    for extent in (257, 513), slew in (:none, :independent)
+        lower, upper, initial = fill(-0.8f0, extent), fill(0.8f0, extent), zeros(Float32, extent)
+        lower[1] = upper[1] = initial[1] = -bound
+        lower[end] = upper[end] = initial[end] = -bound
         cpu = prepare_algorithm(PdmCommandF32, PdmCommandF32Configuration(
             actuator_count=extent, command_limits=(lower, upper),
             slew_limit=slew === :none ? nothing : 0.05f0,
@@ -346,7 +345,14 @@ end
             @test process!(demanded, feedback, cpu, sample) === failure
             @test replay!(case, executable, sample) === failure
             @test replay!(staged, reference, sample) === failure
-            assert_staged_state(case, staged)
+            if extent > 512 && failure === PdmCommandNonFiniteOutput
+                # Rejected outputs are scratch. The producing warp can stop
+                # once another warp has reported the same failure.
+                @test Array(case.adapter.committed_current) == Array(staged.adapter.committed_current)
+                @test Array(case.status) == Array(staged.status)
+            else
+                assert_staged_state(case, staged)
+            end
             assert_workspace(case, cpu)
         end
     end
