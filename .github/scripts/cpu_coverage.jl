@@ -27,6 +27,7 @@ const TEST_FILES = (
         "shack_hartmann_readout_reconstruction.jl",
         "leaky_integrator_properties.jl",
         "lowpass_design.jl",
+        "modal_lqg_prediction.jl",
         "pixel_validity.jl",
         "chopped_image_difference.jl",
         "scc_reconstructor_preparation.jl",
