@@ -107,13 +107,13 @@ end
     end
 end
 
-function calibrated_ordered_graph(columns, coefficient; public_pixels=false)
+function calibrated_ordered_graph(columns, coefficient; public_pixels=false, filtered=false)
     shape = (2, 2columns)
     matrix = zeros(Float32, 4columns)
     matrix[1] = coefficient
     outputs = ["reconstruct:reconstructed", "measure:mean-pupil-intensity"]
     public_pixels && push!(outputs, "measure:reconstruction-pixels")
-    return prepare_graph((
+    description = (
         nodes=[
             (name="calibrate", label="pixel-calibration-u16-f32",
                 config=(image_size=shape, initial_flat=fill(Float32(0x1p102), prod(shape)),
@@ -131,7 +131,20 @@ function calibrated_ordered_graph(columns, coefficient; public_pixels=false)
                "measure:reconstruction-pixels" => "reconstruct:reconstruction-pixels"],
         inputs=["calibrate:raw"],
         outputs,
-    ); algorithms=(PixelCalibrationU16F32, PyramidPupilImageF32, PyramidPupilReconstructorF32))
+    )
+    if filtered
+        # A speculative result from the overflowing mean would pollute the
+        # next accepted output via the nonzero delay coefficient.
+        schema = "org.example.ao.pupil-reconstruction/1"
+        push!(description.nodes, (name="filter", label="biquad-cascade-f32",
+            config=(extent=1, section_count=1, per_mode=false,
+                initial_coefficients=Float32[1, 0.25, 0, 0, 0],
+                input_schema=schema, output_schema=schema)))
+        push!(description.links, "reconstruct:reconstructed" => "filter:input")
+        push!(outputs, "filter:output")
+    end
+    return prepare_graph(description; algorithms=(PixelCalibrationU16F32,
+        PyramidPupilImageF32, PyramidPupilReconstructorF32, BiquadCascadeF32))
 end
 
 function has_dependency_fork(graph)
@@ -146,14 +159,15 @@ function has_dependency_fork(graph)
     end
 end
 
-@testset "bounded ordered pupil reconstruction with coefficient $coefficient" for coefficient in (0.25f0, 3.0f38)
+@testset "ordered pupil reconstruction ($coefficient, filtered=$filtered)" for
+        (coefficient, filtered) in ((0.25f0, false), (0.25f0, true), (3.0f38, false))
     FGCUDAX = Base.get_extension(FG, :FilterGraphsCUDAExt)
     bounded = coefficient == 0.25f0
     columns = 2049
-    cpu = calibrated_ordered_graph(columns, coefficient)
-    gpu = prepare_captured_graph(calibrated_ordered_graph(columns, coefficient), CUDA.device())
+    cpu = calibrated_ordered_graph(columns, coefficient; filtered)
+    gpu = prepare_captured_graph(calibrated_ordered_graph(columns, coefficient; filtered), CUDA.device())
     public_gpu = prepare_captured_graph(
-        calibrated_ordered_graph(columns, coefficient; public_pixels=true), CUDA.device(),
+        calibrated_ordered_graph(columns, coefficient; filtered, public_pixels=true), CUDA.device(),
     )
     @test gpu.nodes[2].adapter.validate! isa CUDAX._BoundedPupil
     @test (gpu.nodes[3].adapter.validate_output! isa CUDAX._BoundedOutput) == bounded
