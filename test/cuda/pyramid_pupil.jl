@@ -10,6 +10,7 @@ include(joinpath(ALGORITHM_TESTS, "pyramid_pupil_capture.jl"))
 include(joinpath(ALGORITHM_TESTS, "pupil_layout_capture.jl"))
 include(joinpath(ALGORITHM_TESTS, "pupil_fusion_capture.jl"))
 include(joinpath(ALGORITHM_TESTS, "pupil_frame_status_capture.jl"))
+include(joinpath(ALGORITHM_TESTS, "pyramid_gain_capture.jl"))
 
 function cuda_used_memory()
     bytes = CUDA.used_memory()

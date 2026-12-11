@@ -19,11 +19,13 @@ end
 _PupilMean{Fused}(kernel!::K, mapping::M, ordered_pixels::O=nothing) where {Fused,K,M,O} =
     _PupilMean{Fused,K,M,O}(kernel!, mapping, ordered_pixels)
 
+_pupil_mean_adopts_gain(::_PupilMean{true}) = true
+
 function (mean::_PupilMean{false})(mean_output, candidate_gain, frame_status, image, indices,
-        mean_scale, input_failure, mean_failure, gain_failure; ndrange)
+        mean_scale, input_failure, mean_failure, gain_failure, gain_buffers=nothing; ndrange)
     mean.kernel!(mean_output, candidate_gain, frame_status, image, indices, mean_scale,
         input_failure, mean_failure, gain_failure, mean.mapping,
-        nothing, nothing, nothing, Int32(0), nothing, Val(false); ndrange)
+        nothing, nothing, nothing, Int32(0), nothing, Val(false), gain_buffers; ndrange)
     return nothing
 end
 
@@ -78,7 +80,7 @@ end
         mean_output, candidate_gain, frame_status, image, indices, mean_scale,
         input_failure, mean_failure, gain_failure, mapping,
         pixels, selected_indices, previous_gain, output_failure,
-        ordered_pixels, start_frame::Val{StartFrame},
+        ordered_pixels, start_frame::Val{StartFrame}, gain_buffers=nothing,
 ) where {StartFrame}
     lane = Int(@index(Local, Linear))
     frame_valid = StartFrame || @inbounds(iszero(frame_status[1]))
@@ -107,7 +109,7 @@ end
             end
             _pupil_mean_result!(mean_output, candidate_gain, frame_status, image,
                 indices, mean_scale, sum, sumabs, failure,
-                input_failure, mean_failure, gain_failure)
+                input_failure, mean_failure, gain_failure, gain_buffers)
         end
     end
     if pixels !== nothing

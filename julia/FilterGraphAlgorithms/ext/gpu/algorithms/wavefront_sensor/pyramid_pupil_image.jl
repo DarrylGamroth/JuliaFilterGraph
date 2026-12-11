@@ -60,7 +60,8 @@ end
 end
 
 @inline function _pupil_mean_result!(mean_output, candidate_gain, frame_status,
-        image, indices, mean_scale, sum, sumabs, rescan, input_failure, mean_failure, gain_failure)
+        image, indices, mean_scale, sum, sumabs, rescan, input_failure, mean_failure, gain_failure,
+        gain_buffers=nothing)
     @inbounds begin
         # On exceptional frames, establish the CPU's first rejection in
         # pupil-major, row-then-column order. A later NaN must not replace
@@ -97,6 +98,13 @@ end
         if iszero(failure)
             mean_output[1] = mean
             candidate_gain[1] = gain
+            if gain_buffers !== nothing
+                # When the bound excludes pixel failure, preserve this
+                # exposure's gain before committing the next one. The
+                # subsequent pixel launch reads only the snapshot.
+                gain_buffers.current[1] = gain_buffers.committed[1]
+                gain_buffers.committed[1] = gain
+            end
         else
             frame_status[1] = failure
         end
@@ -106,7 +114,7 @@ end
 
 @kernel function _pyramid_pupil_mean!(
         mean_output, candidate_gain, frame_status, image, indices, mean_scale,
-        input_failure, mean_failure, gain_failure
+        input_failure, mean_failure, gain_failure, gain_buffers=nothing
 )
     lane = @index(Local, Linear)
     sums = @localmem Float32 (PYRAMID_PUPIL_LANES,)
@@ -127,7 +135,7 @@ end
     if frame_valid && lane == 1
         @inbounds _pupil_mean_result!(mean_output, candidate_gain, frame_status,
             image, indices, mean_scale, sums[1], magnitudes[1], failures[1],
-            input_failure, mean_failure, gain_failure)
+            input_failure, mean_failure, gain_failure, gain_buffers)
     end
 end
 
@@ -320,22 +328,26 @@ preflight(::PyramidPupilImage) = nothing
 enqueue!(captured::PyramidPupilImage) = _enqueue_pupil_image!(captured.mean!, captured)
 
 function _enqueue_pupil_image!(mean!, captured)
+    snapshot = _pupil_gain_snapshot(captured.validate!)
+    gain_buffers = snapshot === nothing ? nothing : (; committed=captured.previous_gain, current=snapshot)
     mean!(
         captured.mean_output, captured.candidate_gain, captured.frame_status,
         captured.image, captured.pupil_indices, captured.mean_scale,
-        captured.input_failure, captured.mean_failure, captured.gain_failure;
+        captured.input_failure, captured.mean_failure, captured.gain_failure, gain_buffers;
         ndrange = PYRAMID_PUPIL_LANES
     )
     captured.pixels!(
         _pupil_pixel_storage(captured.output), captured.frame_status, captured.image,
-        captured.selected_indices, captured.previous_gain;
+        captured.selected_indices, snapshot === nothing ? captured.previous_gain : snapshot;
         ndrange = length(captured.output)
     )
-    captured.validate!(
-        captured.previous_gain, captured.candidate_gain, captured.frame_status,
-        _pupil_pixel_storage(captured.output), captured.output_failure;
-        ndrange = VALIDATION_WORKGROUP_SIZE
-    )
+    if snapshot === nothing
+        captured.validate!(
+            captured.previous_gain, captured.candidate_gain, captured.frame_status,
+            _pupil_pixel_storage(captured.output), captured.output_failure;
+            ndrange = VALIDATION_WORKGROUP_SIZE
+        )
+    end
     return nothing
 end
 
@@ -395,16 +407,14 @@ function _pupil_bound(bounds::_PixelBounds, mean_scale::Float32, initial_gain::F
     return _FiniteBound(magnitude)
 end
 
-struct _BoundedPupil{K}
-    finalize!::K
+struct _BoundedPupil{G}
+    snapshot::G
     bound::_FiniteBound
 end
 
-function (validation::_BoundedPupil)(
-        previous_gain, candidate_gain, status, pixels, failure; ndrange)
-    validation.finalize!(previous_gain, candidate_gain, status; ndrange=1)
-    return nothing
-end
+_pupil_gain_snapshot(validation) = nothing
+_pupil_gain_snapshot(validation::_BoundedPupil) = validation.snapshot
+_pupil_mean_adopts_gain(mean) = false
 
 _capture_output_bound(c::PyramidPupilImage, ::Val{1}) =
     _pupil_output_bound(c.validate!)
@@ -419,8 +429,8 @@ function _prepare_bounded_validation(c::PyramidPupilImage,
     initial_gain = only(Array(c.previous_gain))
     bound = _pupil_bound(only(inputs), c.mean_scale, initial_gain)
     isnothing(bound) && return c
-    backend = KernelAbstractions.get_backend(c.previous_gain)
-    validation = _BoundedPupil(_adopt_pyramid_readout_gain!(backend, 1), bound)
+    snapshot = _pupil_mean_adopts_gain(c.mean!) ? nothing : similar(c.previous_gain)
+    validation = _BoundedPupil(snapshot, bound)
     return PyramidPupilImage(
         c.mean!, c.pixels!, validation, c.reset!, c.output, c.mean_output,
         c.frame_status, c.image, c.pupil_indices, c.selected_indices,
