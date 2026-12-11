@@ -107,13 +107,13 @@ end
     end
 end
 
-function calibrated_ordered_graph(columns; public_pixels=false)
+function calibrated_ordered_graph(columns, coefficient; public_pixels=false)
     shape = (2, 2columns)
     matrix = zeros(Float32, 4columns)
-    matrix[1] = 3.0f38
+    matrix[1] = coefficient
     outputs = ["reconstruct:reconstructed", "measure:mean-pupil-intensity"]
     public_pixels && push!(outputs, "measure:reconstruction-pixels")
-    graph = prepare_graph((
+    return prepare_graph((
         nodes=[
             (name="calibrate", label="pixel-calibration-u16-f32",
                 config=(image_size=shape, initial_flat=fill(Float32(0x1p102), prod(shape)),
@@ -121,7 +121,7 @@ function calibrated_ordered_graph(columns; public_pixels=false)
             (name="measure", label="pyramid-pupil-image-f32",
                 config=(image_size=shape, pupil_size=(1, columns),
                     pupil_origins=[[0, 0], [1, 0], [0, columns], [1, columns]],
-                    pupil_mask=nothing)),
+                    pupil_mask=nothing, ordered_sum=true)),
             (name="reconstruct", label="pwfs-pupil-reconstructor-f32",
                 config=(reconstructed_count=1, selected_pixel_count=columns,
                     initial_reconstructor=matrix,
@@ -132,9 +132,6 @@ function calibrated_ordered_graph(columns; public_pixels=false)
         inputs=["calibrate:raw"],
         outputs,
     ); algorithms=(PixelCalibrationU16F32, PyramidPupilImageF32, PyramidPupilReconstructorF32))
-    prepared = graph.nodes[2].prepared
-    prepared.plan = FGA.PyramidPixelImagePlan(prepared.plan, true)
-    return graph
 end
 
 function has_dependency_fork(graph)
@@ -149,18 +146,20 @@ function has_dependency_fork(graph)
     end
 end
 
-@testset "bounded ordered pupil overlaps private reconstruction with ordered rejection" begin
+@testset "bounded ordered pupil reconstruction with coefficient $coefficient" for coefficient in (0.25f0, 3.0f38)
     FGCUDAX = Base.get_extension(FG, :FilterGraphsCUDAExt)
+    bounded = coefficient == 0.25f0
     columns = 2049
-    cpu = calibrated_ordered_graph(columns)
-    gpu = prepare_captured_graph(calibrated_ordered_graph(columns), CUDA.device())
+    cpu = calibrated_ordered_graph(columns, coefficient)
+    gpu = prepare_captured_graph(calibrated_ordered_graph(columns, coefficient), CUDA.device())
     public_gpu = prepare_captured_graph(
-        calibrated_ordered_graph(columns; public_pixels=true), CUDA.device(),
+        calibrated_ordered_graph(columns, coefficient; public_pixels=true), CUDA.device(),
     )
     @test gpu.nodes[2].adapter.validate! isa CUDAX._BoundedPupil
+    @test (gpu.nodes[3].adapter.validate_output! isa CUDAX._BoundedOutput) == bounded
     if FGCUDAX._CUDA_CAN_CAPTURE_DEPENDENCIES && CUDA.driver_version() >= v"12.3" &&
             !iszero(CUDA.attribute(CUDA.device(), CUDA.CUDACore.CU_DEVICE_ATTRIBUTE_CONCURRENT_KERNELS))
-        @test has_dependency_fork(gpu.executable.graph)
+        @test has_dependency_fork(gpu.executable.graph) == bounded
         @test !has_dependency_fork(public_gpu.executable.graph)
     end
 
@@ -169,8 +168,9 @@ end
     frames[3][1] = UInt16(2)
     destination(graph) = map(format -> fill(71f0, format.shape), graph.output_formats)
     expected, actual, exposed = destination(cpu), destination(gpu), destination(public_gpu)
+    projection_failure = bounded ? nothing : DenseReconstructionNonFiniteOutput
     for (raw, failure) in zip(frames,
-            (nothing, PyramidPixelImageNonFiniteMean, DenseReconstructionNonFiniteOutput, nothing))
+            (nothing, PyramidPixelImageNonFiniteMean, projection_failure, nothing))
         input = (; raw)
         result = FG.process!(expected, cpu, input)
         @test FG.process!(actual, gpu, input) === result
