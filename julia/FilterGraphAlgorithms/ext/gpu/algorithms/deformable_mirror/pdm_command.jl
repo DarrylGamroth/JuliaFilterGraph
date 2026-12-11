@@ -23,10 +23,11 @@ import FilterGraphAlgorithms:
         lower_limits,
         upper_limits,
         slew_limits,
-        slew
+        slew,
+        failure
 )
     index = @index(Global, Linear)
-    if index <= length(demanded) && @inbounds(iszero(frame_status[1]))
+    if index <= length(demanded) && _candidate_active(frame_status, failure)
         @inbounds begin
             safe_target = clamp(
                 requested[index],
@@ -37,8 +38,10 @@ import FilterGraphAlgorithms:
                 slew_limits[index])
             candidate_current[index] = current
             value = clamp(current, lower_limits[index], upper_limits[index])
+            feedback = requested[index] - value
             demanded[index] = value
-            constraint_feedback[index] = requested[index] - value
+            constraint_feedback[index] = feedback
+            _check_candidate!(frame_status, failure, value, feedback, current)
         end
     end
 end
@@ -115,7 +118,11 @@ end
     end
 end
 
-struct _PdmStages end
+struct _PdmStages
+    fuse_validation::Bool
+end
+
+_PdmStages() = _PdmStages(false)
 
 _prepare_pdm_execution(device, backend, demanded, feedback, requested) = _PdmStages()
 
@@ -258,13 +265,18 @@ preflight(::PdmCommand) = nothing
 
 enqueue!(captured::PdmCommand) = _enqueue_pdm!(captured, captured.execution)
 
-function _enqueue_pdm!(captured::PdmCommand, ::_PdmStages)
+function _enqueue_pdm!(captured::PdmCommand, execution::_PdmStages)
     captured.validate_input!(
         captured.frame_status,
         captured.requested,
         captured.input_failure;
         ndrange = VALIDATION_WORKGROUP_SIZE
     )
+    failure = execution.fuse_validation ? _candidate_failure_code(
+        captured.frame_status, captured.output_failure, captured.demanded,
+        captured.constraint_feedback, captured.candidate_current, captured.committed_current,
+        captured.requested, captured.lower_limits, captured.upper_limits, captured.slew_limits
+    ) : nothing
     captured.candidate!(
         captured.demanded,
         captured.constraint_feedback,
@@ -275,17 +287,20 @@ function _enqueue_pdm!(captured::PdmCommand, ::_PdmStages)
         captured.lower_limits,
         captured.upper_limits,
         captured.slew_limits,
-        captured.slew;
+        captured.slew,
+        failure;
         ndrange = length(captured.demanded)
     )
-    captured.validate_output!(
-        captured.frame_status,
-        captured.demanded,
-        captured.constraint_feedback,
-        captured.candidate_current,
-        captured.output_failure;
-        ndrange = VALIDATION_WORKGROUP_SIZE
-    )
+    if failure === nothing
+        captured.validate_output!(
+            captured.frame_status,
+            captured.demanded,
+            captured.constraint_feedback,
+            captured.candidate_current,
+            captured.output_failure;
+            ndrange = VALIDATION_WORKGROUP_SIZE
+        )
+    end
     captured.adopt!(
         captured.committed_current,
         captured.candidate_current,

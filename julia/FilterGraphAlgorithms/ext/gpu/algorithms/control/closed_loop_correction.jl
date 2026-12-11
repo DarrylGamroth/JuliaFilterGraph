@@ -63,17 +63,9 @@ _prepare_mode_expansion(::FilterGraphAlgorithms.IdentityProjection, device, matr
 _prepare_mode_expansion(::FilterGraphAlgorithms.SelectionProjection, device, matrix) =
     ModeExpansion(Val(:selection))
 
-# Ordered validation workgroups preserve input-before-feedback-before-output
-# rejection. Projection storage is speculative and never becomes committed state
-# until this Node's output workgroup has validated every candidate.
-@kernel unsafe_indices=true function _closed_loop_feedback!(
-        candidate_state, realized, frame_status, committed_state, committed_output,
-        has_output, feedback, anti_windup_gain, closed_buffer, no_hidden_modes, feedback_failure, vote
-)
-    lane = Int(@index(Local, Linear))
-    valid = @inbounds iszero(frame_status[1])
-    previous = @inbounds !iszero(has_output[1])
-    closed = @inbounds closed_buffer[1]
+@inline function _closed_loop_feedback_values!(
+        candidate_state, realized, committed_state, committed_output,
+        feedback, anti_windup_gain, no_hidden_modes, lane, valid, previous, closed)
     failure = false
     index = lane
     while valid && index <= length(candidate_state)
@@ -96,6 +88,22 @@ _prepare_mode_expansion(::FilterGraphAlgorithms.SelectionProjection, device, mat
         end
         index += VALIDATION_WORKGROUP_SIZE
     end
+    return failure
+end
+
+# Ordered validation workgroups preserve input-before-feedback-before-output
+# rejection. Projection storage is speculative and never becomes committed state
+# until this Node's output workgroup has validated every candidate.
+@kernel unsafe_indices=true function _closed_loop_feedback!(
+        candidate_state, realized, frame_status, committed_state, committed_output,
+        has_output, feedback, anti_windup_gain, closed_buffer, no_hidden_modes, feedback_failure, vote
+)
+    lane = Int(@index(Local, Linear))
+    valid = @inbounds iszero(frame_status[1])
+    previous = @inbounds !iszero(has_output[1])
+    closed = @inbounds closed_buffer[1]
+    failure = _closed_loop_feedback_values!(candidate_state, realized, committed_state,
+        committed_output, feedback, anti_windup_gain, no_hidden_modes, lane, valid, previous, closed)
     # Preparation launches exactly one full 256-lane block. Every lane must
     # reach the collective, including those outside the vector extent.
     failed = vote(failure)
@@ -108,12 +116,22 @@ end
         correction, controller_state, candidate_output, candidate_state, frame_status,
         hidden_in_state, expansion, hidden_modes, committed_state, committed_output, has_output,
         residual_error, gain, pole, hidden_gain, closed_buffer,
-        output_failure, vote
+        output_failure, vote, feedback
 )
     lane = Int(@index(Local, Linear))
     valid = @inbounds iszero(frame_status[1])
     previous = @inbounds !iszero(has_output[1])
     closed = @inbounds closed_buffer[1]
+    if feedback !== nothing
+        failure = _closed_loop_feedback_values!(candidate_state, feedback.realized, committed_state,
+            committed_output, feedback.input, feedback.gain, true, lane, valid, previous, closed)
+        failed = vote(failure)
+        if valid && lane == 1 && failed
+            @inbounds frame_status[1] = feedback.failure
+        end
+        # All lanes must agree before staging or committing any output.
+        valid = valid && !failed
+    end
     failure = false
     index = lane
     while valid && index <= length(candidate_state)
@@ -284,15 +302,20 @@ end
 preflight(::ClosedLoopCorrection) = nothing
 captured_closed_buffer(captured::ClosedLoopCorrection) = captured.closed_buffer
 
+_closed_loop_feedback_arguments(captured, vote) = nothing
+
 function enqueue!(captured::ClosedLoopCorrection)
     v, k = captured.vectors, captured.kernels
     k.validate!(captured.frame_status, v.residual_error, captured.failures.input;
         ndrange = VALIDATION_WORKGROUP_SIZE)
-    k.feedback!(v.candidate_state, v.realized, captured.frame_status,
-        v.committed_state, v.committed_output, captured.has_output,
-        v.constraint_feedback, captured.anti_windup_gain, captured.closed_buffer, isempty(v.hidden_modes),
-        captured.failures.feedback, k.vote;
-        ndrange = VALIDATION_WORKGROUP_SIZE)
+    feedback = _closed_loop_feedback_arguments(captured, k.vote)
+    if feedback === nothing
+        k.feedback!(v.candidate_state, v.realized, captured.frame_status,
+            v.committed_state, v.committed_output, captured.has_output,
+            v.constraint_feedback, captured.anti_windup_gain, captured.closed_buffer, isempty(v.hidden_modes),
+            captured.failures.feedback, k.vote;
+            ndrange = VALIDATION_WORKGROUP_SIZE)
+    end
     # Record both projections for every replay. They only write scratch, and
     # the output kernel applies the result only while the loop is closed.
     _enqueue_projection!(captured.projections.shape_to_hidden, v.hidden_modes,
@@ -303,7 +326,7 @@ function enqueue!(captured::ClosedLoopCorrection)
         v.candidate_state, captured.frame_status, v.hidden_in_state,
         _expansion_values(captured.projections.hidden_to_shape), v.hidden_modes, v.committed_state, v.committed_output, captured.has_output,
         v.residual_error, captured.gain, captured.pole,
-        captured.hidden_mode_gain, captured.closed_buffer, captured.failures.output, k.vote;
+        captured.hidden_mode_gain, captured.closed_buffer, captured.failures.output, k.vote, feedback;
         ndrange = VALIDATION_WORKGROUP_SIZE)
     return nothing
 end

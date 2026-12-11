@@ -3,7 +3,7 @@ import FilterGraphAlgorithms: VdmShapeOffsetF32, VdmShapeOffsetPlan
 # Shape offset rejects the earliest coordinate, checking its input before its
 # addition. This differs from VectorOffset's complete input scan before sums.
 @kernel function _vdm_shape_offset_candidate!(candidate, requested, active_offset,
-        status, input_failure, output_failure)
+        status, input_failure, output_failure, publication)
     lane = @index(Local, Linear)
     failures = @localmem Int32 (VALIDATION_WORKGROUP_SIZE,)
     @uniform valid = @inbounds iszero(status[1])
@@ -31,8 +31,22 @@ import FilterGraphAlgorithms: VdmShapeOffsetF32, VdmShapeOffsetPlan
         end
         @synchronize
     end
-    if valid && lane == 1 && @inbounds(failures[1] != typemax(Int32))
-        @inbounds status[1] = isodd(failures[1]) ? input_failure : output_failure
+    earliest = @inbounds failures[1]
+    if valid && earliest != typemax(Int32)
+        lane == 1 && @inbounds(status[1] = isodd(earliest) ? input_failure : output_failure)
+    elseif valid && publication !== nothing
+        # The reduction joined all readers of requested, including exact
+        # in-place bindings, before any lane publishes to output.
+        index = Int(lane)
+        while index <= length(publication.output)
+            @inbounds publication.output[index] = candidate[index]
+            index += VALIDATION_WORKGROUP_SIZE
+        end
+        index = Int(lane)
+        while index <= length(publication.current)
+            @inbounds publication.current[index] = publication.offset[index]
+            index += VALIDATION_WORKGROUP_SIZE
+        end
     end
 end
 
@@ -72,8 +86,13 @@ function _prepare_capture(::CompleteTransition, device,
     _require_capture_workgroup(device, VALIDATION_WORKGROUP_SIZE;
         shared_memory=VALIDATION_WORKGROUP_SIZE * sizeof(Int32))
     backend = KernelAbstractions.get_backend(requested)
+    # Keep parallel publication for larger vectors and unqualified backends.
+    publish! = _supports_validation_reuse(backend) &&
+        max(length(output), length(current)) <= 16 * VALIDATION_WORKGROUP_SIZE &&
+        !any(array -> _capture_arrays_overlap(frame_status, array), (output, current, requested)) ?
+        nothing : _publish_vector_combination!(backend, PROJECTION_WORKGROUP_SIZE)
     return VdmShapeOffset(_vdm_shape_offset_candidate!(backend, VALIDATION_WORKGROUP_SIZE),
-        _publish_vector_combination!(backend, PROJECTION_WORKGROUP_SIZE), output, current, requested,
+        publish!, output, current, requested,
         _capture_array(device, prepared.plan.active_offset), _capture_array(device, prepared.plan.shape_offset),
         _capture_array(device, zeros(Float32, length(output))), frame_status,
         _failure_code(node_index, VectorLinearCombinationNonFiniteInput),
@@ -82,10 +101,14 @@ end
 
 preflight(::VdmShapeOffset) = nothing
 function enqueue!(c::VdmShapeOffset)
+    publication = c.publish! === nothing ?
+        (; c.output, current=c.current_offset, offset=c.shape_offset) : nothing
     c.candidate!(c.candidate_output, c.requested, c.active_offset, c.frame_status,
-        c.input_failure, c.output_failure; ndrange=VALIDATION_WORKGROUP_SIZE)
-    c.publish!(c.output, c.candidate_output, c.current_offset, c.shape_offset, c.frame_status;
-        ndrange=max(length(c.output), length(c.current_offset)))
+        c.input_failure, c.output_failure, publication; ndrange=VALIDATION_WORKGROUP_SIZE)
+    if c.publish! !== nothing
+        c.publish!(c.output, c.candidate_output, c.current_offset, c.shape_offset, c.frame_status;
+            ndrange=max(length(c.output), length(c.current_offset)))
+    end
     return nothing
 end
 function complete!(c::VdmShapeOffset, status::Int32)
