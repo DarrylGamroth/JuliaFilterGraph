@@ -6,12 +6,13 @@ const FGA = FilterGraphAlgorithms
 const FG = FilterGraphs
 const CUDAX = Base.get_extension(FGA, :FilterGraphAlgorithmsCUDAExt)
 
-function pupil_graph(rows; ordered)
+function pupil_graph(rows; ordered=false, parallel_sum=false, minimum_mean_pupil_intensity=nothing,
+        pupil_mask=nothing)
     description = (
         nodes=[(name="pupil", label="pyramid-pupil-image-f32",
-            config=(image_size=(4rows, 1), pupil_size=(rows, 1),
+            config=(; image_size=(4rows, 1), pupil_size=(rows, 1),
                     pupil_origins=[[0, 0], [rows, 0], [2rows, 0], [3rows, 0]],
-                    pupil_mask=nothing, ordered_sum=ordered))],
+                    pupil_mask, ordered_sum=ordered, parallel_sum, minimum_mean_pupil_intensity))],
         links=Pair{String,String}[],
         inputs=["pupil:image"],
         outputs=["pupil:reconstruction-pixels", "pupil:mean-pupil-intensity"],
@@ -107,7 +108,65 @@ end
     end
 end
 
-function calibrated_ordered_graph(columns, coefficient; public_pixels=false, filtered=false)
+@testset "CUDA parallel pupil mean matches the CPU tree and ordered validation" begin
+    rows = 131
+    pupil_mask = [row in (2, rows) for row in 1:rows]
+    cpu = pupil_graph(rows; parallel_sum=true, pupil_mask)
+    gpu = prepare_captured_graph(pupil_graph(rows; parallel_sum=true, pupil_mask), CUDA.device())
+    adapter = only(gpu.nodes).adapter
+    expected, actual = outputs(count(pupil_mask)), outputs(count(pupil_mask))
+    @test adapter.mean! isa CUDAX._ParallelPupilMean
+    image = zeros(Float32, 4rows, 1)
+    for large in (Float32(0x1p80), floatmax(Float32))
+        image[1] = large
+        image[257] = 1f0
+        image[129] = -large
+        image[2] = 21f0
+        reference = FG.process!(expected, cpu, (; image))
+        @test all(values(reference))
+        @test FG.process!(actual, gpu, (; image)) === reference
+        @test isequal(actual, expected)
+        @test only(actual.var"mean-pupil-intensity") === Float32(21.0 / (4rows))
+        @test only(Array(adapter.previous_gain)) === inv(only(actual.var"mean-pupil-intensity"))
+    end
+    image[3] = NaN32
+    for (second, failure) in ((21f0, PyramidPixelImageNonFiniteInput),
+            (floatmax(Float32), PyramidPixelImageNonFiniteMean))
+        image[2] = second
+        @test FG.process!(expected, cpu, (; image)) === failure
+        @test FG.process!(actual, gpu, (; image)) === failure
+        @test isequal(actual, expected)
+        @test only(actual.var"mean-pupil-intensity") === Float32(21.0 / (4rows))
+    end
+end
+
+@testset "CUDA low-flux rejection ($rows rows, ordered=$ordered, parallel=$parallel_sum)" for
+        (rows, ordered, parallel_sum) in ((8, false, false), (128, false, false),
+            (1025, false, false), (8, true, false), (8, false, true))
+    config = (; ordered, parallel_sum, minimum_mean_pupil_intensity=1f0)
+    cpu = pupil_graph(rows; config...)
+    gpu = prepare_captured_graph(pupil_graph(rows; config...), CUDA.device())
+    adapter = only(gpu.nodes).adapter
+    expected, actual = outputs(rows), outputs(rows)
+    for (level, failure, mean, gain, pixels) in (
+            (2f0, nothing, 2f0, 0.5f0, 0f0),
+            (1f0, PyramidPixelImageInsufficientFlux, 2f0, 0.5f0, 0f0),
+            (nextfloat(0f0), PyramidPixelImageInsufficientFlux, 2f0, 0.5f0, 0f0),
+            (NaN32, PyramidPixelImageNonFiniteInput, 2f0, 0.5f0, 0f0),
+            (4f0, nothing, 4f0, 0.25f0, 2f0))
+        input = (image=fill(level, 4rows, 1),)
+        reference = FG.process!(expected, cpu, input)
+        @test isnothing(failure) ? all(values(reference)) : reference === failure
+        @test FG.process!(actual, gpu, input) === reference
+        @test isequal(actual, expected)
+        @test only(actual.var"mean-pupil-intensity") === mean
+        @test only(Array(adapter.previous_gain)) === gain
+        @test all(==(pixels), actual.var"reconstruction-pixels")
+    end
+end
+
+function calibrated_ordered_graph(columns, coefficient; public_pixels=false, filtered=false,
+        parallel_sum=false, minimum_mean_pupil_intensity=nothing)
     shape = (2, 2columns)
     matrix = zeros(Float32, 4columns)
     matrix[1] = coefficient
@@ -119,9 +178,10 @@ function calibrated_ordered_graph(columns, coefficient; public_pixels=false, fil
                 config=(image_size=shape, initial_flat=fill(Float32(0x1p102), prod(shape)),
                     initial_background=zeros(Float32, prod(shape)))),
             (name="measure", label="pyramid-pupil-image-f32",
-                config=(image_size=shape, pupil_size=(1, columns),
+                config=(; image_size=shape, pupil_size=(1, columns),
                     pupil_origins=[[0, 0], [1, 0], [0, columns], [1, columns]],
-                    pupil_mask=nothing, ordered_sum=true)),
+                    pupil_mask=nothing, ordered_sum=!parallel_sum, parallel_sum,
+                    minimum_mean_pupil_intensity)),
             (name="reconstruct", label="pwfs-pupil-reconstructor-f32",
                 config=(reconstructed_count=1, selected_pixel_count=columns,
                     initial_reconstructor=matrix,
@@ -200,6 +260,32 @@ end
     @test only(Array(gpu.nodes[2].adapter.previous_gain)) === 0f0
     @test all(values(FG.process!(actual, gpu, (raw=frames[1],))))
     @test only(actual.reconstructed) === 0f0
+end
+
+@testset "CUDA parallel pupil graph retains gain and filter state through rejected frames" begin
+    columns = 2049
+    config = (; filtered=true, parallel_sum=true, minimum_mean_pupil_intensity=Float32(0x1p102))
+    cpu = calibrated_ordered_graph(columns, 0.25f0; config...)
+    gpu = prepare_captured_graph(calibrated_ordered_graph(columns, 0.25f0; config...), CUDA.device())
+    adapter = gpu.nodes[2].adapter
+    @test adapter.validate! isa CUDAX._BoundedPupil
+    @test gpu.nodes[3].adapter.validate_output! isa CUDAX._BoundedOutput
+    FGCUDAX = Base.get_extension(FG, :FilterGraphsCUDAExt)
+    if FGCUDAX._CUDA_CAN_CAPTURE_DEPENDENCIES && CUDA.driver_version() >= v"12.3" &&
+            !iszero(CUDA.attribute(CUDA.device(), CUDA.CUDACore.CU_DEVICE_ATTRIBUTE_CONCURRENT_KERNELS))
+        @test has_dependency_fork(gpu.executable.graph)
+    end
+    destination(graph) = map(format -> fill(71f0, format.shape), graph.output_formats)
+    expected, actual = destination(cpu), destination(gpu)
+    for (value, failure) in ((UInt16(2), nothing), (UInt16(1), PyramidPixelImageInsufficientFlux),
+            (typemax(UInt16), PyramidPixelImageNonFiniteMean), (UInt16(4), nothing))
+        input = (raw=fill(value, 2, 2columns),)
+        reference = FG.process!(expected, cpu, input)
+        @test isnothing(failure) ? all(values(reference)) : reference === failure
+        @test FG.process!(actual, gpu, input) === reference
+        @test isequal(actual, expected)
+        @test only(Array(adapter.previous_gain)) === pyramid_normalization_gain(cpu.nodes[2].prepared.workspace)
+    end
 end
 
 end

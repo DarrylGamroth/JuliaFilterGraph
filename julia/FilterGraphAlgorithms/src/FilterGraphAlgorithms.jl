@@ -759,6 +759,7 @@ export PyramidPixelImageNonFiniteInput
 export PyramidPixelImageNonFiniteMean
 export PyramidPixelImageNonFiniteNormalizationGain
 export PyramidPixelImageNonFiniteOutput
+export PyramidPixelImageInsufficientFlux
 export PyramidPixelImagePlan
 export PyramidPupilImageF32
 export PyramidPupilImageF32Configuration

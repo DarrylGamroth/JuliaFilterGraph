@@ -126,3 +126,54 @@ function _pyramid_image_sum(
     end
     return sum, nothing
 end
+
+const _PYRAMID_PARALLEL_SUM_LANES = 256
+
+# Recursively evaluate the same halving tree as CUDA without writable scratch
+# in the plan. A leaf accumulates its strided logical samples in order.
+function _parallel_pyramid_image_sum(image, regions, pupil_pixels, count, limit, lane, stride)
+    if stride < _PYRAMID_PARALLEL_SUM_LANES
+        next_stride = stride << 1
+        lower, lower_valid = _parallel_pyramid_image_sum(
+            image, regions, pupil_pixels, count, limit, lane, next_stride,
+        )
+        upper, upper_valid = _parallel_pyramid_image_sum(
+            image, regions, pupil_pixels, count, limit, lane + stride, next_stride,
+        )
+        return lower + upper, lower_valid & upper_valid
+    end
+    columns = regions.region_size[2]
+    total = 0.0
+    valid = true
+    @inbounds for index in lane:_PYRAMID_PARALLEL_SUM_LANES:(count - 1)
+        pupil, offset = divrem(index, pupil_pixels)
+        row, column = divrem(offset, columns)
+        first_row, first_column = regions.origins[pupil + 1]
+        value = image[first_row + row + 1, first_column + column + 1]
+        total += Float64(value)
+        # The comparison also flags NaN and infinities.
+        valid &= abs(value) < limit
+    end
+    return total, valid
+end
+
+@inline function _pyramid_image_mean(plan::PyramidPixelImagePlan, image::AbstractMatrix{Float32})
+    mean_scale = plan.normalization.mean_scale
+    if !plan.parallel_sum
+        total, failure = _pyramid_image_sum(plan, image)
+        return total * mean_scale, failure
+    end
+    pupil_pixels = pyramid_pupil_pixel_count(plan.normalization)
+    count = PYRAMID_PUPIL_COUNT * pupil_pixels
+    limit = floatmax(Float32) * mean_scale * 0.5f0
+    total, valid = _parallel_pyramid_image_sum(
+        image, plan.pupil_regions, pupil_pixels, count, limit, 0, 1,
+    )
+    if !valid
+        # Retain ordered failure precedence. A successful scan leaves the tree
+        # result authoritative, even if Float32 cancellation lost information.
+        _, failure = _serial_pyramid_image_sum(plan, image)
+        failure === nothing || return 0.0f0, failure
+    end
+    return Float32(total / Float64(count)), nothing
+end

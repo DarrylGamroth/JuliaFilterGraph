@@ -162,3 +162,23 @@ apply it, prepare `ControllerToVdmF32` and supply the matrix through its
 `controller-to-vdm` parameter. `OpticalGainCorrectionPlan` validates the
 physical gain ratios and prepares their reciprocals. To apply the correction,
 prepare `OpticalGainCorrectionF32` with the physical gains in its configuration.
+
+### Image-backed pyramid normalization
+
+`PyramidPupilImageF32Configuration` uses the backend's ordinary full-pupil
+reduction by default. On CPU and CUDA, `ordered_sum=true` uses a sequential
+Float32 sum in pupil, row, and column order. The mutually exclusive
+`parallel_sum=true` mode uses the same fixed tree on both backends. For `N`
+logical samples, lane `l` sums indices `l, l + 256, …` in Float64, starting
+from zero. The tree adds the upper half into the lower half at strides
+`128, 64, …, 1`. Each overlapping pupil contributes its samples independently,
+and the reconstruction mask leaves the mean unchanged. The tree divides by
+`Float64(N)` before rounding the mean to Float32. Non-finite or sufficiently
+large inputs trigger an ordered Float32 check for the first non-finite input
+or prefix overflow.
+
+An optional `minimum_mean_pupil_intensity` sets a finite, nonnegative Float32
+floor for any reduction mode. A finite mean at or below the floor returns
+`PyramidPixelImageInsufficientFlux` before forming the next normalization
+gain. Published outputs and the previous accepted gain are retained through
+the rejection. The default `nothing` disables this rejection.

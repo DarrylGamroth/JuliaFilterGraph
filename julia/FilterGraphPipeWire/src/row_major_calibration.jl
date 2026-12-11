@@ -81,6 +81,9 @@ _row_major_calibration_output(::FilterGraphs.NodeOutput{Node,Port}, index) where
 
 _row_major_calibration_declaration(::FilterGraphs.PreparedNode{D}) where {D} = D
 
+# FilterGraphAlgorithms 0.13.11 has the ordinary and ordered modes.
+_row_major_parallel_pupil_sum(plan) = hasproperty(plan, :parallel_sum) && plan.parallel_sum
+
 function _validate_row_major_calibration!(consumers, graph, index)
     node = graph.nodes[index]
     node.prepared.plan isa FilterGraphAlgorithms.PixelCalibrationPlan || throw(
@@ -97,7 +100,9 @@ function _validate_row_major_calibration!(consumers, graph, index)
                 input === :image || throw(ArgumentError(
                     "Node '$(node.name)' has an unsupported calibrated-image consumer '$(consumer.name)'",
                 ))
-            FilterGraphAlgorithms.pyramid_geometry_requires_ordered_sum(consumer.prepared.plan) || throw(
+            plan = consumer.prepared.plan
+            (_row_major_parallel_pupil_sum(plan) ||
+                FilterGraphAlgorithms.pyramid_geometry_requires_ordered_sum(plan)) || throw(
                 ArgumentError(
                     "Node '$(consumer.name)' requires the dense small-pupil normalization path",
                 ),
@@ -125,12 +130,13 @@ negotiate a row-major native boundary. Existing preparation and Node defaults
 do not select this storage.
 
 Only ordinary built-in CPU declarations and dense internal buffers are admitted.
-Internal image consumers must be `PyramidPupilImageF32` Nodes whose geometry
-requires ordered normalization on dense CPU images.
+Internal image consumers must be `PyramidPupilImageF32` Nodes with explicit
+parallel normalization or geometry that requires ordered normalization on
+dense CPU images.
 Other consumers and specialized executors are rejected. External publication
 of a calibrated image retains the framework's logical output copy. Parameter
 replacement prepares both coefficient orientations before normal adoption.
-Detached consumers retain the canonical Float32 summation order.
+Detached consumers retain their full-pupil normalization arithmetic.
 """
 function prepare_row_major_calibration(graph::PreparedGraph)
     all(node -> node.prepared isa FilterGraphAlgorithms.PreparedAlgorithm &&
@@ -155,7 +161,9 @@ function prepare_row_major_calibration(graph::PreparedGraph)
     detached = deepcopy(graph)
     for index in findall(consumers)
         prepared = detached.nodes[index].prepared
-        prepared.plan = FilterGraphAlgorithms.PyramidPixelImagePlan(prepared.plan, true)
+        if !_row_major_parallel_pupil_sum(prepared.plan)
+            prepared.plan = FilterGraphAlgorithms.PyramidPixelImagePlan(prepared.plan, true)
+        end
     end
     nodes = detached.nodes
     outputs = detached.node_outputs

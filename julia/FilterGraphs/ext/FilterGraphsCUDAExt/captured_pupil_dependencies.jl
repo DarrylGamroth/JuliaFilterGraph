@@ -6,7 +6,9 @@ function _cuda_ordered_pupil_region(nodes, routes, status, mirror_region)
     for i in 1:last_node-1
         nodes[i] isa FG.CapturedNode{PyramidPupilImageF32} || continue
         pupil = nodes[i].adapter
-        pupil isa ext.PyramidPupilImage && pupil.mean! isa ext._OrderedPupilMean || continue
+        pupil isa ext.PyramidPupilImage || continue
+        (pupil.mean! isa ext._OrderedPupilMean ||
+            (isdefined(ext, :_ParallelPupilMean) && pupil.mean! isa ext._ParallelPupilMean)) || continue
         pupil.validate! isa ext._BoundedPupil || continue
         # The private layout qualifies the sole direct reconstructor edge and
         # rules out publication and feedback of speculative pupil pixels.
@@ -41,7 +43,7 @@ function _capture_ordered_pupil(graph, context, status, nodes, region, last_node
         enqueue_prefix!(status, prefix)
         ext._enqueue_previous_pupil_pixels!(pupil)
     end
-    # Every old-gain read has finished. The ordered mean owns status and gain
+    # Every old-gain read has finished. The pupil mean owns status and gain
     # while cuBLAS writes a disposable reconstruction candidate. Consumers
     # and feedback wait for both branches and observe the mean's rejection.
     mean = _capture_segment(graph, head, context) do

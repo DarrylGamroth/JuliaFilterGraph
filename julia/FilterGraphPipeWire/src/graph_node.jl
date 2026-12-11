@@ -1841,13 +1841,31 @@ function _finish_captured_frame!(
     return nothing
 end
 
+_feedback_node_declaration(::Union{FilterGraphs.PreparedNode{D},FilterGraphs.CapturedNode{D}}) where {D} = D
+
+function _recoverable_pupil_flux_rejection(graph, failure)
+    # FilterGraphAlgorithms 0.13.11 did not declare this rejection.
+    isdefined(FilterGraphAlgorithms, :PyramidPixelImageInsufficientFlux) &&
+        failure === FilterGraphAlgorithms.PyramidPixelImageInsufficientFlux || return false
+    index = graph.rejection.node
+    1 <= index <= length(graph.nodes) || return false
+    _feedback_node_declaration(graph.nodes[index]) === PyramidPupilImageF32 || return false
+    # Nodes commit locally. The calibrated-image prefix has only replaceable
+    # scratch and no history to roll back if pupil normalization rejects.
+    for i in 1:(index - 1)
+        declaration = _feedback_node_declaration(graph.nodes[i])
+        declaration <: Union{PixelCalibrationU16F32,PixelCalibrationF32} || return false
+    end
+    return true
+end
+
 function _finish_captured_frame!(
     owner::PreparedCapturedGraphOwner,
     output_arrays,
     buffers,
     failure::Enum,
 )
-    if owner.require_reset_on_rejection
+    if owner.require_reset_on_rejection && !_recoverable_pupil_flux_rejection(owner.graph, failure)
         cause = InvalidStateException("captured Graph rejected the sample: $failure", :rejected)
         throw(FilterGraphs._fault_captured_graph!(owner.graph, :rejection, cause))
     end
@@ -2151,6 +2169,10 @@ function _finish_feedback_candidate!(owner, bridge, inputs, buffers, result::Nam
 end
 
 function _finish_feedback_candidate!(owner, bridge, inputs, buffers, failure::Enum)
+    if _recoverable_pupil_flux_rejection(owner.graph, failure) &&
+            !any(inflight -> inflight[], owner.graph.node_inflight)
+        return _finish_graph_candidate!(owner, buffers, failure)
+    end
     throw(InvalidStateException("feedback Graph rejected the sample: $failure", :feedback))
 end
 
@@ -3231,9 +3253,12 @@ is finalized before launch, and successful outputs become available only when
 the exclusive callback returns.
 
 With `require_reset_on_rejection=true`, a declared Algorithm rejection holds
-publication and faults this captured Graph until reset. The standalone service
-enables this for controller constraint feedback. Earlier stateful nodes may
-already have advanced before a downstream node rejects the frame.
+publication and normally faults this captured Graph until reset. The standalone
+service enables this for controller constraint feedback. Insufficient pupil flux
+is recoverable when pupil normalization is the first Node or follows only
+full-frame pixel calibration. The next frame uses the previous accepted gain
+and feedback. Earlier stateful Nodes can already have advanced when a later
+Node rejects a frame.
 
 Captured Nodes expose data Ports only. Apply calibration and other Parameter
 updates to a checked `PreparedGraph` before capture, then prepare, warm,
@@ -3524,6 +3549,12 @@ the prepared transaction becomes active at the next Graph callback boundary.
 An expected failure discards the rejecting Algorithm's candidate state and
 makes every output unavailable for that callback. State already committed by
 earlier Nodes is retained.
+
+An owned `feedback` bridge adopts feedback only from successful terminal
+frames. Insufficient pupil flux is recoverable when pupil normalization is
+the first Node or follows only full-frame pixel calibration, and no Node has
+an incomplete operation. The next accepted sample uses the retained gain
+and feedback. Other feedback Graph rejections require reset.
 
 Set `fifo_inputs=true` only for a loss-intolerant progressive input boundary.
 It requests PipeWireAO FIFO admission: each frame-data buffer dequeued by the

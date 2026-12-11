@@ -25,6 +25,7 @@ function _prepare_ordered_pupil_output(pupil::PyramidPupilImage, reconstructor::
         pupil.frame_status, pupil.image, pupil.pupil_indices, pupil.selected_indices,
         pupil.previous_gain, pupil.candidate_gain, pupil.mean_scale,
         pupil.input_failure, pupil.mean_failure, pupil.gain_failure, pupil.output_failure,
+        pupil.minimum_mean_pupil_intensity, pupil.flux_failure,
     )
     consumer = PyramidPupilReconstruction(
         reconstructor.validate_input!, _PupilMajorOrder(), reconstructor.projection,

@@ -1,5 +1,6 @@
 """
-    PyramidPixelImagePlan(image_size, pupil_size, pupil_origins, pupil_mask; ordered_sum=false)
+    PyramidPixelImagePlan(image_size, pupil_size, pupil_origins, pupil_mask;
+        ordered_sum=false, parallel_sum=false, minimum_mean_pupil_intensity=nothing)
 
 Prepare four detector-image pupil regions and shared previous-frame pyramid
 normalization as one image-backed scientific operation. Image and pupil sizes
@@ -13,6 +14,11 @@ logical transpose. Plan storage is logically read-only; replace pupil origins
 or masks through parameters to rebuild both lookups. Full-pupil reductions
 may reassociate floating-point additions by default. Set `ordered_sum=true`
 to use Float32 additions in pupil, row, and column order on CPU and CUDA.
+Set `parallel_sum=true` for a fixed 256-lane Float64 reduction on CPU and CUDA.
+The explicit sum modes are mutually exclusive. A finite, nonnegative
+`minimum_mean_pupil_intensity` rejects frames at or below the specified
+full-pupil mean before computing the next gain. Rejected frames leave the
+outputs and previous-frame gain unchanged.
 """
 struct PyramidPixelImagePlan <: AbstractAlgorithmPlan
     pupil_regions::RegionExtractionPlan
@@ -26,6 +32,8 @@ struct PyramidPixelImagePlan <: AbstractAlgorithmPlan
     transposed_indices::Matrix{Int}
     transposed_run_starts::Vector{Int}
     ordered_sum::Bool
+    parallel_sum::Bool
+    minimum_mean_pupil_intensity::Union{Nothing,Float32}
 
     function PyramidPixelImagePlan(
         pupil_regions::RegionExtractionPlan,
@@ -36,7 +44,17 @@ struct PyramidPixelImagePlan <: AbstractAlgorithmPlan
             Nothing,
         },
         ordered_sum::Bool=false,
+        parallel_sum::Bool=false,
+        minimum_mean_pupil_intensity::Union{Nothing,Float32}=nothing,
     )
+        ordered_sum && parallel_sum && throw(
+            ArgumentError("ordered_sum and parallel_sum are mutually exclusive"),
+        )
+        if minimum_mean_pupil_intensity !== nothing
+            isfinite(minimum_mean_pupil_intensity) && minimum_mean_pupil_intensity >= 0.0f0 || throw(
+                ArgumentError("minimum_mean_pupil_intensity must be finite and nonnegative"),
+            )
+        end
         length(pupil_regions.origins) == PYRAMID_PUPIL_COUNT || throw(
             DimensionMismatch("pyramid image geometry must contain four pupils"),
         )
@@ -50,14 +68,19 @@ struct PyramidPixelImagePlan <: AbstractAlgorithmPlan
             _pyramid_image_selected_indices(pupil_regions, normalization)
         run_starts = _pyramid_image_transposed_run_starts(transposed_indices)
         return new(pupil_regions, normalization, selected_indices,
-            transposed_indices, run_starts, ordered_sum)
+            transposed_indices, run_starts, ordered_sum, parallel_sum,
+            minimum_mean_pupil_intensity)
     end
 
-    # Layout-only Graph preparation retains the canonical summation order
+    # Layout-only Graph preparation can keep the ordinary dense arithmetic
     # without rebuilding the detached Plan's pixel lookups.
     function PyramidPixelImagePlan(plan::PyramidPixelImagePlan, ordered_sum::Bool)
+        ordered_sum && plan.parallel_sum && throw(
+            ArgumentError("ordered_sum and parallel_sum are mutually exclusive"),
+        )
         return new(plan.pupil_regions, plan.normalization, plan.selected_indices,
-            plan.transposed_indices, plan.transposed_run_starts, ordered_sum)
+            plan.transposed_indices, plan.transposed_run_starts, ordered_sum,
+            plan.parallel_sum, plan.minimum_mean_pupil_intensity)
     end
 end
 
@@ -108,10 +131,13 @@ function PyramidPixelImagePlan(
     pupil_origins,
     pupil_mask::AbstractVector{Bool};
     ordered_sum::Bool=false,
+    parallel_sum::Bool=false,
+    minimum_mean_pupil_intensity::Union{Nothing,Float32}=nothing,
 )
     regions = RegionExtractionPlan(image_size, pupil_origins, pupil_size)
     normalization = PyramidPixelPlan{Float32}(pupil_mask)
-    return PyramidPixelImagePlan(regions, normalization, ordered_sum)
+    return PyramidPixelImagePlan(regions, normalization, ordered_sum, parallel_sum,
+        minimum_mean_pupil_intensity)
 end
 
 function _configured_pyramid_image_origins(
@@ -148,7 +174,8 @@ function _replace_pyramid_image_origins(
         origins,
         plan.pupil_regions.region_size,
     )
-    return PyramidPixelImagePlan(regions, plan.normalization, plan.ordered_sum)
+    return PyramidPixelImagePlan(regions, plan.normalization, plan.ordered_sum,
+        plan.parallel_sum, plan.minimum_mean_pupil_intensity)
 end
 
 function _replace_pyramid_image_mask(
@@ -167,7 +194,8 @@ function _replace_pyramid_image_mask(
             "replacement pupil mask must preserve selected-pixel extent",
         ),
     )
-    return PyramidPixelImagePlan(plan.pupil_regions, normalization, plan.ordered_sum)
+    return PyramidPixelImagePlan(plan.pupil_regions, normalization, plan.ordered_sum,
+        plan.parallel_sum, plan.minimum_mean_pupil_intensity)
 end
 
 """Expected numerical rejection from image-backed pyramid processing."""
@@ -176,6 +204,7 @@ end
     PyramidPixelImageNonFiniteMean = 2
     PyramidPixelImageNonFiniteNormalizationGain = 3
     PyramidPixelImageNonFiniteOutput = 4
+    PyramidPixelImageInsufficientFlux = 5
 end
 
 @doc "A detector pupil contains a non-finite input pixel."
@@ -186,6 +215,8 @@ PyramidPixelImageNonFiniteMean
 PyramidPixelImageNonFiniteNormalizationGain
 @doc "Previous-frame normalization produced a non-finite output pixel."
 PyramidPixelImageNonFiniteOutput
+@doc "The full-pupil mean intensity is at or below the configured minimum."
+PyramidPixelImageInsufficientFlux
 
 include("pyramid_pupil_sum.jl")
 
@@ -328,15 +359,17 @@ function _stage_pyramid_pixel_image!(
     workspace.candidate_ready = false
     workspace.status[1] = Int32(PyramidPixelValid)
     workspace.completion_status[1] = Int32(PyramidPixelValid)
-    normalization = plan.normalization
-    sum_intensity, failure = _pyramid_image_sum(plan, image)
+    mean, failure = _pyramid_image_mean(plan, image)
     isnothing(failure) || return _reject_pyramid_pixel_image!(workspace, failure)
 
-    mean = sum_intensity * normalization.mean_scale
     isfinite(mean) || return _reject_pyramid_pixel_image!(
         workspace,
         PyramidPixelImageNonFiniteMean,
     )
+    minimum_mean = plan.minimum_mean_pupil_intensity
+    if minimum_mean !== nothing && mean <= minimum_mean
+        return _reject_pyramid_pixel_image!(workspace, PyramidPixelImageInsufficientFlux)
+    end
     candidate_gain = mean > 0.0f0 ? inv(mean) : 0.0f0
     isfinite(candidate_gain) || return _reject_pyramid_pixel_image!(
         workspace,
@@ -426,9 +459,11 @@ end
     failure = PyramidPixelImageFailure
 
     """
-    Configuration for PyramidPupilImageF32. Set `ordered_sum=true` to sum in
-    pupil, row, and column order using Float32 additions on CPU and CUDA.
-    The default uses the backend's ordinary reduction policy.
+    Configuration for PyramidPupilImageF32. The default uses the backend's
+    ordinary reduction policy. `ordered_sum=true` selects a Float32 sum in
+    pupil, row, and column order. `parallel_sum=true` selects the same fixed
+    Float64 reduction tree on CPU and CUDA. `minimum_mean_pupil_intensity`
+    sets an optional inclusive rejection floor for the full-pupil mean.
     """
     @configuration PyramidPupilImageF32Configuration begin
         image_size::NTuple{2,Int} => graph_rebuild
@@ -436,6 +471,8 @@ end
         pupil_origins::Vector{Vector{Int}} => graph_rebuild
         pupil_mask::Union{Nothing,Vector{Bool}} => construction
         (ordered_sum::Bool = false) => construction
+        (parallel_sum::Bool = false) => construction
+        (minimum_mean_pupil_intensity::Union{Nothing,Float32} = nothing) => construction
     end
 
     ports(configuration) = (
@@ -506,6 +543,8 @@ end
             _configured_pyramid_image_origins(configuration.pupil_origins),
             pupil_mask;
             ordered_sum=configuration.ordered_sum,
+            parallel_sum=configuration.parallel_sum,
+            minimum_mean_pupil_intensity=configuration.minimum_mean_pupil_intensity,
         )
         (plan=plan, workspace=PyramidPixelWorkspace(plan.normalization))
     end
@@ -530,4 +569,9 @@ end
 end
 
 PyramidPupilImageF32Configuration(image_size, pupil_size, pupil_origins, pupil_mask) =
-    PyramidPupilImageF32Configuration(image_size, pupil_size, pupil_origins, pupil_mask, false)
+    PyramidPupilImageF32Configuration(image_size, pupil_size, pupil_origins, pupil_mask,
+        false, false, nothing)
+
+PyramidPupilImageF32Configuration(image_size, pupil_size, pupil_origins, pupil_mask, ordered_sum) =
+    PyramidPupilImageF32Configuration(image_size, pupil_size, pupil_origins, pupil_mask,
+        ordered_sum, false, nothing)

@@ -1,7 +1,7 @@
 name = "FilterGraphPipeWire"
 uuid = "0366a544-13dd-48a3-a3d6-bd2ba4547294"
 authors = ["Darryl Gamroth <dgamroth@rubus.ca>"]
-version = "0.5.20"
+version = "0.5.21"
 
 [deps]
 Libdl = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
