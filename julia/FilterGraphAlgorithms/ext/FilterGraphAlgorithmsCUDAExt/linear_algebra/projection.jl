@@ -208,4 +208,13 @@ _projection_bound(projection::PupilRowPacking, input::_FiniteBound, count) =
     _projection_bound(projection.dense, input, count)
 
 # An exact identity of a proven finite buffer cannot overflow.
-_identity_validation(::IdentityProjection, validate!) = _FiniteInput()
+_projection_with_finite_input(project::IdentityProjection, validate!) = (project, _FiniteInput())
+
+function _projection_with_finite_input(project::SelectionProjection, validate!)
+    # Selection only loads existing values. Use the direct column gather after
+    # the graph has proved every input finite, including discarded coordinates.
+    backend = KernelAbstractions.get_backend(project.columns)
+    gather = CompactReconstructorProjection(
+        _compact_reconstructor_projection!(backend, PROJECTION_WORKGROUP_SIZE), project.columns)
+    return gather, _FiniteInput()
+end

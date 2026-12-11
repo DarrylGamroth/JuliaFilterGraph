@@ -145,14 +145,9 @@ alias_input(c::ControllerToVdm, index::Val{1}) =
 
 function prepare_validation(c::ControllerToVdm, proofs::Tuple{Bool})
     preserves_inputs(c) && only(proofs) || return c
+    project, validate! = _projection_with_finite_input(c.project, c.validate_output!)
     return ControllerToVdm(
-        _FiniteInput(), c.project, _identity_validation(c), c.output,
+        _FiniteInput(), project, validate!, c.output,
         c.frame_status, c.projection, c.input, c.input_failure, c.output_failure
     )
 end
-
-# An exact identity of an already finite buffer cannot overflow. Dense and
-# selection projections retain their output scans, including unselected inputs.
-
-_identity_validation(c::ControllerToVdm) =
-    _identity_validation(c.project, c.validate_output!)

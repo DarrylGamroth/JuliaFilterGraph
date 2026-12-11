@@ -255,8 +255,8 @@ end
 _projection_matrix(projection::KAProjection) =
     projection.matrix
 
-# Projections retain their output validator unless a backend proves an exact identity.
-_identity_validation(projection, validate!) = validate!
+# A backend may specialize a projection once its complete input is known finite.
+_projection_with_finite_input(project, validate!) = (project, validate!)
 
 struct SelectionProjection{Launch, Columns, Collective}
     gather!::Launch

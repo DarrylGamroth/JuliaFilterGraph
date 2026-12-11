@@ -113,7 +113,8 @@ end
         @test !(refined.validate_input! isa _FiniteInput)
         @test !(refined.validate_output! isa _FiniteInput)
         if adapter isa Union{ControllerToVdm,VdmFeedbackToController}
-            @test _identity_validation(adapter) === adapter.validate_output!
+            @test _projection_with_finite_input(adapter.project, adapter.validate_output!) ===
+                  (adapter.project, adapter.validate_output!)
         end
         @test !Base.mightalias(output, input)
         if adapter isa VdmToPdm

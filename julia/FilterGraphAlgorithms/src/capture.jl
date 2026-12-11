@@ -199,7 +199,9 @@ before supplying these proofs, except for an exact identity output classified
 by [`alias_input`](@ref). External inputs must remain unproven.
 
 A supporting implementation may omit redundant finite-input validation and a
-finite-output scan of an exact bit-preserving identity of a proven finite input.
+finite-output scan when every output copies a value from that proven input
+bit for bit. This includes exact identities and column selections. Selection
+requires its own output storage, including when columns repeat.
 It must retain all other checks, scientific work, buffers, failure identities,
 status guards and state adoption. It must not mutate scientific state during
 preparation, add replay bookkeeping, or weaken arithmetic output/overflow
