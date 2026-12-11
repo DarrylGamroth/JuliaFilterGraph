@@ -4,11 +4,17 @@
 const _PUPIL_MEAN_LIMIT = 4096
 const _PUPIL_MEAN_TILE = 2048
 
+struct _OrderedPupilMean{K}
+    kernel!::K
+end
+
+(mean::_OrderedPupilMean)(args...; ndrange) = mean.kernel!(args...; ndrange)
+
 function _prepare_pupil_mean(device::CUDA.CuDevice, backend, indices, ordered::Bool)
     ordered || return _prepare_pupil_mean(device, backend, indices)
     _require_capture_workgroup(device, PYRAMID_PUPIL_LANES;
         shared_memory=_PUPIL_MEAN_TILE * sizeof(Float32))
-    return _ordered_pupil_mean!(backend, PYRAMID_PUPIL_LANES)
+    return _OrderedPupilMean(_ordered_pupil_mean!(backend, PYRAMID_PUPIL_LANES))
 end
 
 @inline function _sum_pupil_tile(tile, count, total)

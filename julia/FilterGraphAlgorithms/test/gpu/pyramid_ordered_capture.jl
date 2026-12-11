@@ -107,4 +107,85 @@ end
     end
 end
 
+function calibrated_ordered_graph(columns; public_pixels=false)
+    shape = (2, 2columns)
+    matrix = zeros(Float32, 4columns)
+    matrix[1] = 3.0f38
+    outputs = ["reconstruct:reconstructed", "measure:mean-pupil-intensity"]
+    public_pixels && push!(outputs, "measure:reconstruction-pixels")
+    graph = prepare_graph((
+        nodes=[
+            (name="calibrate", label="pixel-calibration-u16-f32",
+                config=(image_size=shape, initial_flat=fill(Float32(0x1p102), prod(shape)),
+                    initial_background=zeros(Float32, prod(shape)))),
+            (name="measure", label="pyramid-pupil-image-f32",
+                config=(image_size=shape, pupil_size=(1, columns),
+                    pupil_origins=[[0, 0], [1, 0], [0, columns], [1, columns]],
+                    pupil_mask=nothing)),
+            (name="reconstruct", label="pwfs-pupil-reconstructor-f32",
+                config=(reconstructed_count=1, selected_pixel_count=columns,
+                    initial_reconstructor=matrix,
+                    reconstructed_schema="org.example.ao.pupil-reconstruction/1")),
+        ],
+        links=["calibrate:calibrated" => "measure:image",
+               "measure:reconstruction-pixels" => "reconstruct:reconstruction-pixels"],
+        inputs=["calibrate:raw"],
+        outputs,
+    ); algorithms=(PixelCalibrationU16F32, PyramidPupilImageF32, PyramidPupilReconstructorF32))
+    prepared = graph.nodes[2].prepared
+    prepared.plan = FGA.PyramidPixelImagePlan(prepared.plan, true)
+    return graph
+end
+
+function has_dependency_fork(graph)
+    driver = CUDA.CUDACore
+    count = Ref{Csize_t}(0)
+    driver.cuGraphGetNodes(graph, C_NULL, count)
+    nodes = Vector{driver.CUgraphNode}(undef, count[])
+    driver.cuGraphGetNodes(graph, nodes, count)
+    return any(nodes) do node
+        driver.cuGraphNodeGetDependentNodes_v2(node, C_NULL, C_NULL, count)
+        count[] > 1
+    end
+end
+
+@testset "bounded ordered pupil overlaps private reconstruction with ordered rejection" begin
+    FGCUDAX = Base.get_extension(FG, :FilterGraphsCUDAExt)
+    columns = 2049
+    cpu = calibrated_ordered_graph(columns)
+    gpu = prepare_captured_graph(calibrated_ordered_graph(columns), CUDA.device())
+    public_gpu = prepare_captured_graph(
+        calibrated_ordered_graph(columns; public_pixels=true), CUDA.device(),
+    )
+    @test gpu.nodes[2].adapter.validate! isa CUDAX._BoundedPupil
+    if FGCUDAX._CUDA_CAN_CAPTURE_DEPENDENCIES && CUDA.driver_version() >= v"12.3" &&
+            !iszero(CUDA.attribute(CUDA.device(), CUDA.CUDACore.CU_DEVICE_ATTRIBUTE_CONCURRENT_KERNELS))
+        @test has_dependency_fork(gpu.executable.graph)
+        @test !has_dependency_fork(public_gpu.executable.graph)
+    end
+
+    frames = (fill(UInt16(1), 2, 2columns), fill(typemax(UInt16), 2, 2columns),
+        zeros(UInt16, 2, 2columns), zeros(UInt16, 2, 2columns))
+    frames[3][1] = UInt16(2)
+    destination(graph) = map(format -> fill(71f0, format.shape), graph.output_formats)
+    expected, actual, exposed = destination(cpu), destination(gpu), destination(public_gpu)
+    for (raw, failure) in zip(frames,
+            (nothing, PyramidPixelImageNonFiniteMean, DenseReconstructionNonFiniteOutput, nothing))
+        input = (; raw)
+        result = FG.process!(expected, cpu, input)
+        @test FG.process!(actual, gpu, input) === result
+        exposed_result = FG.process!(exposed, public_gpu, input)
+        @test failure === nothing ? all(values(exposed_result)) : exposed_result === result
+        @test failure === nothing ? all(values(result)) : result === failure
+        @test isequal(actual, expected)
+        @test all(key -> isequal(exposed[key], expected[key]), keys(expected))
+        @test only(Array(gpu.nodes[2].adapter.previous_gain)) ===
+              pyramid_normalization_gain(cpu.nodes[2].prepared.workspace)
+    end
+    FG.reset!(gpu)
+    @test only(Array(gpu.nodes[2].adapter.previous_gain)) === 0f0
+    @test all(values(FG.process!(actual, gpu, (raw=frames[1],))))
+    @test only(actual.reconstructed) === 0f0
+end
+
 end
