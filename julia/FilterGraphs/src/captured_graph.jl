@@ -880,7 +880,8 @@ function _process_captured_admitted!(
         graph.state = CapturedGraphReady
         return graph.availability
     catch error
-        error isa CapturedGraphBusy && rethrow()
+        # Entry checks run before admission. Even a nested busy error that
+        # escapes an admitted frame must leave an owner that can be reset.
         throw(_fault_captured_graph!(graph, :execution, error))
     end
 end

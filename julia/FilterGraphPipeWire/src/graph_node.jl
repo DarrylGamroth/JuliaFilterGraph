@@ -2188,6 +2188,8 @@ function _process_graph_buffers!(
         ),
     )
     _set_outputs_unavailable!(values(owner.output_bindings), outputs, 1)
+    # A failed drain can still own the previous frame's input staging.
+    FilterGraphs._throw_unavailable_captured_graph(owner.graph)
     output_arrays = _borrow_buffers(owner.output_bindings, outputs)
 
     length(inputs) == length(owner.input_bindings) || throw(

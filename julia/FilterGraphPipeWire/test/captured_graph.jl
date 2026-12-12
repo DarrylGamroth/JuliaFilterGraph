@@ -637,18 +637,23 @@ end
     @test captured.host_outputs.second == zeros(Float32, 3)
     @test captured.context.pending_count == 0
     retained_fault = captured_graph_fault(captured)
+    staged = FilterGraphPipeWire._active_captured_owner(node.owner).staged_inputs.input
+    @test !isnothing(FilterGraphs._captured_drain_failure(captured))
+    @test staged == Float32[1, 2, 3]
     captured.context.fail_synchronize = false
     @test_throws CapturedGraphFault captured_pipewire_callback(
         node,
-        Float32[1, 2, 3],
+        Float32[4, 5, 6],
         first,
         second;
         input_header=header,
     )
     @test captured.context.launches == launches_before_fault + 1
     @test captured_graph_fault(captured) === retained_fault
+    @test staged == Float32[1, 2, 3]
 
     node.filter.callbacks.on_reset(node.filter)
+    @test isnothing(FilterGraphs._captured_drain_failure(captured))
     recovery_outputs = captured_pipewire_callback(
         node,
         Float32[1, 2, 3],

@@ -574,6 +574,30 @@ end
     @test captured.nodes[1].adapter.adoptions == 0
 end
 
+struct ResetOnPublication{G} <: AbstractVector{Float32}
+    graph::G
+end
+
+Base.size(::ResetOnPublication) = (3,)
+function Base.copyto!(output::ResetOnPublication, ::Vector{Float32})
+    reset!(output.graph)
+    return output
+end
+
+@testset "busy errors escaping publication permit recovery" begin
+    checked = prepare_graph_text(CAPTURED_PASS_GRAPH; algorithms=(FastPassF32,))
+    captured = prepare_captured_graph(checked, TestCapturedDevice())
+    inputs = (input=Float32[1, 2, 3],)
+    outputs = (output=ResetOnPublication(captured),)
+    @test_throws CapturedGraphFault process!(outputs, captured, inputs)
+    @test captured_graph_state(captured) === CapturedGraphFaulted
+    @test captured_graph_fault(captured).cause isa CapturedGraphBusy
+    @test reset!(captured) === captured
+    output = zeros(Float32, 3)
+    @test process!((output=output,), captured, inputs) == (output=true,)
+    @test output == inputs.input
+end
+
 @testset "captured Graph faults are retained and fail-stop" begin
     checked = prepare_graph_text(
         CAPTURED_PASS_GRAPH;
