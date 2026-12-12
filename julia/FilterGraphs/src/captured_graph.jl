@@ -137,6 +137,13 @@ function _record_captured_graph end
 _with_captured_workspace(f, context) = f()
 # Cold preparation for backends that need retained input copy buffers.
 _prepare_captured_inputs(context, executable, device_inputs) = executable
+_prepare_captured_readback(context, executable, host_outputs, device_outputs) = executable
+_captured_input_staging(executable, name) = nothing
+
+@inline function _stage_callback_inputs!(copy_inputs!, executable, staging, inputs)
+    copy_inputs!(values(staging), values(inputs))
+    return staging
+end
 _prepare_captured_host_selection(context, executable, graph, nodes, status, feedback, inputs, outputs) = executable
 function _launch_captured_graph! end
 function _synchronize_captured_graph! end
@@ -555,6 +562,7 @@ _prepare_captured_executable(context, status, nodes, feedback, routes, inputs, o
         readback=nothing,
         workgroups=CapturedWorkgroupProfile(),
         host_pixel_selection=false,
+        batched_readback=false,
     )
 
 Prepare the initial capacity-one native captured profile for an explicitly
@@ -606,6 +614,15 @@ graphs, other backends, and device-resident inputs use regular capture. Host
 Arrays and their views can use the compact path. Host and device calls on the
 same owner share the captured downstream state. The public Ports, mask order,
 and rejection and metadata contracts are the same for either placement.
+
+The same option packs all four pupil regions when a leading UInt16 calibration
+feeds only a whole-image pyramid pupil Node. The GPU calibrates every pupil
+coordinate, including masked samples and repeated coordinates. Exposing the
+full calibrated image or adding a consumer keeps full-image capture.
+
+Set `batched_readback=true` to submit status and host outputs together on
+supported CUDA drivers. Each batch covers exactly one frame. Device-only
+consumers, other backends and unsupported drivers keep ordinary transfers.
 """
 function prepare_captured_graph(
     graph::PreparedGraph,
@@ -615,6 +632,7 @@ function prepare_captured_graph(
     readback::Union{Nothing,Tuple}=nothing,
     workgroups::CapturedWorkgroupProfile=CapturedWorkgroupProfile(),
     host_pixel_selection::Bool=false,
+    batched_readback::Bool=false,
 )
     _require_minimal_captured_graph(graph)
     ports = _captured_feedback_ports(
@@ -682,6 +700,11 @@ function prepare_captured_graph(
             )
         end
         executable = _prepare_captured_inputs(context, executable, device_inputs)
+        host_outputs = map(format -> _allocate_captured_host_buffer(context, format),
+            _select_captured_ports(output_formats, staged_names))
+        if batched_readback
+            executable = _prepare_captured_readback(context, executable, host_outputs, device_outputs)
+        end
         closed_properties = _prepare_captured_closed_properties(context, graph.nodes, unfused_nodes)
         availability = NamedTuple{keys(output_formats)}(
             map(_ -> true, values(output_formats)),
@@ -692,8 +715,7 @@ function prepare_captured_graph(
             nodes,
             device_inputs,
             device_outputs,
-            map(format -> _allocate_captured_host_buffer(context, format),
-                _select_captured_ports(output_formats, staged_names)),
+            host_outputs,
             input_formats,
             output_formats,
             graph.parameter_formats,
@@ -819,8 +841,12 @@ end
 _captured_host_outputs(graph, ::NamedTuple) = graph.host_outputs
 _captured_host_outputs(graph, ::_CapturedDeviceConsumer) = nothing
 
-_publish_captured_outputs!(outputs::NamedTuple, graph) =
-    _copy_captured_outputs!(values(outputs), values(graph.host_outputs))
+function _publish_captured_outputs!(outputs::NamedTuple, graph)
+    # The serialized PipeWire owner publishes directly from retained staging
+    # after successful completion. Ordinary callers still receive a copy.
+    outputs === graph.host_outputs && return nothing
+    return _copy_captured_outputs!(values(outputs), values(graph.host_outputs))
+end
 function _publish_captured_outputs!(consumer::_CapturedDeviceConsumer, graph)
     try
         consumer.consume(graph.device_outputs)
@@ -880,7 +906,8 @@ function _process_captured_admitted!(
         graph.state = CapturedGraphReady
         return graph.availability
     catch error
-        error isa CapturedGraphBusy && rethrow()
+        # Entry checks run before admission. Even a nested busy error that
+        # escapes an admitted frame must leave an owner that can be reset.
         throw(_fault_captured_graph!(graph, :execution, error))
     end
 end

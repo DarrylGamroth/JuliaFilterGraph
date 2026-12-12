@@ -1283,7 +1283,17 @@ function PreparedCapturedGraphOwner(graph::PreparedCapturedGraph; require_reset_
     input_bindings = _port_bindings(graph.input_formats)
     output_bindings = _port_bindings(NamedTuple{published_outputs}(graph.output_formats))
     sources = NamedTuple{keys(graph.output_formats)}(graph.output_metadata_sources)
-    staged_inputs = _warm_buffers(input_bindings)
+    FilterGraphs._throw_unavailable_captured_graph(graph)
+    # Reuse the CUDA owner's pinned arrays. A compact image needs a full
+    # scratch array only to preserve the warm-up input downloaded below.
+    staged_inputs = map(keys(input_bindings)) do name
+        if isdefined(FilterGraphs, :_captured_input_staging)
+            buffer = FilterGraphs._captured_input_staging(graph.executable, name)
+            buffer === nothing || return buffer
+        end
+        return _allocate_warm_buffer(input_bindings[name])
+    end
+    staged_inputs = NamedTuple{keys(input_bindings)}(staged_inputs)
     try
         FilterGraphs._with_captured_context(graph.context) do
             try
@@ -1313,7 +1323,7 @@ function PreparedCapturedGraphOwner(graph::PreparedCapturedGraph; require_reset_
         input_bindings,
         output_bindings,
         staged_inputs,
-        _warm_buffers(output_bindings),
+        graph.host_outputs,
         values(NamedTuple{published_outputs}(sources)),
         diagnostics,
         require_reset_on_rejection,
@@ -2188,6 +2198,8 @@ function _process_graph_buffers!(
         ),
     )
     _set_outputs_unavailable!(values(owner.output_bindings), outputs, 1)
+    # A failed drain can still own the previous frame's input staging.
+    FilterGraphs._throw_unavailable_captured_graph(owner.graph)
     output_arrays = _borrow_buffers(owner.output_bindings, outputs)
 
     length(inputs) == length(owner.input_bindings) || throw(
@@ -2198,10 +2210,14 @@ function _process_graph_buffers!(
     _all_inputs_available(values(owner.input_bindings), inputs, 1) ||
         return nothing
     input_arrays = _borrow_buffers(owner.input_bindings, inputs)
-    _copy_captured_staging!(
-        values(owner.staged_inputs),
-        values(input_arrays),
-    )
+    staged_inputs = if isdefined(FilterGraphs, :_stage_callback_inputs!)
+        FilterGraphs._stage_callback_inputs!(
+            _copy_captured_staging!, owner.graph.executable, owner.staged_inputs, input_arrays,
+        )
+    else
+        _copy_captured_staging!(values(owner.staged_inputs), values(input_arrays))
+        owner.staged_inputs
+    end
     input_metadata = _input_metadata(owner.input_bindings, inputs)
     _retain_input_metadata!(values(owner.input_records),inputs,values(input_metadata),1)
     output_metadata = FilterGraphs._captured_output_metadata_admitted(
@@ -2214,7 +2230,7 @@ function _process_graph_buffers!(
     result = FilterGraphs._process_captured_admitted!(
         owner.staged_outputs,
         owner.graph,
-        owner.staged_inputs,
+        staged_inputs,
         input_metadata,
         owner.graph.result_types,
     )
