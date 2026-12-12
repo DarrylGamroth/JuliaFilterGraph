@@ -310,26 +310,8 @@ function _prepare_capture(
         ArgumentError("captured pyramid pupil inputs and outputs must not overlap"),
     )
 
-    regions = prepared.plan.pupil_regions
     normalization = prepared.plan.normalization
-    rows, columns = regions.region_size
-    selected_count = size(output, 2)
-    pupil_indices = Int[]
-    selected_indices = Matrix{Int}(undef, 4, selected_count)
-    image_indices = LinearIndices(regions.image_size)
-    for pupil in 1:4
-        origin_row, origin_column = regions.origins[pupil]
-        selected = 0
-        for row in 1:rows, column in 1:columns
-
-            index = image_indices[origin_row + row, origin_column + column]
-            push!(pupil_indices, index)
-            if normalization.mask[(row - 1) * columns + column]
-                selected += 1
-                selected_indices[pupil, selected] = index
-            end
-        end
-    end
+    pupil_indices, selected_indices = _pupil_image_indices(prepared.plan, size(output, 2))
     _require_capture_workgroup(device, PYRAMID_PUPIL_LANES;
         shared_memory=PYRAMID_PUPIL_LANES * (sizeof(Float32) + sizeof(Int32)))
     backend = KernelAbstractions.get_backend(_pupil_pixel_storage(output))
@@ -483,4 +465,28 @@ function _prepare_bounded_validation(c::PyramidPupilImage,
         c.input_failure, c.mean_failure, c.gain_failure, c.output_failure,
         c.minimum_mean_pupil_intensity, c.flux_failure,
     )
+end
+
+# Detector coordinates always include the full four regions in declaration
+# order. A compact input addresses the same selected pixels in that packed list.
+function _pupil_image_indices(plan, selected_count; compact=false)
+    regions = plan.pupil_regions
+    normalization = plan.normalization
+    rows, columns = regions.region_size
+    pupil_indices = Int[]
+    selected_indices = Matrix{Int}(undef, 4, selected_count)
+    image_indices = LinearIndices(regions.image_size)
+    for pupil in 1:4
+        origin_row, origin_column = regions.origins[pupil]
+        selected = 0
+        for row in 1:rows, column in 1:columns
+            index = image_indices[origin_row + row, origin_column + column]
+            push!(pupil_indices, index)
+            if normalization.mask[(row - 1) * columns + column]
+                selected += 1
+                selected_indices[pupil, selected] = compact ? length(pupil_indices) : index
+            end
+        end
+    end
+    return pupil_indices, selected_indices
 end

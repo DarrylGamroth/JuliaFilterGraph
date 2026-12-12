@@ -81,17 +81,21 @@ function _prepare_captured_frame_status(context::CUDACapturedContext)
     )
 end
 
-struct CUDACapturedExecutable{G,E,F,I,B,H}
+struct CUDACapturedExecutable{G,E,F,I,B,H,R}
     graph::G
     executable::E
     frame_status::F
     host_inputs::I
     feedback::B
     host_selection::H
+    readback::R
 end
 
 CUDACapturedExecutable(graph, executable, status, inputs, feedback) =
-    CUDACapturedExecutable(graph, executable, status, inputs, feedback, nothing)
+    CUDACapturedExecutable(graph, executable, status, inputs, feedback, nothing, nothing)
+
+CUDACapturedExecutable(graph, executable, status, inputs, feedback, selection) =
+    CUDACapturedExecutable(graph, executable, status, inputs, feedback, selection, nothing)
 
 function _prepare_captured_context(device::CUDA.CuDevice)
     CUDA.functional() || throw(
@@ -493,6 +497,7 @@ function _drain_captured_pipeline_backend!(
 end
 
 include("FilterGraphsCUDAExt/captured_inputs.jl")
+include("FilterGraphsCUDAExt/captured_readback.jl")
 include("FilterGraphsCUDAExt/output_snapshot.jl")
 include("FilterGraphsCUDAExt/captured_feedback.jl")
 include("captured_pupils.jl")

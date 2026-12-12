@@ -38,6 +38,21 @@ check the independent stream against a private PipeWire core. Run
 `test/diagnostic_capture.jl cuda` or `test/diagnostic_capture.jl amdgpu` with
 the corresponding GPU environment to check transfer ordering across frames and resets.
 
+For captured CUDA graphs, `prepare_captured_graph(graph, device;
+host_pixel_selection=true, batched_readback=true)` enables two independent
+transfer optimizations. A leading UInt16 calibration used only by a whole-image
+pyramid pupil Node can gather its four regions on the host. All coordinates,
+including masked and overlapping samples, still contribute to the mean.
+Device inputs use the full capture with the same gain and feedback state.
+An exposed calibration image or another consumer keeps full-image staging.
+
+On supported CUDA 13 drivers, the Graph can submit frame status and selected
+host outputs together. A batch covers one frame and can contain several memory
+transfers. Unsupported configurations keep separate transfers. PipeWire
+publishes from retained staging only after successful completion. The callback
+still waits for the GPU, so it has no guaranteed upper bound on that wait.
+Run `test/cuda/pyramid_pupil.jl` to check placement, readback and recovery.
+
 The CUDA tests for masked host inputs, ordered centroiding and crop normalization
 run with `julia --project=<gpu-environment> test/cuda/selected_pixels.jl`. Use an
 environment with the local FilterGraphAlgorithms and FilterGraphs packages,

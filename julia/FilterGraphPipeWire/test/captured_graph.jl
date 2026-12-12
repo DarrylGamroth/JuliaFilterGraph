@@ -338,6 +338,7 @@ end
     @test length(active_owner.input_bindings) == 1
     @test length(active_owner.output_bindings) == 2
     @test active_owner.staged_inputs.input == Float32[4, 5, 6]
+    @test active_owner.staged_outputs === captured.host_outputs
     @test isopen(node)
     @test_throws InvalidStateException replace_parameters!(node, :gain => 1.0f0)
 

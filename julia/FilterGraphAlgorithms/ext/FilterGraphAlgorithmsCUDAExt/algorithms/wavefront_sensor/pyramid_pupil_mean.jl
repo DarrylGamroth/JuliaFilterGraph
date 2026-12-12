@@ -28,7 +28,7 @@ _pupil_mean_divides_by_count(::_ParallelPupilMean) = true
 function _prepare_pupil_mean(device::CUDA.CuDevice, backend, indices, ordered::Bool, parallel::Bool)
     parallel || return _prepare_pupil_mean(device, backend, indices, ordered)
     _require_capture_workgroup(device, PYRAMID_PUPIL_LANES;
-        shared_memory=PYRAMID_PUPIL_LANES * (sizeof(Float64) + sizeof(Int32)))
+        warp_width=32, shared_memory=PYRAMID_PUPIL_LANES * sizeof(Float64))
     return _ParallelPupilMean(_parallel_pupil_mean!(backend, PYRAMID_PUPIL_LANES))
 end
 
@@ -39,35 +39,37 @@ end
 )
     lane = Int(@index(Local, Linear))
     sums = @localmem Float64 (PYRAMID_PUPIL_LANES,)
-    failures = @localmem Int32 (PYRAMID_PUPIL_LANES,)
     @uniform frame_valid = @inbounds iszero(frame_status[1])
     count = length(indices)
     limit = floatmax(Float32) * mean_scale * 0.5f0
     total = 0.0
-    rescan = Int32(0)
+    rescan = false
     index = lane
     while frame_valid && index <= count
         value = @inbounds image[indices[index]]
         total += Float64(value)
-        rescan |= Int32(!(abs(value) < limit))
+        rescan |= !(abs(value) < limit)
         index += PYRAMID_PUPIL_LANES
     end
-    @inbounds begin
-        sums[lane] = total
-        failures[lane] = rescan
-    end
-    @synchronize
-    for stride in (128, 64, 32, 16, 8, 4, 2, 1)
+    # The vote also makes every lane's partial visible. Keep the same FP64
+    # pairs at each level as the CPU tree, including the last six levels.
+    @inbounds sums[lane] = total
+    rescan = CUDA.sync_threads_or(rescan)
+    for stride in (128, 64)
         if lane <= stride
             @inbounds sums[lane] += sums[lane + stride]
         end
-        _reduce_validation!(failures, lane, stride)
-        @synchronize
+        CUDA.sync_threads()
+    end
+    if lane <= 32
+        @inbounds total = sums[lane] + sums[lane + 32]
+        for delta in (16, 8, 4, 2, 1)
+            total += CUDA.shfl_down_sync(CUDA.FULL_MASK, total, delta)
+        end
     end
     if frame_valid && lane == 1
-        @inbounds total = sums[1]
         failure = Int32(0)
-        if !iszero(@inbounds failures[1])
+        if rescan
             _, failure = _serial_pupil_sum(image, indices, input_failure, mean_failure)
         end
         mean = Float32(total / Float64(count))

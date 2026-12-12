@@ -17,6 +17,9 @@ function FilterGraphs._prepare_captured_inputs(
     )
 end
 
+FilterGraphs._captured_input_staging(executable::CUDACapturedExecutable, name) =
+    executable.host_inputs[name]
+
 # CPU views need packing; GPU views retain their existing device copy protocol.
 _captured_host_parent(::AbstractArray) = false
 _captured_host_parent(::Array) = true
@@ -60,11 +63,17 @@ end
     return nothing
 end
 
-struct HostPixelSelection{Port,P,H,D,E}
+struct HostPixelSelection{Port,P,H,D,E,N}
     selector::P
     host_pixels::H
     device_pixels::D
     executable::E
+    nodes::N
+end
+
+function _host_selection(port, selector, host, device, executable, nodes)
+    return HostPixelSelection{port,typeof(selector),typeof(host),typeof(device),
+        typeof(executable),typeof(nodes)}(selector, host, device, executable, nodes)
 end
 
 _compact_image_port(::Nothing) = nothing
@@ -108,9 +117,72 @@ function _prepare_host_pixel_selection(
     selector = deepcopy(node.prepared)
     staging = _allocate_captured_host_buffer(context, only(node.output_formats))
     compact = FilterGraphs._capture_warm_and_record(context, status, compact_nodes, feedback)
-    selection = HostPixelSelection{name,typeof(selector),typeof(staging),typeof(device_pixels),typeof(compact)}(
-        selector, staging, device_pixels, compact,
+    selection = _host_selection(name, selector, staging, device_pixels, compact, compact_nodes)
+    return CUDACapturedExecutable(captured.graph, captured.executable, captured.frame_status,
+        captured.host_inputs, captured.feedback, selection)
+end
+
+struct HostPupilRegions
+    indices::Vector{Int}
+    shape::Tuple{Int,Int}
+end
+
+function FilterGraphAlgorithms.process!(
+    output::Vector{UInt16}, regions::HostPupilRegions, image::AbstractMatrix{UInt16},
+)
+    Base.require_one_based_indexing(image)
+    size(image) == regions.shape || throw(DimensionMismatch("wrong detector shape"))
+    length(output) == length(regions.indices) || throw(DimensionMismatch("wrong pupil extent"))
+    @inbounds for i in eachindex(output)
+        output[i] = image[regions.indices[i]]
+    end
+    return nothing
+end
+
+function _prepare_host_pixel_selection(
+    node::FilterGraphs.PreparedNode{FilterGraphAlgorithms.PixelCalibrationU16F32},
+    context, captured, graph, nodes, status, feedback, inputs, outputs,
+)
+    length(nodes) >= 2 || return captured
+    graph.nodes[2] isa FilterGraphs.PreparedNode{FilterGraphAlgorithms.PyramidPupilImageF32} ||
+        return captured
+    length(first(graph.input_routes)) == 1 || return captured
+    source = only(first(graph.input_routes))
+    source isa FilterGraphs.ExternalInput || return captured
+    return _prepare_host_pupil_selection(source, context, captured, graph, nodes, status,
+        feedback, inputs, outputs)
+end
+
+function _prepare_host_pupil_selection(
+    source::FilterGraphs.ExternalInput{Index}, context, captured, graph, nodes, status,
+    feedback, inputs, outputs,
+) where {Index}
+    name = keys(graph.input_formats)[Index]
+    haskey(inputs, name) || return captured
+    calibrated = FilterGraphs.NodeOutput{1,1}()
+    graph.input_routes[2] == (calibrated,) || return captured
+    any(routes -> source in routes, Base.tail(graph.input_routes)) && return captured
+    any(routes -> calibrated in routes, graph.input_routes[3:end]) && return captured
+    any(route -> route == source || route == calibrated, graph.output_routes) && return captured
+    ext = Base.get_extension(FilterGraphAlgorithms, :FilterGraphAlgorithmsCUDAExt)
+    ext !== nothing && isdefined(ext, :_compact_pupil_input) || return captured
+    calibration, pupil = nodes[1].adapter, nodes[2].adapter
+    calibration isa ext.PixelCalibration && pupil isa ext.PyramidPupilImage || return captured
+    packed = ext._compact_pupil_input(calibration, pupil, graph.nodes[1].prepared.plan,
+        graph.nodes[2].prepared.plan)
+    packed === nothing && return captured
+    selector = HostPupilRegions(packed.indices, size(inputs[name]))
+    staging = _allocate_captured_host_buffer(context,
+        (element_type=UInt16, shape=(length(packed.indices),)))
+    compact_nodes = (
+        FilterGraphs._captured_node_with_adapter(nodes[1], packed.compact),
+        FilterGraphs._captured_node_with_adapter(nodes[2], packed.reader),
+        Base.tail(Base.tail(nodes))...,
     )
+    compact_outputs = Base.setindex(outputs, (packed.compact.output,), 1)
+    compact = FilterGraphs._prepare_captured_executable(context, status, compact_nodes,
+        feedback, graph.input_routes, inputs, compact_outputs)
+    selection = _host_selection(name, selector, staging, packed.compact.input, compact, compact_nodes)
     return CUDACapturedExecutable(captured.graph, captured.executable, captured.frame_status,
         captured.host_inputs, captured.feedback, selection)
 end
@@ -123,6 +195,28 @@ function FilterGraphs._prepare_captured_host_selection(
         graph, nodes, status, feedback, inputs, outputs)
 end
 
+# Finish the CPU gather while the callback still owns the loan. Only retained
+# arrays can reach asynchronous transfers or a fault quarantine.
+@inline function FilterGraphs._stage_callback_inputs!(
+    copy_inputs!, executable::CUDACapturedExecutable, staging, inputs,
+)
+    return _stage_callback_inputs!(copy_inputs!, executable.host_selection, staging, inputs)
+end
+
+@inline function _stage_callback_inputs!(copy_inputs!, ::Nothing, staging, inputs)
+    copy_inputs!(values(staging), values(inputs))
+    return staging
+end
+
+@inline function _stage_callback_inputs!(
+    copy_inputs!, selection::HostPixelSelection{Port}, staging, inputs,
+) where {Port}
+    FilterGraphAlgorithms.process!(selection.host_pixels, selection.selector, inputs[Port])
+    omitted = NamedTuple{(Port,)}
+    copy_inputs!(values(Base.structdiff(staging, omitted)), values(Base.structdiff(inputs, omitted)))
+    return merge(staging, omitted((selection.host_pixels,)))
+end
+
 @inline function _stage_captured_frame!(graph, inputs, ::Nothing)
     captured = graph.executable
     FilterGraphs._transfer_captured_inputs!(graph.context, graph.device_inputs, inputs, captured.host_inputs)
@@ -133,7 +227,9 @@ end
     image = getfield(inputs, Port)
     _captured_host_parent(image) || return _stage_captured_frame!(graph, inputs, nothing)
 
-    FilterGraphAlgorithms.process!(selection.host_pixels, selection.selector, image)
+    if image !== selection.host_pixels
+        FilterGraphAlgorithms.process!(selection.host_pixels, selection.selector, image)
+    end
     context = graph.context
     _copy_to_captured!(context, selection.device_pixels, selection.host_pixels)
     omitted = NamedTuple{(Port,)}
@@ -150,9 +246,14 @@ end
 )
     GC.@preserve graph inputs begin
         captured = _stage_captured_frame!(graph, inputs, graph.executable.host_selection)
-        status = FilterGraphs._launch_and_complete_captured_frame!(
-            graph.context, captured, host_outputs, graph.device_outputs,
-        )
+        readback = graph.executable.readback
+        status = if readback === nothing || host_outputs === nothing
+            FilterGraphs._launch_and_complete_captured_frame!(
+                graph.context, captured, host_outputs, graph.device_outputs,
+            )
+        else
+            _launch_and_complete_batched_frame!(graph.context, captured, readback)
+        end
         return FilterGraphs._complete_captured_nodes!(graph.nodes, status, graph.rejection)
     end
 end
