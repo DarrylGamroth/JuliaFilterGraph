@@ -16,15 +16,11 @@ for package in ("FilterGraphAlgorithms", "FilterGraphs", "FilterGraphPipeWire")
     end
 end
 
-dependencies["AdaptiveOpticsCalibration"] = "3c8b5851-926e-4ebb-af30-f8544b98d45f"
-sources["AdaptiveOpticsCalibration"] = Dict(
-    "url" => "https://github.com/DarrylGamroth/AdaptiveOpticsCalibration.git",
-    "rev" => "v0.17.7",
-)
+# Discard the source override left by earlier runs of this script.
+delete!(sources, "AdaptiveOpticsCalibration")
 open(io -> TOML.print(io, project), project_file, "w")
 Pkg.instantiate()
 
-package = Base.PkgId(Base.UUID(dependencies["AdaptiveOpticsCalibration"]), "AdaptiveOpticsCalibration")
-installed = Pkg.dependencies()[package.uuid]
-@assert installed.version == v"0.17.7" "CPU CI must use AdaptiveOpticsCalibration v0.17.7"
-@assert installed.tree_hash == "b44915b9b588b830573dde2eb8fdae9c90a0734c" "AdaptiveOpticsCalibration v0.17.7 tree changed"
+aoc = Pkg.dependencies()[Base.UUID("3c8b5851-926e-4ebb-af30-f8544b98d45f")]
+@assert aoc.is_tracking_registry "CPU tests require registered AdaptiveOpticsCalibration"
+@info "Resolved AdaptiveOpticsCalibration" version=aoc.version tree=aoc.tree_hash

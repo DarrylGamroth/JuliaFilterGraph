@@ -1,7 +1,7 @@
 name = "FilterGraphAlgorithms"
 uuid = "8914fa96-dfe6-4d3c-aced-40e6da1f6420"
 authors = ["Darryl Gamroth <dgamroth@rubus.ca>"]
-version = "0.13.12"
+version = "0.13.13"
 
 [deps]
 AdaptiveOpticsCalibration = "3c8b5851-926e-4ebb-af30-f8544b98d45f"
@@ -24,7 +24,7 @@ FilterGraphAlgorithmsCUDAExt = ["CUDA", "KernelAbstractions"]
 FilterGraphAlgorithmsDSPExt = "DSP"
 
 [compat]
-AdaptiveOpticsCalibration = "0.17.7"
+AdaptiveOpticsCalibration = "0.18"
 AMDGPU = "2"
 CUDA = "6"
 DSP = "0.8"
