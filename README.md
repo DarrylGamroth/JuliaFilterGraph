@@ -59,8 +59,10 @@ It records both directions between accepted and candidate state. The single
 caller stages host Arrays with `try_submit_captured!` and can then release
 the input loan. Set `on_ready` to wake an external loop. Treat the wakeup as
 a hint and poll with `try_take_captured!(accept, outputs, worker)`. A successful
-frame advances history only if the predicate accepts it. Check freshness,
-supervision and the remaining publication budget there. Use `expire_captured!`
+frame advances history only if the predicate accepts it. The predicate can
+check freshness, previously known supervision state and the remaining
+publication budget. It cannot inspect the pending output. Monitor the
+accepted command and its feedback together after publication. Use `expire_captured!`
 to suppress a late frame. Continue polling until it drains before submitting
 again. Bound how long the receiver holds the last accepted command independently.
 
