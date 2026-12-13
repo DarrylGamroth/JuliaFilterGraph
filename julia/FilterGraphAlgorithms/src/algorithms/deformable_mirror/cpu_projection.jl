@@ -52,7 +52,12 @@ end
 
 _cpu_completion_execution(projection, execution::Union{IdentityProjection,SelectionProjection}, physical) = execution
 
-function _cpu_completion_execution(projection::Matrix{T}, ::DenseProjection, physical) where {T}
+# The packed representation uses Float64 row bounds for native BLAS types.
+_cpu_completion_execution(projection, execution::DenseProjection, physical) = execution
+
+function _cpu_completion_execution(
+    projection::Matrix{T}, ::DenseProjection, physical,
+) where {T<:Union{Float32,Float64}}
     rows, columns = size(projection)
     rows > columns || return DenseProjection()
     # Require a smaller packed coefficient/index payload than the dense map.

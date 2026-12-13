@@ -14,7 +14,7 @@ solution before publishing it. Zero-weight measurement rows and a regularization
 operator with zero regularization contribute nothing to the system.
 """
 struct SccWeightedRegularizedReconstructionPlan{
-    T<:Union{Float32,Float64},
+    T<:AbstractFloat,
     H<:AbstractMatrix{T},
     L<:AbstractMatrix{T},
 } <: AbstractAlgorithmPlan
@@ -48,7 +48,7 @@ function SccWeightedRegularizedReconstructionPlan(
     iterations::Integer,
     relative_tolerance::Real,
     minimum_diagonal::Real,
-) where {T<:Union{Float32,Float64}}
+) where {T<:AbstractFloat}
     Base.require_one_based_indexing(interaction_matrix, regularization_operator)
     isempty(interaction_matrix) &&
         throw(ArgumentError("SCC interaction matrix must be nonempty"))
@@ -85,7 +85,7 @@ end
 
 """Reusable vectors for one bounded weighted regularized SCC solve."""
 struct SccWeightedRegularizedReconstructionWorkspace{
-    T<:Union{Float32,Float64},
+    T<:AbstractFloat,
     V<:AbstractVector{T},
 }
     candidate::V
@@ -208,12 +208,12 @@ function _scc_weighted_rhs_and_diagonal!(
             weight = weights[measurement]
             iszero(weight) && continue
             coefficient = interaction[measurement, controller]
-            rhs_value = muladd(
+            rhs_value = fma(
                 coefficient,
                 weight * measurements[measurement],
                 rhs_value,
             )
-            diagonal_value = muladd(
+            diagonal_value = fma(
                 weight * coefficient,
                 coefficient,
                 diagonal_value,
@@ -222,7 +222,7 @@ function _scc_weighted_rhs_and_diagonal!(
         if !iszero(regularization)
             for penalty in axes(regularization_operator, 1)
                 coefficient = regularization_operator[penalty, controller]
-                diagonal_value = muladd(
+                diagonal_value = fma(
                     regularization * coefficient,
                     coefficient,
                     diagonal_value,
@@ -261,7 +261,7 @@ function _scc_weighted_operator!(
         end
         value = zero(T)
         for controller in eachindex(input)
-            value = muladd(interaction[measurement, controller], input[controller], value)
+            value = fma(interaction[measurement, controller], input[controller], value)
         end
         measurement_product[measurement] = weight * value
     end
@@ -269,7 +269,7 @@ function _scc_weighted_operator!(
         @inbounds for penalty in regularization_range
             value = zero(T)
             for controller in eachindex(input)
-                value = muladd(
+                value = fma(
                     regularization_operator[penalty, controller],
                     input[controller],
                     value,
@@ -281,7 +281,7 @@ function _scc_weighted_operator!(
     @inbounds for controller in controller_range
         value = zero(T)
         for measurement in eachindex(measurement_product)
-            value = muladd(
+            value = fma(
                 interaction[measurement, controller],
                 measurement_product[measurement],
                 value,
@@ -290,13 +290,13 @@ function _scc_weighted_operator!(
         if !iszero(regularization)
             regularized = zero(T)
             for penalty in eachindex(regularization_product)
-                regularized = muladd(
+                regularized = fma(
                     regularization_operator[penalty, controller],
                     regularization_product[penalty],
                     regularized,
                 )
             end
-            value = muladd(regularization, regularized, value)
+            value = fma(regularization, regularized, value)
         end
         output[controller] = value
     end
@@ -306,7 +306,7 @@ end
 function _scc_dot(left::AbstractVector{T}, right::AbstractVector{T}) where {T}
     value = zero(T)
     @inbounds for index in eachindex(left, right)
-        value = muladd(left[index], right[index], value)
+        value = fma(left[index], right[index], value)
     end
     return value
 end
@@ -386,8 +386,8 @@ function _solve_scc_weighted_regularized!(
             return SccWeightedRegularizedReconstructionSingularSystem
         alpha = rho / denominator
         @inbounds for controller in eachindex(candidate)
-            candidate[controller] = muladd(alpha, direction[controller], candidate[controller])
-            residual[controller] = muladd(
+            candidate[controller] = fma(alpha, direction[controller], candidate[controller])
+            residual[controller] = fma(
                 -alpha,
                 operator_direction[controller],
                 residual[controller],
@@ -418,7 +418,7 @@ function _solve_scc_weighted_regularized!(
             return SccWeightedRegularizedReconstructionSingularSystem
         beta = next_rho / rho
         @inbounds for controller in eachindex(direction)
-            direction[controller] = muladd(beta, direction[controller], preconditioned[controller])
+            direction[controller] = fma(beta, direction[controller], preconditioned[controller])
         end
         rho = next_rho
     end
@@ -431,7 +431,7 @@ function process!(
     plan::SccWeightedRegularizedReconstructionPlan{T},
     measurements::AbstractVector{T},
     weights::AbstractVector{T},
-) where {T<:Union{Float32,Float64}}
+) where {T<:AbstractFloat}
     _validate_scc_weighted_reconstruction_storage(
         controller_residual_error,
         workspace,

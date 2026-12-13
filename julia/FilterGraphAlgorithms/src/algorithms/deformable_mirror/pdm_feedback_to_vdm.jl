@@ -58,7 +58,7 @@ dense full-to-active calibration, and ordinary floating-point mode. Feedback
 outside its support, magnitude, or numerical error bounds uses dense GEMV.
 The sparse reduction may round differently from dense GEMV.
 """
-struct PdmFeedbackToVdmPlan{T<:Union{Float32,Float64}} <: AbstractAlgorithmPlan
+struct PdmFeedbackToVdmPlan{T<:AbstractFloat} <: AbstractAlgorithmPlan
     full_to_active::Matrix{T}
     pdm_to_vdm::Matrix{T}
     full_to_active_execution::CpuProjectionExecution
@@ -70,7 +70,7 @@ struct PdmFeedbackToVdmPlan{T<:Union{Float32,Float64}} <: AbstractAlgorithmPlan
         full_to_active::AbstractMatrix{T},
         pdm_to_vdm::AbstractMatrix{T};
         sparse_feedback::Bool=false,
-    ) where {T<:Union{Float32,Float64}}
+    ) where {T<:AbstractFloat}
         isempty(full_to_active) && throw(
             ArgumentError("full-to-active VDM projection must be nonempty"),
         )
@@ -236,7 +236,7 @@ function _try_sparse_feedback!(
     rounding_bound = (2 * count + 8) * (eps(Float32) / 2)
     error_scale = 4rounding_bound / (1 - rounding_bound)
     @inbounds for row in eachindex(output, sum_abs)
-        error = muladd(error_scale, sum_abs[row], floatmin(Float32))
+        error = fma(error_scale, sum_abs[row], floatmin(Float32))
         magnitude = abs(output[row])
         # Keep the dense result's sign and normal range unambiguous, and
         # satisfy the calibrated comparison tolerance against that result.

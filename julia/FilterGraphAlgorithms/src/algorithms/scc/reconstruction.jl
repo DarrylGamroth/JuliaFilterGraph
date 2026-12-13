@@ -2,7 +2,7 @@ function _process_scc_reconstruction!(
     controller_residual_error::AbstractVector{T},
     plan::DenseReconstructorPlan{T},
     selected_residuals::AbstractVector{T},
-) where {T<:Union{Float32,Float64}}
+) where {T<:AbstractFloat}
     Base.require_one_based_indexing(controller_residual_error, selected_residuals)
     matrix = plan.matrix
     length(controller_residual_error) == size(matrix, 1) || throw(

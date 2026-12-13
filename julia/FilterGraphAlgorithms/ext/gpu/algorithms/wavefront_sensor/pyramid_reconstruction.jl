@@ -29,7 +29,7 @@ const PYRAMID_RECONSTRUCTION_DEFAULT_LANES = 256
         for component in 1:2
             for coordinate in Int(local_index):Lanes:selected_coordinate_count
                 matrix_column = (component - 1) * selected_coordinate_count + coordinate
-                @inbounds value = muladd(
+                @inbounds value = fma(
                     transposed_reconstructor[matrix_column, row],
                     input[coordinate, component],
                     value,

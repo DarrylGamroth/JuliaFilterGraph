@@ -22,7 +22,7 @@ end
     while entry <= count
         measurement = @inbounds packet[entry+1]
         @inbounds value =
-            muladd(matrix[Int(measurement.column)+1, row], measurement.value, value)
+            fma(matrix[Int(measurement.column)+1, row], measurement.value, value)
         entry += Lanes
     end
     @inbounds sums[lane] = value

@@ -29,6 +29,31 @@ function process_allocation_bytes(output, prepared, input)
     return @allocated process!(output, prepared, input)
 end
 
+@testset "Tip-tilt projects both axes before rounding the actuator command" begin
+    prepared = prepare_algorithm(DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            input_count=2, output_count=2, initial_reconstructor=nothing,
+            input_schema=TIP_TILT_OPD_COEFFICIENTS_M_V1,
+            output_schema=REQUESTED_PDM_COMMAND_OPD_M_V1,
+            reconstructor_schema=TIP_TILT_TO_ACTUATORS_V1,
+        ))
+    matrix = Float32[-0.1 -0.6; 2 -2]
+    replace_parameter!(prepared, :reconstructor, matrix)
+    output = zeros(Float32, 2)
+    input = ones(Float32, 2)
+    for sign in (1f0, -1f0)
+        fill!(input, sign * floatmax(Float32))
+        @test isnothing(process!(output, prepared, input))
+        @test output == Float32.(BigFloat.(matrix) * BigFloat.(input))
+        @test sign * ldexp(0.3f0, 128) - first(output) == sign * Inf32
+    end
+    @test process!(output, prepared, Float32[floatmax(Float32), 0]) === DenseReconstructionNonFiniteOutput
+    @test process!(output, prepared, Float32[floatmax(Float32), NaN]) === DenseReconstructionNonFiniteInput
+    @test isnothing(process!(output, prepared, Float32[1, 0]))
+    @test output == matrix[:, 1]
+    @test process_allocation_bytes(output, prepared, input) == 0
+end
+
 @testset "dense vector reconstruction declares explicit ordered-vector formats" begin
     prepared = prepared_fixture()
 

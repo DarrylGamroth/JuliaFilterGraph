@@ -2,41 +2,41 @@
     VectorLinearCombinationPlan(extent, left_scale, right_scale)
 
 Prepare `output[i] = left_scale * left[i] + right_scale * right[i]` for
-equal-length Float32 vectors. Both scales are finite and dimensionless; the
-vectors share one unit, coordinate order and schema. No conversion is inferred.
+equal-length vectors of the same floating-point type as the two finite,
+dimensionless scales. The vectors share one unit, coordinate order and schema.
 On the CPU, the right product is rounded first, then the left product and sum are fused.
 """
-struct VectorLinearCombinationPlan <: AbstractAlgorithmPlan
+struct VectorLinearCombinationPlan{T<:AbstractFloat} <: AbstractAlgorithmPlan
     extent::Int
-    left_scale::Float32
-    right_scale::Float32
+    left_scale::T
+    right_scale::T
 
     function VectorLinearCombinationPlan(
-        extent::Int, left_scale::Float32, right_scale::Float32,
-    )
-        0 < extent <= typemax(UInt32) ÷ sizeof(Float32) || throw(
+        extent::Int, left_scale::T, right_scale::T,
+    ) where {T<:AbstractFloat}
+        0 < extent <= typemax(UInt32) ÷ Base.elsize(Vector{T}) || throw(
             ArgumentError("vector byte extent must be positive and fit UInt32"),
         )
         isfinite(left_scale) && isfinite(right_scale) || throw(
             ArgumentError("vector combination scales must be finite"),
         )
-        return new(extent, left_scale, right_scale)
+        return new{T}(extent, left_scale, right_scale)
     end
 end
 
 """Fixed disposable output scratch for a vector linear combination."""
-struct VectorLinearCombinationWorkspace
-    candidate_output::Vector{Float32}
+struct VectorLinearCombinationWorkspace{T<:AbstractFloat}
+    candidate_output::Vector{T}
 end
 
-VectorLinearCombinationWorkspace(plan::VectorLinearCombinationPlan) =
-    VectorLinearCombinationWorkspace(zeros(Float32, plan.extent))
+VectorLinearCombinationWorkspace(plan::VectorLinearCombinationPlan{T}) where {T} =
+    VectorLinearCombinationWorkspace(zeros(T, plan.extent))
 
 commit!(workspace::VectorLinearCombinationWorkspace) = workspace
 discard!(workspace::VectorLinearCombinationWorkspace) = workspace
 
-function reset!(workspace::VectorLinearCombinationWorkspace)
-    fill!(workspace.candidate_output, 0.0f0)
+function reset!(workspace::VectorLinearCombinationWorkspace{T}) where {T}
+    fill!(workspace.candidate_output, zero(T))
     return workspace
 end
 
@@ -50,29 +50,29 @@ end
 @doc "A scaled sum produced a non-finite output value." VectorLinearCombinationNonFiniteOutput
 
 function process!(
-    output::AbstractVector{Float32},
-    workspace::VectorLinearCombinationWorkspace,
-    plan::VectorLinearCombinationPlan,
-    left::AbstractVector{Float32},
-    right::AbstractVector{Float32},
-)
+    output::AbstractVector{T},
+    workspace::VectorLinearCombinationWorkspace{T},
+    plan::VectorLinearCombinationPlan{T},
+    left::AbstractVector{T},
+    right::AbstractVector{T},
+) where {T}
     return _process_vector_combination!(output, workspace, plan, left, right, Val(true))
 end
 
 # For finite inputs, one term is zero and the other has magnitude no greater
 # than its input. This also bounds the rounded right product before the FMA.
-_finite_combination_result(plan::VectorLinearCombinationPlan) =
-    (iszero(plan.right_scale) && abs(plan.left_scale) <= 1f0) ||
-    (iszero(plan.left_scale) && abs(plan.right_scale) <= 1f0)
+_finite_combination_result(plan::VectorLinearCombinationPlan{T}) where {T} =
+    (iszero(plan.right_scale) && abs(plan.left_scale) <= one(T)) ||
+    (iszero(plan.left_scale) && abs(plan.right_scale) <= one(T))
 
 function _process_vector_combination!(
-    output::AbstractVector{Float32},
-    workspace::VectorLinearCombinationWorkspace,
-    plan::VectorLinearCombinationPlan,
-    left::AbstractVector{Float32},
-    right::AbstractVector{Float32},
+    output::AbstractVector{T},
+    workspace::VectorLinearCombinationWorkspace{T},
+    plan::VectorLinearCombinationPlan{T},
+    left::AbstractVector{T},
+    right::AbstractVector{T},
     ::Val{CheckFinite},
-) where {CheckFinite}
+) where {T,CheckFinite}
     candidate = workspace.candidate_output
     Base.require_one_based_indexing(output, left, right)
     length(output) == length(left) == length(right) == length(candidate) == plan.extent ||
@@ -157,19 +157,22 @@ function _process_finite_combination!(output, prepared::PreparedAlgorithm{Vector
 end
 
 # An offset is replaceable scientific parameter data, separate from scratch.
-struct VectorOffsetPlan <: AbstractAlgorithmPlan
-    combination::VectorLinearCombinationPlan
-    offset::Vector{Float32}
+struct VectorOffsetPlan{T<:AbstractFloat} <: AbstractAlgorithmPlan
+    combination::VectorLinearCombinationPlan{T}
+    offset::Vector{T}
 end
-function _replace_vector_offset(plan::VectorOffsetPlan, values::AbstractVector{Float32})
+function _replace_vector_offset(plan::VectorOffsetPlan{T}, values::AbstractVector{T}) where {T}
     Base.require_one_based_indexing(values)
     length(values) == plan.combination.extent || throw(DimensionMismatch("offset extent differs from requested vector"))
     all(isfinite, values) || throw(ArgumentError("offset must be finite"))
     return VectorOffsetPlan(plan.combination, copy(values))
 end
 
-function _process_vector_offset!(output::AbstractVector{Float32}, current_offset::AbstractVector{Float32},
-    workspace::VectorLinearCombinationWorkspace, plan::VectorOffsetPlan, requested::AbstractVector{Float32})
+function _process_vector_offset!(
+    output::AbstractVector{T}, current_offset::AbstractVector{T},
+    workspace::VectorLinearCombinationWorkspace{T}, plan::VectorOffsetPlan{T},
+    requested::AbstractVector{T},
+) where {T}
     Base.require_one_based_indexing(current_offset)
     length(current_offset) == plan.combination.extent ||
         throw(DimensionMismatch("current offset extent differs from requested vector"))

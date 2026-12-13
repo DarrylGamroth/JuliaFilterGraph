@@ -2,6 +2,32 @@ using LinearAlgebra
 import FilterGraphAlgorithms: process!, reset!
 
 function run_structured_projection_tests(device, ext, to_device, device_zeros, synchronize)
+    @testset "cooperative projection rounds each lane multiply-add once" begin
+        # Put both products in the same lane before reducing across the group.
+        lanes = 128
+        e = eps(Float32)
+        matrix = zeros(Float32, 1, lanes + 1)
+        matrix[1, 1] = -1f0
+        matrix[1, end] = 1f0 + e
+        values = ones(Float32, lanes + 1)
+        values[end] = 1f0 - e
+        input = to_device(values)
+        output = device_zeros(Float32, 1)
+        status = device_zeros(Int32, 1)
+        projection = ext._prepare_ka_projection(
+            FilterGraphAlgorithms.DenseProjection(), device, matrix, output, input, lanes,
+        )
+        ext._enqueue_projection!(projection, output, status, input)
+        synchronize()
+        @test only(Array(output)) == -(e * e)
+        fill!(status, Int32(7))
+        fill!(output, 71f0)
+        ext._enqueue_projection!(projection, output, status, input)
+        synchronize()
+        @test only(Array(output)) == 71f0
+        @test only(Array(status)) == 7
+    end
+
     function selection(columns, count)
         matrix = zeros(Float32, length(columns), count)
         for row in eachindex(columns)

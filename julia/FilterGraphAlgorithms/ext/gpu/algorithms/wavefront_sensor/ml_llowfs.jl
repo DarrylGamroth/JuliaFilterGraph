@@ -8,7 +8,7 @@ import FilterGraphAlgorithms.SimpleChains as SC
         r,c,channel = Tuple(CartesianIndices(out)[i])
         x = 0f0
         for k in axes(weights, 3), b in axes(weights, 2), a in axes(weights, 1)
-            x = muladd(input[r+a-1,c+b-1,k], weights[a,b,k,channel], x)
+            x = fma(input[r+a-1,c+b-1,k], weights[a,b,k,channel], x)
         end
         out[i] = activation(x + bias[channel])
     end
@@ -31,7 +31,7 @@ end
     @inbounds if iszero(status[1])
         x = 0f0
         for j in axes(weights,2)
-            x = muladd(weights[row,j], input[j], x)
+            x = fma(weights[row,j], input[j], x)
         end
         x += bias[row]
         out[row] = activation(x)

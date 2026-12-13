@@ -28,12 +28,12 @@ const SHACK_HARTMANN_RECONSTRUCTION_DEFAULT_LANES = 128
     if frame_valid
         for subaperture in Int(local_index):Lanes:size(slopes, 1)
             @inbounds begin
-                value = muladd(
+                value = fma(
                     _projection_coefficient(x_reconstructor, subaperture, row),
                     slopes[subaperture, 1],
                     value,
                 )
-                value = muladd(
+                value = fma(
                     _projection_coefficient(y_reconstructor, subaperture, row),
                     slopes[subaperture, 2],
                     value,

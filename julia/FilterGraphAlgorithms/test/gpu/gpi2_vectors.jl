@@ -47,6 +47,24 @@ function run_gpi2_vector_capture_tests(device, to_device, device_zeros, synchron
         @test isequal(map(Array, retained), storage)
     end
 
+    @testset "tip-tilt projection rounds at the actuator port" begin
+        prepared = prepare_algorithm(DenseVectorReconstructorF32,
+            DenseVectorReconstructorF32Configuration(
+                input_count=2, output_count=2, initial_reconstructor=Float32[-0.1 -0.6; 2 -2],
+                input_schema=TIP_TILT_OPD_COEFFICIENTS_M_V1,
+                output_schema=REQUESTED_PDM_COMMAND_OPD_M_V1,
+                reconstructor_schema=TIP_TILT_TO_ACTUATORS_V1,
+            ))
+        case = fixture(prepared, (2,), (2,))
+        x = floatmax(Float32)
+        @test isnothing(step!(case, (Float32[x, x],)))
+        @test ldexp(0.3f0, 128) - first(Array(only(case.outputs))) == Inf32
+        gated!(case, case.outputs)
+        @test step!(case, (Float32[x, NaN],)) === DenseReconstructionNonFiniteInput
+        @test step!(case, (Float32[x, 0],); preserve_outputs=false) === DenseReconstructionNonFiniteOutput
+        @test isnothing(step!(case, (Float32[1, 0],)))
+    end
+
     @testset "vector combination arithmetic and input-first rejection" begin
         for n in (3, 277, 513), scales in ((0.75f0, -0.125f0), (0.0f0, 1.0f0))
             prepared = prepare_algorithm(VectorLinearCombinationF32,

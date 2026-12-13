@@ -38,6 +38,11 @@ function _finite_two_column_gemv(matrix::AbstractMatrix{Float32})
     end
 end
 
+# The conservative FP32 row bound also covers an FP64 dot rounded to FP32.
+# Inspect the adopted host calibration once, before recording any device work.
+_compact_projection_bounded(::CUDA.CuDevice, matrix::FilterGraphAlgorithms._TipTiltToActuators) =
+    _finite_two_column_gemv(matrix.coefficients)
+
 function _finite_dense_reconstruction_output(projection::CUBLASProjection, ::_FiniteInput)
     # CUDA.jl selects the task's math mode when it submits GEMV. Test it
     # here so a change after preparation keeps the validation launch. The
@@ -244,6 +249,6 @@ function _projection_with_finite_input(project::SelectionProjection, validate!)
     # the graph has proved every input finite, including discarded coordinates.
     backend = KernelAbstractions.get_backend(project.columns)
     gather = CompactReconstructorProjection(
-        _compact_reconstructor_projection!(backend, PROJECTION_WORKGROUP_SIZE), project.columns)
+        _compact_reconstructor_projection!(backend, PROJECTION_WORKGROUP_SIZE), project.columns, true)
     return gather, _FiniteInput()
 end

@@ -42,7 +42,7 @@ end
         value = zero(eltype(output))
         for column in axes(projection, 2)
             @inbounds input_value = input[column]
-            @inbounds value = muladd(projection[row, column], input_value, value)
+            @inbounds value = fma(projection[row, column], input_value, value)
         end
         @inbounds output[row] = value
     end
@@ -77,7 +77,7 @@ end
     value = zero(eltype(output))
     column = Int(local_index)
     while frame_valid && column <= length(input)
-        @inbounds value = muladd(
+        @inbounds value = fma(
             _projection_coefficient(transposed_projection, column, row),
             input[column],
             value,

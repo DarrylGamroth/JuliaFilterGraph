@@ -6,13 +6,13 @@ active virtual-deformable-mirror (VDM) coordinates. Rows select VDM
 coordinates and columns select controller coordinates. The projection is
 copied into dense Julia storage and must be nonempty and finite.
 """
-struct ControllerToVdmPlan{T<:Union{Float32,Float64}} <: AbstractAlgorithmPlan
+struct ControllerToVdmPlan{T<:AbstractFloat} <: AbstractAlgorithmPlan
     controller_to_vdm::Matrix{T}
     controller_to_vdm_execution::CpuProjectionExecution
 
     function ControllerToVdmPlan(
         controller_to_vdm::AbstractMatrix{T},
-    ) where {T<:Union{Float32,Float64}}
+    ) where {T<:AbstractFloat}
         isempty(controller_to_vdm) &&
             throw(ArgumentError("controller-to-VDM projection must be nonempty"))
         all(isfinite, controller_to_vdm) || throw(
