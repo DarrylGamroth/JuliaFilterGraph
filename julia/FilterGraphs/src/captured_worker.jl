@@ -13,6 +13,7 @@ mutable struct CapturedWorker{G,P}
     metadata::NamedTuple
     result::Any
     failure::Any
+    on_ready::Any
 end
 
 function _retain_paired_state end
@@ -46,13 +47,13 @@ function prepare_captured_worker(graph::PreparedGraph, device; on_ready=nothing,
         "captured worker requires at least two default threads"))
     owner, phases = _prepare_capture_owner(graph, device, true; kwargs...)
     worker = CapturedWorker(owner, phases, current_task(), _Idle, false, false,
-        NamedTuple(), NamedTuple(), nothing, nothing)
+        NamedTuple(), NamedTuple(), nothing, nothing, on_ready)
     reset!(worker)
-    worker.task = Threads.@spawn _run_captured_worker!(worker, on_ready)
+    worker.task = Threads.@spawn _run_captured_worker!(worker)
     return worker
 end
 
-function _run_captured_worker!(worker, on_ready)
+function _run_captured_worker!(worker)
     graph = worker.graph
     while true
         state = _worker_phase(worker)
@@ -69,6 +70,9 @@ function _run_captured_worker!(worker, on_ready)
             worker.failure = error
             _Failed
         end
+        # Snapshot the signal before exposing completion. An idle frontend
+        # can attach its listener after consuming a warmup frame.
+        on_ready = worker.on_ready
         _set_worker_phase!(worker, phase)
         # After release the caller may already be deciding or closing. A
         # failed signal must terminate the task without overwriting its state.
@@ -105,10 +109,23 @@ function try_submit_captured!(worker::CapturedWorker, inputs::NamedTuple,
     ordered = _validate_external_arrays(:input, g.input_formats, inputs)
     all(a -> a isa Array, values(ordered)) ||
         throw(ArgumentError("worker submission requires host Arrays"))
-    worker.metadata = _validate_external_metadata(g.input_formats, metadata)
-    worker.inputs = _stage_callback_inputs!(_worker_copy!, g.executable,
-        g.executable.host_inputs, ordered)
+    admitted_metadata = _validate_external_metadata(g.input_formats, metadata)
+    return _submit_captured_admitted!(Returns(nothing), _worker_copy!, worker, ordered,
+        admitted_metadata)
+end
+
+# The frontend can stage from a loan and reserve a completion notification
+# before the worker can acquire the slot. Neither the loan nor the reservation
+# callback crosses the release boundary.
+function _submit_captured_admitted!(reserve, copy_inputs!, worker::CapturedWorker,
+        inputs::NamedTuple, metadata::NamedTuple)
+    _check_worker(worker) === _Idle || return false
+    g = worker.graph
+    worker.inputs = _stage_callback_inputs!(copy_inputs!, g.executable,
+        g.executable.host_inputs, inputs)
+    worker.metadata = metadata
     worker.expired = false
+    reserve()
     _set_worker_phase!(worker, _Running)
     return true
 end
@@ -131,6 +148,24 @@ check the command lease with enough margin for publication. Only a successful
 accepted frame changes the supplied host Arrays or advances controller state.
 """
 function try_take_captured!(accept, outputs::NamedTuple, worker::CapturedWorker)
+    g = worker.graph
+    prepare = function ()
+        formats = _select_captured_ports(g.output_formats, keys(g.host_outputs))
+        ordered = _validate_external_arrays(:output, formats, outputs)
+        all(a -> a isa Array, values(ordered)) ||
+            throw(ArgumentError("worker publication requires host Arrays"))
+        _validate_external_output_aliases!(keys(formats), values(ordered))
+        return ordered
+    end
+    decide = function (ordered)
+        accept() && !worker.expired || return false
+        _worker_copy!(values(ordered), values(g.host_outputs))
+        return true
+    end
+    return _take_captured_admitted!(decide, worker, prepare)
+end
+
+function _take_captured_admitted!(decide, worker::CapturedWorker, prepare=Returns(nothing))
     state = _check_worker(worker)
     state === _Running && return nothing
     state === _Complete || throw(ArgumentError("no pending captured frame"))
@@ -141,17 +176,12 @@ function try_take_captured!(accept, outputs::NamedTuple, worker::CapturedWorker)
     end
     result = worker.result
     if result === g.availability
-        formats = _select_captured_ports(g.output_formats, keys(g.host_outputs))
-        ordered = _validate_external_arrays(:output, formats, outputs)
-        all(a -> a isa Array, values(ordered)) ||
-            throw(ArgumentError("worker publication requires host Arrays"))
-        _validate_external_output_aliases!(keys(formats), values(ordered))
+        publication = prepare()
         _set_worker_phase!(worker, _Deciding)
         try
             # Only expiry may re-enter the decision. A throwing predicate
             # discards this candidate and leaves the accepted slot intact.
-            accept() && !worker.expired || return :discarded
-            _worker_copy!(values(ordered), values(g.host_outputs))
+            decide(publication) && !worker.expired || return :discarded
             worker.reverse = !worker.reverse
             g.executable = worker.phases.recorded[worker.reverse ? 2 : 1]
             return result
