@@ -67,7 +67,9 @@ to suppress a late frame. Continue polling until it drains before submitting
 again. Bound how long the receiver holds the last accepted command independently.
 
 Close the worker on the control plane before destroying the wakeup target.
-This experimental API leaves synchronous PipeWire processing unchanged.
+For an event-driven PipeWire follower, see the
+[worker Node](julia/FilterGraphPipeWire/README.md#deferred-cuda-publication).
+Passing the captured graph directly keeps synchronous processing.
 It provides no scheduling guarantee. Run the worker tests with
 `julia --threads=2,0 --project=<gpu-environment> test/cuda/captured_worker.jl`.
 

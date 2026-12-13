@@ -62,8 +62,15 @@ end
 
 _prepare_required_facts!(owner)=nothing
 function _prepare_required_facts!(owner::Union{PreparedGraphOwner,PreparedCapturedGraphOwner})
-    facts=FilterGraphs.required_input_sample_metadata(owner.graph)
-    for (name,snapshot) in pairs(owner.input_records)
+    return _prepare_required_facts!(owner.input_records, owner.graph)
+end
+
+_prepare_required_facts!(owner::CapturedWorkerOwner) =
+    _prepare_required_facts!(owner.input_records, owner.worker.graph)
+
+function _prepare_required_facts!(records::NamedTuple, graph)
+    facts=FilterGraphs.required_input_sample_metadata(graph)
+    for (name,snapshot) in pairs(records)
         snapshot.required_facts=collect(Symbol,getproperty(facts,name))
     end
     return nothing

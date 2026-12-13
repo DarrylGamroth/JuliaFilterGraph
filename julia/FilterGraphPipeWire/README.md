@@ -126,3 +126,37 @@ Scientific algorithms remain in FilterGraphAlgorithms. The native SDK requires
 PipeWireAO 0.9.7 / PipeWireAO_jll 4.0.2+0 or newer within the supported majors.
 Owner-loop command endpoints additionally require a native SDK exporting
 `pw_ndarray_filter_get_loop`.
+
+## Deferred CUDA publication
+
+Use an interactive control thread and at least two default threads
+(`julia --threads=2,1`). Both the driver and Node need a Linux PipeWireAO
+build supporting deferred ndarray completion and publication windows.
+Use PipeWireAO.jl with `enable_completion!` and an event-driven data loop.
+The ordinary captured graph Node remains
+synchronous.
+
+```julia
+worker = prepare_captured_worker(graph, device; feedback, outputs, readback)
+node = PipeWireNode(worker; completion_timeout_ns=budget_ns,
+    publication_margin_ns=margin_ns, run_control=true)
+try
+    run!(node)
+finally
+    close(node)
+end
+```
+
+Use a single external input. Include every required command and supervision
+output in host readback. The Node owns its worker and completion descriptor.
+The data loop stages the input and metadata before returning the input loan.
+A readiness notification resumes the same activation. The Node checks the
+publication budget after copying the complete set into unavailable output
+buffers and before accepting controller history. Rejection or expiry withdraws
+the set. While the slot drains, intervening inputs are dropped. Reset requires
+an idle slot. Closing can still wait for the CUDA driver.
+
+Choose a positive timeout measured from filter ingress and reserve a margin
+for final publication and downstream work. The receiver must independently
+check acquisition age, command identity and the maximum hold duration. An
+ingress timeout alone cannot guarantee end-to-end delivery.
