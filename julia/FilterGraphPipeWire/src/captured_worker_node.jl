@@ -1,16 +1,3 @@
-struct CapturedCompletionSignal
-    fd::Cint
-end
-
-function (signal::CapturedCompletionSignal)()
-    # Retry an interrupted write. The native loop drains the previous wakeup
-    # before admitting a new frame, so this nonblocking counter cannot fill.
-    while (@ccall eventfd_write(signal.fd::Cint, UInt64(1)::UInt64)::Cint) < 0
-        Base.Libc.errno() == Base.Libc.EINTR || break
-    end
-    return nothing
-end
-
 mutable struct CapturedWorkerOwner{W,IB,OB,PI,PO,MS}
     worker::W
     input_bindings::IB
@@ -19,7 +6,6 @@ mutable struct CapturedWorkerOwner{W,IB,OB,PI,PO,MS}
     output_records::PO
     output_metadata_source_inputs::MS
     const require_reset_on_rejection::Bool
-    fd::Cint
     @atomic active::Bool
     pending::Bool
     rejected::Bool
@@ -58,13 +44,7 @@ function _submit_worker_frame!(owner, filter, inputs, outputs)
     _check_input_facts!(values(owner.input_records), values(metadata))
     _retain_input_metadata!(values(owner.input_records), inputs, values(metadata), 1)
 
-    reserve = function ()
-        result = @ccall PipeWireAO.LibPipeWire.libpipewire_ao.pw_ndarray_filter_defer(
-            filter.handle::Ptr{Cvoid},
-        )::Cint
-        PipeWireAO._check_result(:pw_ndarray_filter_defer, result)
-        return nothing
-    end
+    reserve = () -> PipeWireAO.defer_completion!(filter)
     # The worker can start as soon as staging and the native reservation
     # succeed. The data loop serializes this callback with completion.
     FilterGraphs._submit_captured_admitted!(reserve, _copy_captured_staging!,
@@ -100,9 +80,7 @@ function _complete_worker_frame!(owner, filter, outputs)
             end
             _copy_captured_staging!(values(arrays), values(graph.host_outputs))
             (@atomic :acquire owner.active) || return false
-            return (@ccall PipeWireAO.LibPipeWire.libpipewire_ao.pw_ndarray_filter_can_publish(
-                filter.handle::Ptr{Cvoid},
-            )::Cint) == 1
+            return PipeWireAO.claim_publication!(filter)
         end
         result = FilterGraphs._take_captured_admitted!(decide, worker)
         if result isa NamedTuple
@@ -185,10 +163,12 @@ function PipeWireNode(worker::FilterGraphs.CapturedWorker;
         input_metadata::NamedTuple=NamedTuple(),
         output_metadata::NamedTuple=NamedTuple(),
         reference_clock::PipeWireAO.MetadataClock=PipeWireAO.METADATA_CLOCK_REALTIME)
+    isdefined(PipeWireAO, :enable_completion!) || throw(ArgumentError(
+        "captured worker Nodes require PipeWireAO.jl with deferred ndarray completion"))
     Sys.islinux() || throw(ArgumentError("captured worker PipeWire Nodes require Linux"))
     Threads.threadpool() === :interactive || throw(ArgumentError(
         "captured worker PipeWire Nodes require an interactive control thread"))
-    0 <= publication_margin_ns < completion_timeout_ns <= typemax(UInt64) ||
+    0 <= publication_margin_ns < completion_timeout_ns <= typemax(Int64) ||
         throw(ArgumentError("publication margin must be smaller than the positive completion timeout"))
     FilterGraphs._check_worker(worker) === FilterGraphs._Idle ||
         throw(FilterGraphs.CapturedGraphBusy())
@@ -207,7 +187,7 @@ function PipeWireNode(worker::FilterGraphs.CapturedWorker;
     owner = CapturedWorkerOwner(worker, input_bindings, output_bindings,
         _metadata_snapshots(input_bindings), _metadata_snapshots(output_bindings),
         values(NamedTuple{published_outputs}(sources)), require_reset_on_rejection,
-        Cint(-1), false, false, false)
+        false, false, false)
     _warm_worker_node!(owner)
 
     ports = _metadata_ports(_captured_graph_ports(graph, rate, output_formats),
@@ -215,15 +195,10 @@ function PipeWireNode(worker::FilterGraphs.CapturedWorker;
     node = _pipewire_owned_graph_node(owner; ports, name, remote, connect=false,
         run_control, channel_units, reference_clock)
     try
-        fd = @ccall PipeWireAO.LibPipeWire.libpipewire_ao.pw_ndarray_filter_enable_completion(
-            node.filter.handle::Ptr{Cvoid},
-            UInt64(completion_timeout_ns)::UInt64,
-            UInt64(publication_margin_ns)::UInt64,
-        )::Cint
-        owner.fd = PipeWireAO._check_result(:pw_ndarray_filter_enable_completion, fd)
-        signal = CapturedCompletionSignal(owner.fd)
-        precompile(signal, ())
+        signal = PipeWireAO.enable_completion!(node.filter,
+            completion_timeout_ns, publication_margin_ns)
         worker.on_ready = signal
+        precompile(signal, ())
         connect && connect!(node)
         return node
     catch
@@ -240,10 +215,8 @@ function Base.close(node::PipeWireNode{<:NdArrayFilter,<:CapturedWorkerOwner})
     try
         close(owner.worker)
     finally
-        if owner.fd >= 0
-            @ccall close(owner.fd::Cint)::Cint
-            owner.fd = Cint(-1)
-        end
+        signal = owner.worker.on_ready
+        signal === nothing || close(signal)
     end
     return nothing
 end

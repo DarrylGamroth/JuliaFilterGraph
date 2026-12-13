@@ -22,29 +22,21 @@ function FG._process_captured_admitted!(out, g::FakeGraph, input, metadata, ::No
     return g.availability
 end
 
-function read_signal(fd)
-    event = Ref(UInt64(0))
-    status = timedwait(10.0; pollint=0.001) do
-        result = @ccall eventfd_read(fd::Cint, event::Ref{UInt64})::Cint
-        result == 0 && return true
-        Base.Libc.errno() in (Base.Libc.EAGAIN, Base.Libc.EINTR) || error("eventfd read failed")
-        return false
-    end
-    status === :ok || error("worker notification timed out")
-    @test event[] == 1
+function read_signal(ready)
+    timedwait(() -> isready(ready), 10.0; pollint=0.001) === :ok ||
+        error("worker notification timed out")
+    @test take!(ready) === nothing
 end
 
 @testset "PipeWire worker reservation and acceptance" begin
-    # Linux EFD_NONBLOCK prevents a lost notification from hanging CI.
-    fd = @ccall eventfd(UInt32(0)::Cuint, Cint(0x800)::Cint)::Cint
-    fd >= 0 || error("eventfd creation failed")
+    ready = Channel{Nothing}(1)
     format = AlgorithmFormat(Float32, (2,), "test.signal.f32/1")
     formats = (; x=format)
     executions = ((; host_inputs=(; x=zeros(Float32, 2))), (; host_inputs=(; x=zeros(Float32, 2))))
     graph = FakeGraph(formats, formats, (; x=zeros(Float32, 2)), (; x=nothing),
         first(executions), (; x=true), nothing)
     worker = FG.CapturedWorker(graph, (; recorded=executions), current_task(), FG._Idle,
-        false, false, NamedTuple(), NamedTuple(), nothing, nothing, PW.CapturedCompletionSignal(fd))
+        false, false, NamedTuple(), NamedTuple(), nothing, nothing, () -> put!(ready, nothing))
     worker.task = Threads.@spawn FG._run_captured_worker!(worker)
     try
         sample = (; x=Float32[2, 3])
@@ -56,7 +48,7 @@ end
                 @test graph.executable.host_inputs.x == sample.x
             end, FG._worker_copy!, worker, sample, graph.default_input_metadata)
         fill!(sample.x, Inf32)
-        read_signal(fd)
+        read_signal(ready)
         @test_throws DimensionMismatch FG.try_take_captured!(Returns(true), (; x=Float32[0]), worker)
         @test FG._worker_phase(worker) === FG._Complete
         out = (; x=zeros(Float32, 2))
@@ -65,10 +57,10 @@ end
         @test graph.executable === last(executions)
 
         @test FG.try_submit_captured!(worker, (; x=Float32[4, 5]))
-        read_signal(fd)
+        read_signal(ready)
         owner = PW.CapturedWorkerOwner(worker, formats, formats,
             PW._metadata_snapshots(formats), PW._metadata_snapshots(formats),
-            (1,), true, fd, true, true, false)
+            (1,), true, true, true, false)
         no_inputs = PW.NdArrayFilterBuffers{false}(C_NULL, 0)
         no_outputs = PW.NdArrayFilterBuffers{true}(C_NULL, 0)
         native = PW.PipeWireAO
@@ -85,13 +77,13 @@ end
         @test FG._worker_phase(worker) === FG._Idle
 
         @test FG.try_submit_captured!(worker, (; x=Float32[-1, 0]))
-        read_signal(fd)
+        read_signal(ready)
         @test FG.try_take_captured!(Returns(true), out, worker) === LowFlux
         @test graph.executable === last(executions)
         @test out.x == Float32[2, 3]
     finally
         close(worker)
-        @ccall close(fd::Cint)::Cint
+        close(ready)
     end
 end
 

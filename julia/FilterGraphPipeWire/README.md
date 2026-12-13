@@ -132,7 +132,8 @@ Owner-loop command endpoints additionally require a native SDK exporting
 Use an interactive control thread and at least two default threads
 (`julia --threads=2,1`). Both the driver and Node need a Linux PipeWireAO
 build supporting deferred ndarray completion and publication windows.
-Use an event-driven data loop. The ordinary captured graph Node remains
+Use PipeWireAO.jl with `enable_completion!` and an event-driven data loop.
+The ordinary captured graph Node remains
 synchronous.
 
 ```julia
