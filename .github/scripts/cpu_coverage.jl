@@ -11,6 +11,7 @@ const TEST_FILES = (
         "preparation_validation.jl",
         "ka_cpu.jl",
         "exposure_mean.jl",
+        "welch_psd.jl",
         "frame_delay.jl",
         "dense_vector_reconstruction.jl",
         "incremental_dense_reconstruction.jl",
