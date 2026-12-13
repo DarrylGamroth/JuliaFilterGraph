@@ -1,5 +1,9 @@
 # FilterGraphPipeWire
 
+[![CI](https://github.com/DarrylGamroth/JuliaFilterGraph/actions/workflows/cpu.yml/badge.svg?branch=main)](https://github.com/DarrylGamroth/JuliaFilterGraph/actions/workflows/cpu.yml)
+[![Codecov for the FilterGraphPipeWire test suite](https://codecov.io/gh/DarrylGamroth/JuliaFilterGraph/branch/main/graph/badge.svg?flag=FilterGraphPipeWire)](https://app.codecov.io/gh/DarrylGamroth/JuliaFilterGraph/flags)
+[![Tested with Aqua.jl](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](test/aqua.jl)
+
 Expose a prepared FilterGraphs graph as one PipeWire ndarray node, or launch it
 as a standalone Julia process. The package provides both the library and CLI;
 importing it only defines their methods.
