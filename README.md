@@ -1,5 +1,9 @@
 # FilterGraphs
 
+[![CI](https://github.com/DarrylGamroth/JuliaFilterGraph/actions/workflows/cpu.yml/badge.svg?branch=main)](https://github.com/DarrylGamroth/JuliaFilterGraph/actions/workflows/cpu.yml)
+[![Codecov](https://codecov.io/gh/DarrylGamroth/JuliaFilterGraph/branch/main/graph/badge.svg)](https://app.codecov.io/gh/DarrylGamroth/JuliaFilterGraph)
+[![Tested with Aqua.jl](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
+
 FilterGraphs prepares scientific Algorithms as Nodes in a typed, configured
 Graph and executes the Graph on the CPU or through supported CUDA and AMDGPU
 capture adapters. FilterGraphPipeWire exposes a prepared Graph as one PipeWire

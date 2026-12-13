@@ -1,5 +1,9 @@
 # FilterGraphAlgorithms
 
+[![CI](https://github.com/DarrylGamroth/JuliaFilterGraph/actions/workflows/cpu.yml/badge.svg?branch=main)](https://github.com/DarrylGamroth/JuliaFilterGraph/actions/workflows/cpu.yml)
+[![Codecov for the FilterGraphAlgorithms test suite](https://codecov.io/gh/DarrylGamroth/JuliaFilterGraph/branch/main/graph/badge.svg?flag=FilterGraphAlgorithms)](https://app.codecov.io/gh/DarrylGamroth/JuliaFilterGraph/flags)
+[![Tested with Aqua.jl](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](test/aqua.jl)
+
 Scientists define an Algorithm's equations, ports, calibration inputs, properties
 and state here. FilterGraphs connects the Algorithms, runs the graph and reports
 which outputs are ready. It also handles CUDA Graph replay. For a live PipeWire
