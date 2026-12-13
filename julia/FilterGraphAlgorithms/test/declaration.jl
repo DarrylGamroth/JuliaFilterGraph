@@ -382,6 +382,7 @@ end
         FrameDelayF32,
         ExposureMeanF32,
         ArrayStatisticsF32,
+        WelchPsdF32,
         DocrimeExcitationF32,
         DocrimeBinaryExcitationF32,
         DocrimeCovarianceF32,

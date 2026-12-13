@@ -1250,3 +1250,10 @@ name = "tip-tilt-to-actuators"
 element_type = "Float32"
 version = 1
 definition = "F32 dimensionless matrix mapping normalized-pupil tip/tilt metre-OPD coefficients to mirror actuator metre-OPD commands in declared command order."
+
+[[schemas]]
+constant = "WELCH_PSD_F64_V1"
+name = "welch-psd"
+element_type = "Float64"
+version = 1
+definition = "Rank-one F64 Welch power spectral density packet. The first eight words are sample rate in Hz, FFT length, hop in samples, target averages, averages used, samples collected in the current window, discontinuity count since reset, and input extent. All fields except sample rate are nonnegative integers represented exactly. The remaining words are channel-major PSD bins from DC through Nyquist, in input units squared per Hz. Bin k is at k times sample rate divided by FFT length. The periodic Hann window uses mean removal and 50 percent overlap. Averages used is zero before a complete window or after loss of continuity, when all density bins are zero."

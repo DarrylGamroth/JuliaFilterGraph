@@ -437,3 +437,57 @@ bounded per-lane work and a reduction suited to the backend. Preserve finite
 checks and inspect inference, generated code and warmed allocations. Qualify
 numerical outputs and retained state before interpreting component or complete
 chain timings.
+
+## Streaming power spectral density
+
+`WelchPsdF32` (`welch-psd-f32`) accepts a complete signed Float32 vector on
+`sample`. Deploy it in an independent CPU analysis graph. Set `extent`,
+`input_schema`, and the nominal `sample_rate_hz` of the source. `fft_length`
+defaults to 2048 and accepts even lengths from 4 through 65,536. `averages`
+defaults to 8 and accepts 1 through 256 periodograms. Owned numeric arrays
+must fit 256 MiB.
+
+Each segment uses mean removal, a periodic Hann window and 50% overlap. The
+one-sided density integrates over Fourier bins in units squared, using
+bin width `sample_rate_hz / fft_length`. Interior bins are doubled to account
+for both sides of the transform. The DC and Nyquist bins retain their original
+power. The average includes the latest consecutive periodograms up to the
+configured count and begins with the first complete window.
+
+`spectrum` is a Float64 vector with schema `pipewireao/welch-psd-f64/1`.
+After eight header words, each channel contributes `fft_length / 2 + 1` bins
+in DC-through-Nyquist order. Channels follow the input order. All header
+count fields are represented as exact Float64 integers.
+
+| Zero-based index | Quantity |
+| --- | --- |
+| 0 | Sample rate in Hz |
+| 1 | FFT length |
+| 2 | Hop length in samples |
+| 3 | Target periodogram count |
+| 4 | Periodograms used in the current spectrum |
+| 5 | Samples collected in the current window, including retained overlap |
+| 6 | Discontinuity count since reset, saturating at 2⁵³ |
+| 7 | Input channel count |
+
+The FFT and average update at each hop. Between updates, bins retain the last
+complete spectrum while the header reports current collection progress.
+The sample count is the FFT length on the arrival that completes a segment.
+When the periodogram count is zero, all bins are zero.
+
+Continuity follows acquisition domain, generation, and sequence when available.
+Otherwise it requires consecutive publication sequence numbers. A change
+between identity modes, a sequence gap, or a marked discontinuity begins a
+new window. Duplicate and stale acquisitions, missing metadata, corrupted
+frames, and nonfinite samples clear the current window and averages.
+A publication counter alone has no epoch. An unmarked decrease discards that
+arrival and anchors the counter at its sequence. Further consecutive samples
+then fill a fresh window. Within the same acquisition domain and generation,
+stale acquisition sequences are discarded and the counter stays at the last
+observed sequence. Reset clears continuity and its counter. The result uses
+publication time and sequence from the current input when available.
+
+When a PipeWire source provides acquisition identity, request the optional
+`META_ACQUISITION_IDENTITY` record on the matching `PipeWireNode` input via
+`input_metadata`. The SPA Header provides the fallback on streams that
+only publish a frame sequence.

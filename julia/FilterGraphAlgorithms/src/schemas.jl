@@ -751,6 +751,18 @@ actuator metre-OPD commands in declared command order.
 """
 const TIP_TILT_TO_ACTUATORS_V1 = "pipewireao/tip-tilt-to-actuators-f32/1"
 
+"""
+Rank-one F64 Welch power spectral density packet. The first eight words are sample rate in
+Hz, FFT length, hop in samples, target averages, averages used, samples collected in the
+current window, discontinuity count since reset, and input extent. All fields except sample
+rate are nonnegative integers represented exactly. The remaining words are channel-major PSD
+bins from DC through Nyquist, in input units squared per Hz. Bin k is at k times sample rate
+divided by FFT length. The periodic Hann window uses mean removal and 50 percent overlap.
+Averages used is zero before a complete window or after loss of continuity, when all density
+bins are zero.
+"""
+const WELCH_PSD_F64_V1 = "pipewireao/welch-psd-f64/1"
+
 const _SCHEMA_ELEMENT_TYPES = Dict{String,DataType}(
     BIQUAD_COEFFICIENTS_V1 => Float32,
     MODAL_LQG_COEFFICIENTS_V1 => Float32,
@@ -927,6 +939,7 @@ const _SCHEMA_ELEMENT_TYPES = Dict{String,DataType}(
     APPLIED_DM_COMMAND_OPD_UM_V1 => Float32,
     CONTROLLER_TO_TIP_TILT_V1 => Float32,
     TIP_TILT_TO_ACTUATORS_V1 => Float32,
+    WELCH_PSD_F64_V1 => Float64,
 )
 
 """

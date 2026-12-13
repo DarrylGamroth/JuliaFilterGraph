@@ -19,6 +19,7 @@ export required_sample_metadata
 using LinearAlgebra
 using SparseArrays: SparseMatrixCSC, rowvals, nonzeros, nzrange
 using SIMD: Vec
+import FFTW
 import SimpleChains
 import Statistics
 import AdaptiveOpticsCalibration
@@ -59,6 +60,7 @@ include("lowpass_design.jl")
 include("algorithms/control/frame_delay.jl")
 include("algorithms/vector/exposure_mean.jl")
 include("algorithms/statistics/array_statistics.jl")
+include("algorithms/statistics/welch_psd.jl")
 include("algorithms/control/closed_loop_correction.jl")
 include("algorithms/control/closed_loop_integrator.jl")
 include("algorithms/control/pseudo_open_loop_reconstruction.jl")
@@ -149,6 +151,7 @@ algorithms() = (
     FrameDelayF32,
     ExposureMeanF32,
     ArrayStatisticsF32,
+    WelchPsdF32,
     DocrimeExcitationF32,
     DocrimeBinaryExcitationF32,
     DocrimeCovarianceF32,
@@ -242,6 +245,8 @@ export MlLlowfsInvalidStandardDeviation
 export MlLlowfsNonFiniteInput
 export MlLlowfsNonFiniteOutput
 export MlLlowfsParametersMissing
+
+export WELCH_PSD_F64_V1, WelchPsdF32, WelchPsdF32Configuration
 
 export ArrayStatisticsF32, ArrayStatisticsF32Configuration
 export ArrayStatisticsFailure, ArrayStatisticsNonFiniteInput
