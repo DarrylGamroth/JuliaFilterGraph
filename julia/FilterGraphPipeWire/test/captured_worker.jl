@@ -22,6 +22,13 @@ function FG._process_captured_admitted!(out, g::FakeGraph, input, metadata, ::No
     return g.availability
 end
 
+function submission_bytes(graph, executions, types, sample, metadata)
+    # Measure the frontend in isolation. No concurrent worker consumes this slot.
+    slot = FG._captured_worker(graph, (; recorded=executions), nothing, types)
+    return @allocated FG._submit_captured_admitted!(
+        Returns(nothing), FG._worker_copy!, slot, sample, metadata)
+end
+
 function read_signal(ready)
     timedwait(() -> isready(ready), 10.0; pollint=0.001) === :ok ||
         error("worker notification timed out")
@@ -36,6 +43,11 @@ end
     graph = FakeGraph(formats, formats, (; x=zeros(Float32, 2)), (; x=nothing),
         first(executions), (; x=true), nothing)
     types = FG.GraphResultTypes{typeof(graph.availability),Rejection}()
+    frame = (; x=Float32[2, 3])
+    metadata = (; x=FilterGraphAlgorithms._admitted_sample_metadata(SampleMetadata(17)))
+    submission_bytes(graph, executions, types, frame, metadata)
+    @test submission_bytes(graph, executions, types, frame, metadata) == 0
+
     worker = FG._captured_worker(graph, (; recorded=executions), () -> put!(ready, nothing), types)
     worker.task = Threads.@spawn FG._run_captured_worker!(worker)
     try
