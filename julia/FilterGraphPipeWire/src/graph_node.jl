@@ -134,31 +134,6 @@ end
     return NamedTuple{keys(bindings)}(arrays)
 end
 
-function _require_supported_graph(
-    graph::Union{PreparedGraph,PreparedCapturedGraph},
-)
-    publication_api = if isdefined(PipeWireAO, :set_output_available!)
-        hasmethod(
-            PipeWireAO.buffer_header,
-            Tuple{NdArrayFilterBuffer{false}},
-        ) && hasmethod(
-            PipeWireAO.set_buffer_header!,
-            Tuple{NdArrayFilterBuffer{true},BufferHeader},
-        ) && hasmethod(
-            getfield(PipeWireAO, :set_output_available!),
-            Tuple{NdArrayFilterBuffer{true},Bool},
-        )
-    else
-        false
-    end
-    publication_api || throw(
-        ArgumentError(
-            "PipeWireAO does not provide ndarray output availability and Header metadata",
-        ),
-    )
-    return graph
-end
-
 function _append_graph_ports!(
     ports,
     formats::NamedTuple,
@@ -799,7 +774,6 @@ function PreparedGraphOwner(
     diagnostics=(),
     local_output::Union{Nothing,Pair{Symbol}}=nothing,
 )
-    _require_supported_graph(graph)
     !isnothing(frame_observer) &&
         (defer_first_input ||
          (join !== nothing && !(join isa FilterGraphs.PreparedComposition))) && throw(
@@ -1279,7 +1253,6 @@ function PreparedCapturedGraphOwner(graph::PreparedCapturedGraph; require_reset_
             "captured PipeWire Nodes require host readback in public output Port order",
         ),
     )
-    _require_supported_graph(graph)
     input_bindings = _port_bindings(graph.input_formats)
     output_bindings = _port_bindings(NamedTuple{published_outputs}(graph.output_formats))
     sources = NamedTuple{keys(graph.output_formats)}(graph.output_metadata_sources)
@@ -1287,10 +1260,8 @@ function PreparedCapturedGraphOwner(graph::PreparedCapturedGraph; require_reset_
     # Reuse the CUDA owner's pinned arrays. A compact image needs a full
     # scratch array only to preserve the warm-up input downloaded below.
     staged_inputs = map(keys(input_bindings)) do name
-        if isdefined(FilterGraphs, :_captured_input_staging)
-            buffer = FilterGraphs._captured_input_staging(graph.executable, name)
-            buffer === nothing || return buffer
-        end
+        buffer = FilterGraphs._captured_input_staging(graph.executable, name)
+        buffer === nothing || return buffer
         return _allocate_warm_buffer(input_bindings[name])
     end
     staged_inputs = NamedTuple{keys(input_bindings)}(staged_inputs)
@@ -1854,9 +1825,7 @@ end
 _feedback_node_declaration(::Union{FilterGraphs.PreparedNode{D},FilterGraphs.CapturedNode{D}}) where {D} = D
 
 function _recoverable_pupil_flux_rejection(graph, failure)
-    # FilterGraphAlgorithms 0.13.11 did not declare this rejection.
-    isdefined(FilterGraphAlgorithms, :PyramidPixelImageInsufficientFlux) &&
-        failure === FilterGraphAlgorithms.PyramidPixelImageInsufficientFlux || return false
+    failure === FilterGraphAlgorithms.PyramidPixelImageInsufficientFlux || return false
     index = graph.rejection.node
     1 <= index <= length(graph.nodes) || return false
     _feedback_node_declaration(graph.nodes[index]) === PyramidPupilImageF32 || return false
@@ -2210,14 +2179,9 @@ function _process_graph_buffers!(
     _all_inputs_available(values(owner.input_bindings), inputs, 1) ||
         return nothing
     input_arrays = _borrow_buffers(owner.input_bindings, inputs)
-    staged_inputs = if isdefined(FilterGraphs, :_stage_callback_inputs!)
-        FilterGraphs._stage_callback_inputs!(
-            _copy_captured_staging!, owner.graph.executable, owner.staged_inputs, input_arrays,
-        )
-    else
-        _copy_captured_staging!(values(owner.staged_inputs), values(input_arrays))
-        owner.staged_inputs
-    end
+    staged_inputs = FilterGraphs._stage_callback_inputs!(
+        _copy_captured_staging!, owner.graph.executable, owner.staged_inputs, input_arrays,
+    )
     input_metadata = _input_metadata(owner.input_bindings, inputs)
     _retain_input_metadata!(values(owner.input_records),inputs,values(input_metadata),1)
     output_metadata = FilterGraphs._captured_output_metadata_admitted(

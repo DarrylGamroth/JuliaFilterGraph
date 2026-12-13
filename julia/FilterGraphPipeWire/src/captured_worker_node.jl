@@ -165,8 +165,6 @@ function PipeWireNode(worker::FilterGraphs.CapturedWorker;
         input_metadata::NamedTuple=NamedTuple(),
         output_metadata::NamedTuple=NamedTuple(),
         reference_clock::PipeWireAO.MetadataClock=PipeWireAO.METADATA_CLOCK_REALTIME)
-    isdefined(PipeWireAO, :enable_completion!) || throw(ArgumentError(
-        "captured worker Nodes require PipeWireAO.jl with deferred ndarray completion"))
     Sys.islinux() || throw(ArgumentError("captured worker PipeWire Nodes require Linux"))
     Threads.threadpool() === :interactive || throw(ArgumentError(
         "captured worker PipeWire Nodes require an interactive control thread"))
@@ -181,7 +179,6 @@ function PipeWireNode(worker::FilterGraphs.CapturedWorker;
         throw(ArgumentError("captured worker Nodes require every host readback Port in order"))
     length(graph.input_formats) == 1 ||
         throw(ArgumentError("captured worker Nodes require one frame input"))
-    _require_supported_graph(graph)
     output_formats = NamedTuple{published_outputs}(graph.output_formats)
     input_bindings = _port_bindings(graph.input_formats)
     output_bindings = _port_bindings(output_formats)

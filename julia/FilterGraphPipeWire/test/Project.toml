@@ -15,7 +15,7 @@ FilterGraphPipeWire = {path = ".."}
 
 [compat]
 Aqua = "0.8"
-PipeWireAO = "0.9.7"
+PipeWireAO = "0.9.10"
 FITSIO = "0.17"
 JSON = "1"
 ForwardDiff = "0.10, 1"

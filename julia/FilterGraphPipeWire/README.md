@@ -122,17 +122,15 @@ it, deliver the completing input or primary frame again with an output buffer
 large enough for the record. If every negotiated buffer is too small, the
 output needs a larger metadata allocation.
 
-Scientific algorithms remain in FilterGraphAlgorithms. The native SDK requires
-PipeWireAO 0.9.7 / PipeWireAO_jll 4.0.2+0 or newer within the supported majors.
-Owner-loop command endpoints additionally require a native SDK exporting
-`pw_ndarray_filter_get_loop`.
+Scientific algorithms remain in FilterGraphAlgorithms. Use PipeWireAO.jl
+0.9.10 and PipeWireAO_jll 4.0.13+0 or newer within the supported majors.
 
 ## Deferred CUDA publication
 
 Use an interactive control thread and at least two default threads
 (`julia --threads=2,1`). Both the driver and Node need a Linux PipeWireAO
 build supporting deferred ndarray completion and publication windows.
-Use PipeWireAO.jl with `enable_completion!` and an event-driven data loop.
+Use an event-driven data loop.
 The ordinary captured graph Node remains
 synchronous.
 
