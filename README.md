@@ -26,7 +26,9 @@ done
 
 The environment script uses the General registry and DarrylGamroth's
 [PackageRegistry](https://github.com/DarrylGamroth/PackageRegistry). It selects
-the three local package sources and the public AdaptiveOpticsCalibration release.
+the three local package sources. FilterGraphAlgorithms requires registered
+AdaptiveOpticsCalibration 0.18.x. The script reports the resolved version and
+source tree hash.
 FilterGraphPipeWire uses [PipeWireAO.jl](https://github.com/DarrylGamroth/PipeWireAO.jl)
 for the native host interface.
 
