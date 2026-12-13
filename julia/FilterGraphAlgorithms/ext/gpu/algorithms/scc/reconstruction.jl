@@ -123,6 +123,8 @@ function _projection_with_finite_input(
     return project, _FiniteInput()
 end
 
+_finalize_reconstruction(device, matrix, captured) = captured
+
 function _prepare_capture(
     ::CompleteTransition,
     device,
@@ -149,7 +151,7 @@ function _prepare_capture(
         frame_status,
         lanes,
     )
-    return DenseVectorReconstruction(
+    captured = DenseVectorReconstruction(
         _validate_projection_values!(
             backend,
             VALIDATION_WORKGROUP_SIZE,
@@ -172,6 +174,7 @@ function _prepare_capture(
             DenseReconstructionNonFiniteOutput,
         ),
     )
+    return _finalize_reconstruction(device, prepared.plan.matrix, captured)
 end
 
 preflight(::DenseVectorReconstruction) = nothing
