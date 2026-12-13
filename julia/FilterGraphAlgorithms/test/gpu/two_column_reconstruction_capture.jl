@@ -7,18 +7,20 @@ import FilterGraphs: process!, reset!
 const FGA = FilterGraphAlgorithms
 const CUDAX = Base.get_extension(FGA, :FilterGraphAlgorithmsCUDAExt)
 
-function reconstruction_graph(matrix; schema="org.example.test.reconstructor/1")
-    rows = size(matrix, 1)
+function reconstruction_graph(matrix; schema="org.example.test.reconstructor/1",
+        input_schema="org.example.test.reconstruction-input/1",
+        output_schema="org.example.test.reconstruction-output/1")
+    rows, columns = size(matrix)
     graph = mktemp() do path, io
         write(io, """
         filter.graph = {
           nodes = [
             { type = ndarray name = upstream label = vector-offset-f32
-              config = { extent = 2 schema = org.example.test.reconstruction-input/1 } }
+              config = { extent = $columns schema = $input_schema } }
             { type = ndarray name = reconstruct label = dense-vector-reconstructor-f32
-              config = { input_count = 2 output_count = $rows initial_reconstructor = null
-                input_schema = org.example.test.reconstruction-input/1
-                output_schema = org.example.test.reconstruction-output/1
+              config = { input_count = $columns output_count = $rows initial_reconstructor = null
+                input_schema = $input_schema
+                output_schema = $output_schema
                 reconstructor_schema = $schema } }
           ]
           links = [ { output = "upstream:output" input = "reconstruct:ordered-input" } ]
@@ -40,6 +42,33 @@ function native_node_count(adapter)
     count = Ref{Csize_t}(0)
     CUDA.CUDACore.cuGraphGetNodes(graph, C_NULL, count)
     return count[]
+end
+
+@testset "Captured native mirror feedback uses the fixed Float64 tree" begin
+    for (rows, columns) in ((13, 69), (2, 519))
+        matrix = zeros(Float32, rows, columns)
+        matrix[:, 1] .= 2.0f0^60
+        matrix[:, 2] .= 1
+        matrix[:, 17] .= -2.0f0^60
+        graph = reconstruction_graph(matrix;
+            input_schema=NATIVE_PDM_CONSTRAINT_FEEDBACK_V1,
+            output_schema=CONTROLLER_CONSTRAINT_FEEDBACK_V1)
+        captured = prepare_captured_graph(graph, CUDA.device())
+        outputs = (output=zeros(Float32, rows),)
+        x = ones(Float32, columns)
+        @test process!(outputs, captured, (requested=x,)) == (output=true,)
+        @test outputs.output == ones(Float32, rows)
+        x[1] = floatmax(Float32)
+        @test process!(outputs, captured, (requested=x,)) === DenseReconstructionNonFiniteOutput
+        @test outputs.output == ones(Float32, rows)
+        x[end] = NaN32
+        @test process!(outputs, captured, (requested=x,)) === VectorLinearCombinationNonFiniteInput
+        @test outputs.output == ones(Float32, rows)
+        x[end] = 0
+        x[17] = floatmax(Float32)
+        @test process!(outputs, captured, (requested=x,)) == (output=true,)
+        @test outputs.output == ones(Float32, rows)
+    end
 end
 
 @testset "CUDA two-column GEMV bound and captured failure priority" begin

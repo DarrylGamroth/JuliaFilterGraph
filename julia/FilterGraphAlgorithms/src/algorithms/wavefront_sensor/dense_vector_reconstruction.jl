@@ -1,40 +1,68 @@
-# The calibrated X/Y ramp projection has one observable FP32 boundary per
-# actuator. Keep the coefficients in FP32 and widen before either product.
-struct _TipTiltToActuators <: AbstractMatrix{Float32}
+# Widen operands before multiplication. The visible vector still rounds to Float32.
+struct _WideVectorProjection <: AbstractMatrix{Float32}
     coefficients::Matrix{Float32}
 end
 
-Base.size(matrix::_TipTiltToActuators) = size(matrix.coefficients)
-Base.dataids(matrix::_TipTiltToActuators) = Base.dataids(matrix.coefficients)
-Base.getindex(matrix::_TipTiltToActuators, row::Int, column::Int) =
+Base.size(matrix::_WideVectorProjection) = size(matrix.coefficients)
+Base.dataids(matrix::_WideVectorProjection) = Base.dataids(matrix.coefficients)
+Base.getindex(matrix::_WideVectorProjection, row::Int, column::Int) =
     matrix.coefficients[row, column]
 
-@inline function _tip_tilt_projection(matrix, input, row)
+@inline function _two_axis_projection(matrix, input, row)
     @inbounds begin
         x = Float64(matrix[row, 1]) * Float64(input[1])
         return Float32(fma(Float64(matrix[row, 2]), Float64(input[2]), x))
     end
 end
 
-function LinearAlgebra.mul!(output::AbstractVector{Float32}, matrix::_TipTiltToActuators,
+# Match the GPU's fixed 32-lane reduction. Keeping the partial sums in tuples
+# avoids adding mutable scratch to the matrix or allocating during processing.
+@inline _pair_partials(x, ::Val{N}) where {N} = ntuple(i -> x[i] + x[i + N], Val(N))
+
+function _controller_feedback_projection(matrix, input, row)
+    partial = ntuple(Val(32)) do lane
+        total = 0.0
+        @inbounds for column in lane:32:length(input)
+            total = fma(Float64(matrix[row, column]), Float64(input[column]), total)
+        end
+        return total
+    end
+    sums16 = _pair_partials(partial, Val(16))
+    sums8 = _pair_partials(sums16, Val(8))
+    sums4 = _pair_partials(sums8, Val(4))
+    sums2 = _pair_partials(sums4, Val(2))
+    return Float32(sums2[1] + sums2[2])
+end
+
+function _requires_fp64_projection(configuration)
+    configuration.coefficient_storage == "fp32" || return false
+    ports = (configuration.input_schema, configuration.output_schema)
+    return (configuration.input_count == 2 &&
+            (configuration.reconstructor_schema == TIP_TILT_TO_ACTUATORS_V1 ||
+             ports == (CENTER_OF_GRAVITY_OFFSET_V1, CONTROLLER_RESIDUAL_ERROR_V1))) ||
+        ports == (NATIVE_PDM_CONSTRAINT_FEEDBACK_V1, CONTROLLER_CONSTRAINT_FEEDBACK_V1)
+end
+
+function LinearAlgebra.mul!(output::AbstractVector{Float32}, matrix::_WideVectorProjection,
         input::AbstractVector{Float32})
     Base.require_one_based_indexing(output, input)
-    size(matrix) == (length(output), 2) && length(input) == 2 ||
-        throw(DimensionMismatch("tip-tilt projection requires two ordered axes"))
+    size(matrix) == (length(output), length(input)) ||
+        throw(DimensionMismatch("incompatible projection dimensions"))
+    project = length(input) == 2 ? _two_axis_projection : _controller_feedback_projection
     for row in eachindex(output)
-        output[row] = _tip_tilt_projection(matrix.coefficients, input, row)
+        output[row] = project(matrix.coefficients, input, row)
     end
     return output
 end
 
-_tip_tilt_plan(matrix) = _prepared_dense_reconstructor_plan(
-    _TipTiltToActuators(convert(Matrix{Float32}, matrix)),
+_wide_vector_plan(matrix) = _prepared_dense_reconstructor_plan(
+    _WideVectorProjection(convert(Matrix{Float32}, matrix)),
 )
 
 function _replace_vector_reconstructor(
-    ::DenseReconstructorPlan{Float32,_TipTiltToActuators}, values,
+    ::DenseReconstructorPlan{Float32,_WideVectorProjection}, values,
 )
-    return _tip_tilt_plan(_owned_dense_reconstructor(values).matrix)
+    return _wide_vector_plan(_owned_dense_reconstructor(values).matrix)
 end
 
 # Avoid a second matrix and a scatter when only a small amount of coefficient
@@ -156,7 +184,13 @@ so either failure withholds the previously published external output.
     operators use scalar multiplication or copying, including their signed-zero
     behavior. With default FP32 storage, a two-column `TIP_TILT_TO_ACTUATORS_V1`
     calibration projects both axes in Float64 and rounds once to Float32 before
-    any downstream subtraction. Other dense matrices use the ordinary FP32 product.
+    any downstream subtraction. The same rule applies to two-coordinate
+    `CENTER_OF_GRAVITY_OFFSET_V1` to `CONTROLLER_RESIDUAL_ERROR_V1` projections.
+    `NATIVE_PDM_CONSTRAINT_FEEDBACK_V1` to `CONTROLLER_CONSTRAINT_FEEDBACK_V1`
+    projections also accumulate in Float64. For widths other than two, each of
+    32 partial sums visits every 32nd column. Add pairs at offsets 16, 8, 4,
+    2 and 1, then round to Float32 and check the result. Intermediate products
+    can exceed the Float32 range and still cancel to a finite output.
     `coefficient_storage` defaults
     to `"fp32"`. Set it to `"fp16"` for row-scaled Float16 coefficients with
     Float32 ports and accumulation. On the CPU, the FP32 plan can skip exactly zero
@@ -209,9 +243,8 @@ so either failure withholds the previously published external output.
             plan = _configure_dense_reconstructor_storage(
                 DenseReconstructorPlan(Float32, rows, columns, initial), configuration.coefficient_storage)
         end
-        if columns == 2 && configuration.coefficient_storage == "fp32" &&
-                configuration.reconstructor_schema == TIP_TILT_TO_ACTUATORS_V1
-            plan = _tip_tilt_plan(plan.matrix)
+        if _requires_fp64_projection(configuration)
+            plan = _wide_vector_plan(plan.matrix)
         end
         # Parameter replacement keeps the workspace. Reserve space for any
         # eligible row count of this shape, including an initially dense fit.
