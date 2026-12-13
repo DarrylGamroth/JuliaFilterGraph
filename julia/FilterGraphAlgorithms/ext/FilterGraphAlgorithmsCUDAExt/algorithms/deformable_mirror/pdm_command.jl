@@ -32,8 +32,8 @@ end
         frame_status, committed_current,
         requested, lower_limits, upper_limits, slew_limits,
         slew, input_failure, output_failure,
-        ::Val{CheckInput},
-) where {CheckInput}
+        ::Val{CheckInput}, ::Val{Adopt},
+) where {CheckInput,Adopt}
     lane = Int(@index(Local, Linear))
     frame_valid = @inbounds iszero(frame_status[1])
     input_valid = frame_valid
@@ -81,7 +81,7 @@ end
         if lane == 1
             @inbounds frame_status[1] = output_failure
         end
-    elseif input_valid
+    elseif input_valid && Adopt
         actuator = lane
         while actuator <= length(committed_current)
             @inbounds committed_current[actuator] = candidate_current[actuator]
@@ -96,7 +96,8 @@ function _enqueue_pdm!(captured::PdmCommand, execution::_PdmBlock)
         captured.frame_status, captured.committed_current,
         captured.requested, captured.lower_limits, captured.upper_limits,
         captured.slew_limits, captured.slew, captured.input_failure, captured.output_failure,
-        _pdm_check_input(captured.validate_input!); ndrange=PDM_COMMAND_LANES,
+        _pdm_check_input(captured.validate_input!), Val(!(captured.adopt! isa _PendingCommand));
+        ndrange=PDM_COMMAND_LANES,
     )
     return nothing
 end

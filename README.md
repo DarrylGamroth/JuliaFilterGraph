@@ -53,6 +53,22 @@ publishes from retained staging only after successful completion. The callback
 still waits for the GPU, so it has no guaranteed upper bound on that wait.
 Run `test/cuda/pyramid_pupil.jl` to check placement, readback and recovery.
 
+For opt-in whole-frame acceptance on CUDA, use `prepare_captured_worker` with
+at least two default Julia threads. This path accepts a limited set of adapters.
+It records both directions between accepted and candidate state. The single
+caller stages host Arrays with `try_submit_captured!` and can then release
+the input loan. Set `on_ready` to wake an external loop. Treat the wakeup as
+a hint and poll with `try_take_captured!(accept, outputs, worker)`. A successful
+frame advances history only if the predicate accepts it. Check freshness,
+supervision and the remaining publication budget there. Use `expire_captured!`
+to suppress a late frame. Continue polling until it drains before submitting
+again. Bound how long the receiver holds the last accepted command independently.
+
+Close the worker on the control plane before destroying the wakeup target.
+This experimental API leaves synchronous PipeWire processing unchanged.
+It provides no scheduling guarantee. Run the worker tests with
+`julia --threads=2,0 --project=<gpu-environment> test/cuda/captured_worker.jl`.
+
 The CUDA tests for masked host inputs, ordered centroiding and crop normalization
 run with `julia --project=<gpu-environment> test/cuda/selected_pixels.jl`. Use an
 environment with the local FilterGraphAlgorithms and FilterGraphs packages,
