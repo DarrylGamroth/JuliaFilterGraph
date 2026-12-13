@@ -2,18 +2,30 @@
 # enters CUDA during execution. Release/acquire transfers the whole slot.
 @enum _WorkerPhase::UInt8 _Idle _Running _Complete _Deciding _Failed _Closed
 
-mutable struct CapturedWorker{G,P}
+mutable struct CapturedWorker{G,P,I,M,R}
     graph::G
     phases::P
     task::Task
     @atomic state::_WorkerPhase
     expired::Bool
     reverse::Bool
-    inputs::NamedTuple
-    metadata::NamedTuple
-    result::Any
+    inputs::I
+    metadata::M
+    result::Union{Nothing,R}
     failure::Any
     on_ready::Any
+end
+
+# Size the single slot for the prepared graph. In particular, keep admitted
+# metadata concrete through publication, including when a sample has no facts.
+_worker_inputs(executable) = executable.host_inputs
+
+function _captured_worker(graph, phases, on_ready, ::GraphResultTypes{A,F}) where {A,F}
+    inputs = _worker_inputs(graph.executable)
+    metadata = map(FilterGraphAlgorithms._admitted_sample_metadata, graph.default_input_metadata)
+    return CapturedWorker{typeof(graph),typeof(phases),typeof(inputs),typeof(metadata),Union{A,F}}(
+        graph, phases, current_task(), _Idle, false, false, inputs, metadata,
+        nothing, nothing, on_ready)
 end
 
 function _retain_paired_state end
@@ -46,8 +58,7 @@ function prepare_captured_worker(graph::PreparedGraph, device; on_ready=nothing,
     Threads.threadpoolsize(:default) >= 2 || throw(GraphConfigurationError(
         "captured worker requires at least two default threads"))
     owner, phases = _prepare_capture_owner(graph, device, true; kwargs...)
-    worker = CapturedWorker(owner, phases, current_task(), _Idle, false, false,
-        NamedTuple(), NamedTuple(), nothing, nothing, on_ready)
+    worker = _captured_worker(owner, phases, on_ready, owner.result_types)
     reset!(worker)
     worker.task = Threads.@spawn _run_captured_worker!(worker)
     return worker
@@ -123,7 +134,7 @@ function _submit_captured_admitted!(reserve, copy_inputs!, worker::CapturedWorke
     g = worker.graph
     worker.inputs = _stage_callback_inputs!(copy_inputs!, g.executable,
         g.executable.host_inputs, inputs)
-    worker.metadata = metadata
+    worker.metadata = map(FilterGraphAlgorithms._admitted_sample_metadata, metadata)
     worker.expired = false
     reserve()
     _set_worker_phase!(worker, _Running)

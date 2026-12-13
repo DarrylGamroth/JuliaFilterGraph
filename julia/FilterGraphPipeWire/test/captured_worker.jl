@@ -35,8 +35,8 @@ end
     executions = ((; host_inputs=(; x=zeros(Float32, 2))), (; host_inputs=(; x=zeros(Float32, 2))))
     graph = FakeGraph(formats, formats, (; x=zeros(Float32, 2)), (; x=nothing),
         first(executions), (; x=true), nothing)
-    worker = FG.CapturedWorker(graph, (; recorded=executions), current_task(), FG._Idle,
-        false, false, NamedTuple(), NamedTuple(), nothing, nothing, () -> put!(ready, nothing))
+    types = FG.GraphResultTypes{typeof(graph.availability),Rejection}()
+    worker = FG._captured_worker(graph, (; recorded=executions), () -> put!(ready, nothing), types)
     worker.task = Threads.@spawn FG._run_captured_worker!(worker)
     try
         sample = (; x=Float32[2, 3])
@@ -55,9 +55,13 @@ end
         @test FG.try_take_captured!(Returns(true), out, worker) === graph.availability
         @test out.x == Float32[2, 3]
         @test graph.executable === last(executions)
+        @test !worker.metadata.x.present
 
-        @test FG.try_submit_captured!(worker, (; x=Float32[4, 5]))
+        facts = SampleMetadata(17; terminal=true)
+        @test FG.try_submit_captured!(worker, (; x=Float32[4, 5]), (; x=facts))
         read_signal(ready)
+        @test worker.metadata.x.present && worker.metadata.x.value === facts
+        @test worker.inputs.x === last(executions).host_inputs.x
         owner = PW.CapturedWorkerOwner(worker, formats, formats,
             PW._metadata_snapshots(formats), PW._metadata_snapshots(formats),
             (1,), true, true, true, false)
@@ -78,6 +82,7 @@ end
 
         @test FG.try_submit_captured!(worker, (; x=Float32[-1, 0]))
         read_signal(ready)
+        @test !worker.metadata.x.present
         @test FG.try_take_captured!(Returns(true), out, worker) === LowFlux
         @test graph.executable === last(executions)
         @test out.x == Float32[2, 3]
