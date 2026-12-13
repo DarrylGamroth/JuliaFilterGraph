@@ -1,0 +1,192 @@
+# One serialized frontend owns admission and publication. Only the worker
+# enters CUDA during execution. Release/acquire transfers the whole slot.
+@enum _WorkerPhase::UInt8 _Idle _Running _Complete _Deciding _Failed _Closed
+
+mutable struct CapturedWorker{G,P}
+    graph::G
+    phases::P
+    task::Task
+    @atomic state::_WorkerPhase
+    expired::Bool
+    reverse::Bool
+    inputs::NamedTuple
+    metadata::NamedTuple
+    result::Any
+    failure::Any
+end
+
+function _retain_paired_state end
+
+_paired_nodes(context, args...) =
+    throw(GraphConfigurationError("paired capture requires a qualified CUDA backend"))
+
+_worker_phase(worker) = @atomic :acquire worker.state
+_set_worker_phase!(worker, state) = @atomic :release worker.state = state
+
+"""
+    prepare_captured_worker(graph, device; on_ready=nothing, kwargs...)
+
+Record two CUDA executions for whole-frame acceptance. Takes the same keywords
+as [`prepare_captured_graph`](@ref). Only explicitly qualified adapters are
+accepted. Feedback, if present, must bind one private final vector result to
+a single integrator. Failed or expired frames preserve *all* earlier history.
+
+Use one serialized caller, two or more default Julia threads and an available
+worker CPU. The polling task yields while idle. The optional zero-argument
+`on_ready` callback runs on the worker after each result is available, including
+rejections and faults. It must only signal an external loop and must never
+block or throw. Keep its target alive through close. The loop must poll and
+check freshness on its own thread.
+A shared Julia thread pool does not reserve a thread. Always `close` on the control
+plane, where waiting for the driver is permitted. Keep the worker's graph,
+staging and executables private. No scheduling or deadline guarantee is made.
+"""
+function prepare_captured_worker(graph::PreparedGraph, device; on_ready=nothing, kwargs...)
+    Threads.threadpoolsize(:default) >= 2 || throw(GraphConfigurationError(
+        "captured worker requires at least two default threads"))
+    owner, phases = _prepare_capture_owner(graph, device, true; kwargs...)
+    worker = CapturedWorker(owner, phases, current_task(), _Idle, false, false,
+        NamedTuple(), NamedTuple(), nothing, nothing)
+    reset!(worker)
+    worker.task = Threads.@spawn _run_captured_worker!(worker, on_ready)
+    return worker
+end
+
+function _run_captured_worker!(worker, on_ready)
+    graph = worker.graph
+    while true
+        state = _worker_phase(worker)
+        state === _Closed && return
+        if state !== _Running
+            yield()
+            continue
+        end
+        phase = try
+            worker.result = _process_captured_admitted!(graph.host_outputs,
+                graph, worker.inputs, worker.metadata, graph.result_types)
+            _Complete
+        catch error
+            worker.failure = error
+            _Failed
+        end
+        _set_worker_phase!(worker, phase)
+        # After release the caller may already be deciding or closing. A
+        # failed signal must terminate the task without overwriting its state.
+        on_ready === nothing || on_ready()
+        phase === _Failed && return
+    end
+end
+
+function _check_worker(worker)
+    state = _worker_phase(worker)
+    state === _Deciding && throw(CapturedGraphBusy())
+    state === _Failed && throw(worker.failure)
+    state === _Closed && throw(InvalidStateException("captured worker closed", :closed))
+    istaskfailed(worker.task) && throw(TaskFailedException(worker.task))
+    return state
+end
+
+_worker_copy!(::Tuple{}, ::Tuple{}) = nothing
+function _worker_copy!(destinations::Tuple, sources::Tuple)
+    copyto!(first(destinations), first(sources))
+    return _worker_copy!(Base.tail(destinations), Base.tail(sources))
+end
+
+"""
+    try_submit_captured!(worker, inputs[, metadata]) -> Bool
+
+Stage host inputs before returning. False means the single slot is still
+occupied, even if a previous frame has already expired or finished.
+"""
+function try_submit_captured!(worker::CapturedWorker, inputs::NamedTuple,
+        metadata::NamedTuple=worker.graph.default_input_metadata)
+    _check_worker(worker) === _Idle || return false
+    g = worker.graph
+    ordered = _validate_external_arrays(:input, g.input_formats, inputs)
+    all(a -> a isa Array, values(ordered)) ||
+        throw(ArgumentError("worker submission requires host Arrays"))
+    worker.metadata = _validate_external_metadata(g.input_formats, metadata)
+    worker.inputs = _stage_callback_inputs!(_worker_copy!, g.executable,
+        g.executable.host_inputs, ordered)
+    worker.expired = false
+    _set_worker_phase!(worker, _Running)
+    return true
+end
+
+"""Irrevocably expire the pending frame without releasing its buffers."""
+function expire_captured!(worker::CapturedWorker)
+    if _worker_phase(worker) !== _Deciding
+        _check_worker(worker) === _Idle && return false
+    end
+    worker.expired = true
+    return true
+end
+
+"""
+    try_take_captured!(accept, outputs, worker)
+
+Poll once. Return `nothing` while running, `:discarded` after expiry, or the
+ordinary captured result. The predicate runs only after completion and must
+check the command lease with enough margin for publication. Only a successful
+accepted frame changes the supplied host Arrays or advances controller state.
+"""
+function try_take_captured!(accept, outputs::NamedTuple, worker::CapturedWorker)
+    state = _check_worker(worker)
+    state === _Running && return nothing
+    state === _Complete || throw(ArgumentError("no pending captured frame"))
+    g = worker.graph
+    if worker.expired
+        _set_worker_phase!(worker, _Idle)
+        return :discarded
+    end
+    result = worker.result
+    if result === g.availability
+        formats = _select_captured_ports(g.output_formats, keys(g.host_outputs))
+        ordered = _validate_external_arrays(:output, formats, outputs)
+        all(a -> a isa Array, values(ordered)) ||
+            throw(ArgumentError("worker publication requires host Arrays"))
+        _validate_external_output_aliases!(keys(formats), values(ordered))
+        _set_worker_phase!(worker, _Deciding)
+        try
+            # Only expiry may re-enter the decision. A throwing predicate
+            # discards this candidate and leaves the accepted slot intact.
+            accept() && !worker.expired || return :discarded
+            _worker_copy!(values(ordered), values(g.host_outputs))
+            worker.reverse = !worker.reverse
+            g.executable = worker.phases.recorded[worker.reverse ? 2 : 1]
+            return result
+        finally
+            _set_worker_phase!(worker, _Idle)
+        end
+    end
+    _set_worker_phase!(worker, _Idle)
+    return result
+end
+
+"""Reset accepted state and delayed feedback at an idle control-plane boundary."""
+function reset!(worker::CapturedWorker)
+    _check_worker(worker) === _Idle || throw(CapturedGraphBusy())
+    g = worker.graph
+    g.executable = first(worker.phases.recorded)
+    worker.reverse = false
+    try
+        reset!(g)
+    catch error
+        worker.failure = error
+        _set_worker_phase!(worker, _Failed)
+        rethrow()
+    end
+    return worker
+end
+
+function Base.close(worker::CapturedWorker)
+    (current_task() === worker.task || _worker_phase(worker) === _Deciding) &&
+        throw(CapturedGraphBusy())
+    # Control plane only. Wait for a real completion even on expiry.
+    while _worker_phase(worker) === _Running && !istaskdone(worker.task)
+        yield()
+    end
+    _set_worker_phase!(worker, _Closed)
+    wait(worker.task)
+    return nothing
+end

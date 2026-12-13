@@ -341,7 +341,7 @@ enqueue!(captured::PyramidPupilImage) = _enqueue_pupil_image!(captured.mean!, ca
 
 function _enqueue_pupil_image!(mean!, captured)
     snapshot = _pupil_gain_snapshot(captured.validate!)
-    gain_buffers = snapshot === nothing ? nothing : (; committed=captured.previous_gain, current=snapshot)
+    gain_buffers = _pupil_gain_buffers(captured.previous_gain, snapshot)
     _enqueue_pupil_mean!(mean!, captured, gain_buffers)
     captured.pixels!(
         _pupil_pixel_storage(captured.output), captured.frame_status, captured.image,
@@ -437,6 +437,9 @@ struct _BoundedPupil{G}
     bound::_FiniteBound
 end
 
+# A paired capture reads the old gain directly throughout the frame.
+_pupil_gain_buffers(old, snapshot) = snapshot === nothing || snapshot === old ?
+    nothing : (; committed=old, current=snapshot)
 _pupil_gain_snapshot(validation) = nothing
 _pupil_gain_snapshot(validation::_BoundedPupil) = validation.snapshot
 _pupil_mean_adopts_gain(mean) = false

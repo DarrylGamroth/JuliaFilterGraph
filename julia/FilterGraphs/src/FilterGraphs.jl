@@ -24,6 +24,7 @@ include("captured_feedback.jl")
 include("captured_aliases.jl")
 include("captured_validation.jl")
 include("captured_pipeline.jl")
+include("captured_worker.jl")
 include("gpu_progressive_graph.jl")
 include("gpu_readout_graph.jl")
 include("latest_hold.jl")
@@ -62,6 +63,7 @@ export captured_graph_state
 public captured_loop_properties
 export captured_workgroup_profile
 export prepare_captured_graph
+export prepare_captured_worker, try_submit_captured!, try_take_captured!, expire_captured!
 export process_device!
 public OutputSnapshot, prepare_output_snapshot, try_snapshot!, snapshot_ready
 export prepare_captured_pipeline

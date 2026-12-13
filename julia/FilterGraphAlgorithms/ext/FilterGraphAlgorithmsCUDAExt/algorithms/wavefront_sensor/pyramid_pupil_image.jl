@@ -13,7 +13,7 @@ _with_ordered_pupil_pixels(mean::_PupilMean{true}, ordered) =
 
 function _enqueue_ordered_pupil_mean_with_gain!(pupil::PyramidPupilImage)
     snapshot = _pupil_gain_snapshot(pupil.validate!)
-    gain_buffers = (; committed=pupil.previous_gain, current=snapshot)
+    gain_buffers = _pupil_gain_buffers(pupil.previous_gain, snapshot)
     _enqueue_pupil_mean!(pupil.mean!, pupil, gain_buffers)
     return nothing
 end

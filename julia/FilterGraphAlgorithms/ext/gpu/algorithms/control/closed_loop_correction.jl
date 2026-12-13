@@ -116,7 +116,7 @@ end
         correction, controller_state, candidate_output, candidate_state, frame_status,
         hidden_in_state, expansion, hidden_modes, committed_state, committed_output, has_output,
         residual_error, gain, pole, hidden_gain, closed_buffer,
-        output_failure, vote, feedback
+        output_failure, vote, feedback, next_has_output=nothing
 )
     lane = Int(@index(Local, Linear))
     valid = @inbounds iszero(frame_status[1])
@@ -172,12 +172,15 @@ end
             @inbounds begin
                 correction[index] = candidate_output[index]
                 controller_state[index] = candidate_state[index]
-                committed_state[index] = candidate_state[index]
-                committed_output[index] = candidate_output[index]
+                if next_has_output === nothing
+                    committed_state[index] = candidate_state[index]
+                    committed_output[index] = candidate_output[index]
+                end
             end
             index += VALIDATION_WORKGROUP_SIZE
         end
-        lane == 1 && @inbounds(has_output[1] = Int32(1))
+        flag = next_has_output === nothing ? has_output : next_has_output
+        lane == 1 && @inbounds(flag[1] = Int32(1))
     end
 end
 
@@ -326,7 +329,8 @@ function enqueue!(captured::ClosedLoopCorrection)
         v.candidate_state, captured.frame_status, v.hidden_in_state,
         _expansion_values(captured.projections.hidden_to_shape), v.hidden_modes, v.committed_state, v.committed_output, captured.has_output,
         v.residual_error, captured.gain, captured.pole,
-        captured.hidden_mode_gain, captured.closed_buffer, captured.failures.output, k.vote, feedback;
+        captured.hidden_mode_gain, captured.closed_buffer, captured.failures.output, k.vote, feedback,
+        get(k, :next_has_output, nothing);
         ndrange = VALIDATION_WORKGROUP_SIZE)
     return nothing
 end

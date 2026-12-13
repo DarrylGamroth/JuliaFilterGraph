@@ -6,10 +6,19 @@ import FilterGraphAlgorithms: VectorLinearCombinationF32, VectorLinearCombinatio
 @inline _vector_combination_value(left_scale, left, right_scale, right) =
     fma(left_scale, left, right_scale * right)
 
-@kernel function _vector_combination_candidate!(candidate, left, right, left_scale, right_scale, status)
+@kernel function _vector_combination_candidate!(candidate, left, right, left_scale,
+        right_scale, status, failure=nothing, current=nothing)
     index = @index(Global, Linear)
-    if index <= length(candidate) && @inbounds(iszero(status[1]))
-        @inbounds candidate[index] = _vector_combination_value(left_scale, left[index], right_scale, right[index])
+    if index <= length(candidate) && _candidate_active(status, failure)
+        @inbounds begin
+            offset = right[index]
+            value = _vector_combination_value(left_scale, left[index], right_scale, offset)
+            candidate[index] = value
+            if current !== nothing
+                current[index] = offset
+            end
+        end
+        _check_candidate!(status, failure, value)
     end
 end
 

@@ -624,9 +624,13 @@ Set `batched_readback=true` to submit status and host outputs together on
 supported CUDA drivers. Each batch covers exactly one frame. Device-only
 consumers, other backends and unsupported drivers keep ordinary transfers.
 """
-function prepare_captured_graph(
+prepare_captured_graph(graph::PreparedGraph, device; kwargs...) =
+    _prepare_capture_owner(graph, device, false; kwargs...)
+
+function _prepare_capture_owner(
     graph::PreparedGraph,
-    device;
+    device,
+    paired::Bool;
     feedback::NamedTuple=NamedTuple(),
     outputs=keys(graph.output_formats),
     readback::Union{Nothing,Tuple}=nothing,
@@ -687,34 +691,47 @@ function prepare_captured_graph(
             rethrow()
         end
         camera_metadata = _prepare_captured_camera_metadata(context, graph, nodes, ports)
-        executable = _prepare_captured_executable(context, frame_status, nodes, bindings,
-            graph.input_routes, device_inputs, node_outputs)
-        device_inputs = _select_captured_ports(device_inputs, ports.inputs)
-        device_outputs = _select_captured_ports(device_outputs, ports.outputs)
+        public_inputs = _select_captured_ports(device_inputs, ports.inputs)
+        public_outputs = _select_captured_ports(device_outputs, ports.outputs)
         input_formats = _select_captured_ports(graph.input_formats, ports.inputs)
         output_formats = _select_captured_ports(graph.output_formats, ports.outputs)
-        if host_pixel_selection
-            executable = _prepare_captured_host_selection(
-                context, executable, graph, unfused_nodes, frame_status, bindings,
-                device_inputs, node_outputs,
-            )
-        end
-        executable = _prepare_captured_inputs(context, executable, device_inputs)
         host_outputs = map(format -> _allocate_captured_host_buffer(context, format),
             _select_captured_ports(output_formats, staged_names))
-        if batched_readback
-            executable = _prepare_captured_readback(context, executable, host_outputs, device_outputs)
+        function record(scheduled, compact, feedback_edges)
+            captured = _prepare_captured_executable(context, frame_status, scheduled,
+                feedback_edges, graph.input_routes, device_inputs, node_outputs)
+            if host_pixel_selection
+                captured = _prepare_captured_host_selection(context, captured, graph,
+                    compact, frame_status, feedback_edges, public_inputs, node_outputs)
+            end
+            captured = _prepare_captured_inputs(context, captured, public_inputs)
+            return batched_readback ? _prepare_captured_readback(
+                context, captured, host_outputs, public_outputs) : captured
         end
+        phases = if paired
+            variants = _paired_nodes(context, graph, nodes, bindings,
+                device_inputs, node_outputs, public_outputs)
+            # Retain both sets of addresses, including the second validity
+            # flag. Warming the reverse direction can write the first slot.
+            recorded = map(variants) do variant
+                capture = record(variant, variant, ())
+                _retain_paired_state(capture, variants, bindings)
+            end
+            (; recorded)
+        else
+            nothing
+        end
+        executable = paired ? first(phases.recorded) : record(nodes, unfused_nodes, bindings)
         closed_properties = _prepare_captured_closed_properties(context, graph.nodes, unfused_nodes)
         availability = NamedTuple{keys(output_formats)}(
             map(_ -> true, values(output_formats)),
         )
-        return PreparedCapturedGraph(
+        owner = PreparedCapturedGraph(
             context,
             executable,
             nodes,
-            device_inputs,
-            device_outputs,
+            public_inputs,
+            public_outputs,
             host_outputs,
             input_formats,
             output_formats,
@@ -734,6 +751,7 @@ function prepare_captured_graph(
             camera_metadata,
             closed_properties,
         )
+        return paired ? (owner, phases) : owner
     end
 end
 
