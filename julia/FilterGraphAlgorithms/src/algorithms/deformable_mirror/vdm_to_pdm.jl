@@ -55,7 +55,7 @@ destination coordinates and columns select the source coordinates. Both
 matrices are copied into dense Julia storage and must be nonempty, compatible,
 and finite.
 """
-struct VdmToPdmPlan{T<:Union{Float32,Float64}} <: AbstractAlgorithmPlan
+struct VdmToPdmPlan{T<:AbstractFloat} <: AbstractAlgorithmPlan
     active_to_full::Matrix{T}
     vdm_to_pdm::Matrix{T}
     active_to_full_execution::CpuCompletionExecution{T}
@@ -65,7 +65,7 @@ struct VdmToPdmPlan{T<:Union{Float32,Float64}} <: AbstractAlgorithmPlan
     function VdmToPdmPlan(
         active_to_full::AbstractMatrix{T},
         vdm_to_pdm::AbstractMatrix{T},
-    ) where {T<:Union{Float32,Float64}}
+    ) where {T<:AbstractFloat}
         isempty(active_to_full) && throw(
             ArgumentError("active-to-full VDM projection must be nonempty"),
         )

@@ -10,17 +10,17 @@ logically immutable calibration arrays and project only the new offset. Callers
 must pair these maps with the downstream completion and physical projection from
 the same calibration. Projection runs during parameter adoption.
 """
-struct VdmShapeOffsetPlan <: AbstractAlgorithmPlan
-    active_to_full::Matrix{Float32}
-    pdm_to_vdm::Matrix{Float32}
-    shape_projection::Matrix{Float32}
+struct VdmShapeOffsetPlan{T<:AbstractFloat} <: AbstractAlgorithmPlan
+    active_to_full::Matrix{T}
+    pdm_to_vdm::Matrix{T}
+    shape_projection::Matrix{T}
     controlled_actuators::Vector{Bool}
-    shape_offset::Vector{Float32}
-    active_offset::Vector{Float32}
+    shape_offset::Vector{T}
+    active_offset::Vector{T}
 end
 
-function VdmShapeOffsetPlan(completion::AbstractMatrix{Float32}, inverse::AbstractMatrix{Float32},
-    offset::AbstractVector{Float32})
+function VdmShapeOffsetPlan(completion::AbstractMatrix{T}, inverse::AbstractMatrix{T},
+    offset::AbstractVector{T}) where {T<:AbstractFloat}
     Base.require_one_based_indexing(completion, inverse, offset)
     !isempty(completion) && !isempty(inverse) || throw(ArgumentError("shape projections must be nonempty"))
     size(completion, 1) == size(inverse, 1) && size(inverse, 2) == length(offset) ||
@@ -43,7 +43,7 @@ _replace_shape_completion(plan::VdmShapeOffsetPlan, values) =
     VdmShapeOffsetPlan(values, plan.pdm_to_vdm, plan.shape_offset)
 _replace_shape_inverse(plan::VdmShapeOffsetPlan, values) =
     VdmShapeOffsetPlan(plan.active_to_full, values, plan.shape_offset)
-function _replace_shape_offset(plan::VdmShapeOffsetPlan, values::AbstractVector{Float32})
+function _replace_shape_offset(plan::VdmShapeOffsetPlan{T}, values::AbstractVector{T}) where {T}
     Base.require_one_based_indexing(values)
     length(values)==length(plan.shape_offset) || throw(DimensionMismatch("physical shape offset extent differs"))
     all(isfinite,values) || throw(ArgumentError("shape offset must be finite"))
@@ -60,8 +60,9 @@ _vdm_shape_storage_alias(destination,plan::VdmShapeOffsetPlan) =
     Base.mightalias(destination,plan.shape_projection) || Base.mightalias(destination,plan.controlled_actuators) ||
     Base.mightalias(destination,plan.shape_offset) || Base.mightalias(destination,plan.active_offset)
 
-function _process_vdm_shape_offset!(output::AbstractVector{Float32}, current::AbstractVector{Float32},
-    workspace::VectorLinearCombinationWorkspace, plan::VdmShapeOffsetPlan, requested::AbstractVector{Float32})
+function _process_vdm_shape_offset!(output::AbstractVector{T}, current::AbstractVector{T},
+    workspace::VectorLinearCombinationWorkspace{T}, plan::VdmShapeOffsetPlan{T},
+    requested::AbstractVector{T}) where {T}
     Base.require_one_based_indexing(output, current, requested)
     length(output) == length(requested) == length(plan.active_offset) == length(workspace.candidate_output) &&
         length(current) == length(plan.shape_offset) || throw(DimensionMismatch("shape offset output extents differ"))

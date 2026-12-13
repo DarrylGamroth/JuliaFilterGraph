@@ -47,14 +47,14 @@ function LinearAlgebra.mul!(y::AbstractVector{T}, A::_SelectionReconstructor{T},
     return y
 end
 
-function DenseReconstructorPlan(A::Diagonal{T}) where {T<:Union{Float32,Float64}}
+function DenseReconstructorPlan(A::Diagonal{T}) where {T<:AbstractFloat}
     Base.require_one_based_indexing(A)
     isempty(A.diag) && throw(ArgumentError("reconstructor matrix must be nonempty"))
     all(isfinite, A.diag) || throw(ArgumentError("reconstructor coefficients must be finite"))
     return _prepared_dense_reconstructor_plan(Diagonal(Vector{T}(A.diag)))
 end
 
-function DenseReconstructorPlan(::Type{T}, rows::Int, columns::Int, scale::UniformScaling) where {T<:Union{Float32,Float64}}
+function DenseReconstructorPlan(::Type{T}, rows::Int, columns::Int, scale::UniformScaling) where {T<:AbstractFloat}
     _validate_dense_reconstructor_dimensions(rows, columns, T)
     rows == columns || throw(DimensionMismatch("uniform scaling requires a square reconstructor"))
     gain = T(scale.λ)
@@ -62,7 +62,7 @@ function DenseReconstructorPlan(::Type{T}, rows::Int, columns::Int, scale::Unifo
     return _prepared_dense_reconstructor_plan(_UniformReconstructor(gain, rows))
 end
 
-function DenseReconstructorPlan(::Type{T}, rows::Int, columns::Int, A::AbstractMatrix{T}) where {T<:Union{Float32,Float64}}
+function DenseReconstructorPlan(::Type{T}, rows::Int, columns::Int, A::AbstractMatrix{T}) where {T<:AbstractFloat}
     _validate_dense_reconstructor_dimensions(rows, columns, T)
     size(A) == (rows, columns) || throw(DimensionMismatch("initial reconstructor dimensions"))
     return DenseReconstructorPlan(A)
@@ -101,7 +101,7 @@ function _exact_reconstructor(A::AbstractMatrix{T}) where {T}
     return selection && all(!iszero, selected) ? _SelectionReconstructor{T}(selected, columns) : nothing
 end
 
-function DenseReconstructorPlan(A::SparseMatrixCSC{T}) where {T<:Union{Float32,Float64}}
+function DenseReconstructorPlan(A::SparseMatrixCSC{T}) where {T<:AbstractFloat}
     isempty(A) && throw(ArgumentError("reconstructor matrix must be nonempty"))
     all(isfinite, nonzeros(A)) || throw(ArgumentError("reconstructor coefficients must be finite"))
     compact = _exact_reconstructor(A)

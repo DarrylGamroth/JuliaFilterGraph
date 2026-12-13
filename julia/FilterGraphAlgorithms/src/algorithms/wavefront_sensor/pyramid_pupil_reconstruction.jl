@@ -101,10 +101,10 @@ function _multiply_row_major_pupil_reconstructor!(output, packed, input)
         dot0 = dot1 = dot2 = dot3 = 0f0
         @simd for column in 1:columns
             measurement = input[column]
-            dot0 = muladd(packed[column, row], measurement, dot0)
-            dot1 = muladd(packed[column, row + 1], measurement, dot1)
-            dot2 = muladd(packed[column, row + 2], measurement, dot2)
-            dot3 = muladd(packed[column, row + 3], measurement, dot3)
+            dot0 = fma(packed[column, row], measurement, dot0)
+            dot1 = fma(packed[column, row + 1], measurement, dot1)
+            dot2 = fma(packed[column, row + 2], measurement, dot2)
+            dot3 = fma(packed[column, row + 3], measurement, dot3)
         end
         output[row] = dot0
         output[row + 1] = dot1
@@ -114,7 +114,7 @@ function _multiply_row_major_pupil_reconstructor!(output, packed, input)
     @inbounds for row in blocked_rows + 1:rows
         dot = 0f0
         @simd for column in 1:columns
-            dot = muladd(packed[column, row], input[column], dot)
+            dot = fma(packed[column, row], input[column], dot)
         end
         output[row] = dot
     end

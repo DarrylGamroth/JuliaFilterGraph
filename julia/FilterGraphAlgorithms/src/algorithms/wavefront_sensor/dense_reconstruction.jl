@@ -21,7 +21,7 @@ and sparse matrices selecting one input per output retain compact storage.
 Other matrices use Julia column-major storage.
 """
 struct DenseReconstructorPlan{
-    T<:Union{Float32,Float64},
+    T<:AbstractFloat,
     M<:AbstractMatrix{T},
 } <: AbstractAlgorithmPlan
     matrix::M
@@ -36,7 +36,7 @@ struct DenseReconstructorPlan{
         execution::Union{Nothing,_PackedReconstructorRows{T},_RowMajorPupilReconstruction}=nothing,
         inspect_structure::Bool=false,
     ) where {
-        T<:Union{Float32,Float64},
+        T<:AbstractFloat,
         M<:AbstractMatrix{T},
     } = new{T,M}(matrix, execution, inspect_structure)
 end
@@ -99,7 +99,7 @@ function _prepare_packed_reconstructor(
 end
 
 function _prepared_dense_reconstructor_plan(matrix::M) where {
-    T<:Union{Float32,Float64},
+    T<:AbstractFloat,
     M<:AbstractMatrix{T},
 }
     return DenseReconstructorPlan{T,M}(matrix)
@@ -109,7 +109,7 @@ DenseReconstructorPlan(matrix::AbstractMatrix) = _owned_dense_reconstructor(matr
 
 function _owned_dense_reconstructor(
     matrix::AbstractMatrix{T},
-) where {T<:Union{Float32,Float64}}
+) where {T<:AbstractFloat}
     Base.require_one_based_indexing(matrix)
     isempty(matrix) &&
         throw(ArgumentError("reconstructor matrix must be nonempty"))
@@ -123,7 +123,7 @@ function DenseReconstructorPlan(
     rows::Int,
     columns::Int,
     row_major_values::Union{Nothing,AbstractVector},
-) where {T<:Union{Float32,Float64}}
+) where {T<:AbstractFloat}
     _validate_dense_reconstructor_dimensions(rows, columns, T)
     matrix = zeros(T, rows, columns)
     if !isnothing(row_major_values)
@@ -223,7 +223,7 @@ port order. An already ordered vector needs only the packed-output buffer.
 Reconstruction has no committed mathematical state.
 """
 struct DenseReconstructorWorkspace{
-    T<:Union{Float32,Float64},
+    T<:AbstractFloat,
     V<:AbstractVector{T},
 }
     ordered_input::V
@@ -231,7 +231,7 @@ struct DenseReconstructorWorkspace{
 end
 
 function _prepared_dense_reconstructor_workspace(values::V, packed_output::V=similar(values, 0)) where {
-    T<:Union{Float32,Float64},
+    T<:AbstractFloat,
     V<:AbstractVector{T},
 }
     return DenseReconstructorWorkspace{T,V}(values, packed_output)
@@ -272,7 +272,7 @@ function _validate_dense_reconstructor_dimensions(
     rows > 0 || throw(ArgumentError("reconstructed extent must be positive"))
     columns > 0 || throw(ArgumentError("reconstructor input extent must be positive"))
     element_count = Base.Checked.checked_mul(rows, columns)
-    byte_count = Base.Checked.checked_mul(element_count, sizeof(T))
+    byte_count = Base.Checked.checked_mul(element_count, Base.elsize(Vector{T}))
     UInt64(byte_count) <= UInt64(typemax(UInt32)) || throw(
         ArgumentError("reconstructor byte extent must fit UInt32"),
     )

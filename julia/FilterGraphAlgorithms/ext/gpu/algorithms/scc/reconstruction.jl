@@ -39,8 +39,15 @@ _prepare_dense_vector_projection(device, matrix, output, input, _status, lanes) 
 struct CompactReconstructorProjection{Launch,Coefficients}
     project!::Launch
     coefficients::Coefficients
+    finite_for_finite_input::Bool
 end
 
+_compact_projection_bounded(device, matrix) = false
+_finite_dense_reconstruction_output(projection::CompactReconstructorProjection, ::_FiniteInput) =
+    projection.finite_for_finite_input
+
+_capture_reconstructor(device, matrix::FilterGraphAlgorithms._TipTiltToActuators) =
+    _capture_array(device, matrix.coefficients)
 _capture_reconstructor(device, matrix::Diagonal) = _capture_array(device, matrix.diag)
 _capture_reconstructor(device, matrix::FilterGraphAlgorithms._UniformReconstructor) = matrix.scale
 _capture_reconstructor(device, matrix::FilterGraphAlgorithms._SelectionReconstructor) =
@@ -50,7 +57,8 @@ _is_identity_reconstructor(::Any) = false
 _is_identity_reconstructor(matrix::FilterGraphAlgorithms._UniformReconstructor) = isone(matrix.scale)
 
 function _prepare_dense_vector_projection(
-    device, matrix::Union{Diagonal,FilterGraphAlgorithms._UniformReconstructor,
+    device, matrix::Union{Diagonal,FilterGraphAlgorithms._TipTiltToActuators,
+        FilterGraphAlgorithms._UniformReconstructor,
         FilterGraphAlgorithms._SelectionReconstructor}, output, input, _status, _lanes,
 )
     size(matrix) == (length(output), length(input)) ||
@@ -65,9 +73,12 @@ function _prepare_dense_vector_projection(
     return CompactReconstructorProjection(
         _compact_reconstructor_projection!(backend, PROJECTION_WORKGROUP_SIZE),
         _capture_reconstructor(device, matrix),
+        _compact_projection_bounded(device, matrix),
     )
 end
 
+@inline _reconstruct_coordinate(matrix::AbstractMatrix{Float32}, input, row) =
+    FilterGraphAlgorithms._tip_tilt_projection(matrix, input, row)
 @inline _reconstruct_coordinate(scale::AbstractFloat, input, row) = @inbounds scale * input[row]
 @inline _reconstruct_coordinate(diagonal::AbstractVector{<:AbstractFloat}, input, row) =
     @inbounds diagonal[row] * input[row]

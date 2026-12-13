@@ -310,4 +310,13 @@ end
     end
 end
 
+@testset "SCC dot product uses one rounding per multiply-add" begin
+    for T in (Float32, Float64)
+        e = eps(T)
+        left = T[-1, 1 + e]
+        right = T[1, 1 - e]
+        @test FilterGraphAlgorithms._scc_dot(left, right) == -(e * e)
+    end
+end
+
 end

@@ -6,7 +6,7 @@ Progressive state for a dense reconstruction assembled from measurement blocks.
 once before terminal publication.
 """
 mutable struct IncrementalDenseReconstructionWorkspace{
-    T<:Union{Float32,Float64},
+    T<:AbstractFloat,
     Values<:AbstractVector{T},
     Seen<:AbstractVector{Bool},
 }
@@ -26,7 +26,7 @@ function _prepared_incremental_dense_reconstruction_workspace(
     candidate_reconstructed::Values,
     seen::Seen,
 ) where {
-    T<:Union{Float32,Float64},
+    T<:AbstractFloat,
     Values<:AbstractVector{T},
     Seen<:AbstractVector{Bool},
 }
@@ -242,7 +242,7 @@ rows must be disjoint when called concurrently.
     measurement::T,
     output_rows,
     row_offset::Int=0,
-) where {T<:Union{Float32,Float64}}
+) where {T<:AbstractFloat}
     @inbounds @simd for output in output_rows
         candidate[output] = fma(matrix[output + row_offset, column], measurement, candidate[output])
     end
@@ -256,7 +256,7 @@ function _accumulate_incremental_dense_reconstruction_columns!(
     columns::AbstractVector{UInt32},
     items::UnitRange{Int},
     row_offset::Int=0,
-) where {T<:Union{Float32,Float64}}
+) where {T<:AbstractFloat}
     output_rows = eachindex(candidate)
     next_item = _accumulate_incremental_dense_column_groups!(
         candidate, matrix, measurements, columns, items, output_rows, row_offset,

@@ -36,12 +36,12 @@ end
             @inbounds weight = weights[measurement]
             if !iszero(weight)
                 @inbounds coefficient = interaction[measurement, controller]
-                @inbounds rhs_value = muladd(
+                @inbounds rhs_value = fma(
                     coefficient,
                     weight * measurements[measurement],
                     rhs_value,
                 )
-                diagonal_value = muladd(
+                diagonal_value = fma(
                     weight * coefficient,
                     coefficient,
                     diagonal_value,
@@ -51,7 +51,7 @@ end
         if !iszero(regularization)
             for penalty in axes(regularization_operator, 1)
                 @inbounds coefficient = regularization_operator[penalty, controller]
-                diagonal_value = muladd(
+                diagonal_value = fma(
                     regularization * coefficient,
                     coefficient,
                     diagonal_value,
@@ -104,7 +104,7 @@ end
                 norm_rhs = @inline FilterGraphAlgorithms._scc_norm(residual)
                 rho = zero(T)
                 for controller in eachindex(residual)
-                    @inbounds rho = muladd(residual[controller], preconditioned[controller], rho)
+                    @inbounds rho = fma(residual[controller], preconditioned[controller], rho)
                 end
                 if !isfinite(rho) || rho <= zero(T)
                     @inbounds frame_status[1] = singular_failure
@@ -131,7 +131,7 @@ end
         # Publish zero to the adjoint scratch without evaluating the masked row.
         if !iszero(weight)
             for controller in eachindex(direction)
-                @inbounds value = muladd(
+                @inbounds value = fma(
                     interaction[measurement, controller],
                     direction[controller],
                     value,
@@ -152,7 +152,7 @@ end
        @inbounds(iszero(frame_status[1]) && iszero(solve_state[1]))
         value = zero(eltype(regularization_product))
         for controller in eachindex(direction)
-            @inbounds value = muladd(
+            @inbounds value = fma(
                 regularization_operator[penalty, controller],
                 direction[controller],
                 value,
@@ -171,7 +171,7 @@ end
        @inbounds(iszero(frame_status[1]) && iszero(solve_state[1]))
         value = zero(eltype(operator_direction))
         for measurement in eachindex(measurement_product)
-            @inbounds value = muladd(
+            @inbounds value = fma(
                 interaction[measurement, controller],
                 measurement_product[measurement],
                 value,
@@ -180,13 +180,13 @@ end
         if !iszero(regularization)
             regularized = zero(eltype(operator_direction))
             for penalty in eachindex(regularization_product)
-                @inbounds regularized = muladd(
+                @inbounds regularized = fma(
                     regularization_operator[penalty, controller],
                     regularization_product[penalty],
                     regularized,
                 )
             end
-            value = muladd(regularization, regularized, value)
+            value = fma(regularization, regularized, value)
         end
         @inbounds operator_direction[controller] = value
     end
@@ -201,7 +201,7 @@ end
        @inbounds(iszero(frame_status[1]) && iszero(solve_state[1]))
         denominator = zero(eltype(direction))
         for controller in 1:length(direction)
-            @inbounds denominator = muladd(
+            @inbounds denominator = fma(
                 direction[controller],
                 operator_direction[controller],
                 denominator,
@@ -225,8 +225,8 @@ end
         @inbounds alpha = alpha_storage[1]
         @inbounds begin
             candidate[controller] =
-                muladd(alpha, direction[controller], candidate[controller])
-            residual[controller] = muladd(
+                fma(alpha, direction[controller], candidate[controller])
+            residual[controller] = fma(
                 -alpha,
                 operator_direction[controller],
                 residual[controller],
@@ -270,7 +270,7 @@ end
        @inbounds(iszero(frame_status[1]) && iszero(solve_state[1]))
         next_rho = zero(eltype(residual))
         for controller in 1:length(residual)
-            @inbounds next_rho = muladd(
+            @inbounds next_rho = fma(
                 residual[controller],
                 preconditioned[controller],
                 next_rho,
@@ -293,7 +293,7 @@ end
 )
     if controller <= length(direction) &&
        @inbounds(iszero(frame_status[1]) && iszero(solve_state[1]))
-        @inbounds direction[controller] = muladd(
+        @inbounds direction[controller] = fma(
             beta_storage[1],
             direction[controller],
             preconditioned[controller],

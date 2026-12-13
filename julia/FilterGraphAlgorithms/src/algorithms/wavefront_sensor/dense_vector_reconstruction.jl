@@ -1,3 +1,42 @@
+# The calibrated X/Y ramp projection has one observable FP32 boundary per
+# actuator. Keep the coefficients in FP32 and widen before either product.
+struct _TipTiltToActuators <: AbstractMatrix{Float32}
+    coefficients::Matrix{Float32}
+end
+
+Base.size(matrix::_TipTiltToActuators) = size(matrix.coefficients)
+Base.dataids(matrix::_TipTiltToActuators) = Base.dataids(matrix.coefficients)
+Base.getindex(matrix::_TipTiltToActuators, row::Int, column::Int) =
+    matrix.coefficients[row, column]
+
+@inline function _tip_tilt_projection(matrix, input, row)
+    @inbounds begin
+        x = Float64(matrix[row, 1]) * Float64(input[1])
+        return Float32(fma(Float64(matrix[row, 2]), Float64(input[2]), x))
+    end
+end
+
+function LinearAlgebra.mul!(output::AbstractVector{Float32}, matrix::_TipTiltToActuators,
+        input::AbstractVector{Float32})
+    Base.require_one_based_indexing(output, input)
+    size(matrix) == (length(output), 2) && length(input) == 2 ||
+        throw(DimensionMismatch("tip-tilt projection requires two ordered axes"))
+    for row in eachindex(output)
+        output[row] = _tip_tilt_projection(matrix.coefficients, input, row)
+    end
+    return output
+end
+
+_tip_tilt_plan(matrix) = _prepared_dense_reconstructor_plan(
+    _TipTiltToActuators(convert(Matrix{Float32}, matrix)),
+)
+
+function _replace_vector_reconstructor(
+    ::DenseReconstructorPlan{Float32,_TipTiltToActuators}, values,
+)
+    return _tip_tilt_plan(_owned_dense_reconstructor(values).matrix)
+end
+
 # Avoid a second matrix and a scatter when only a small amount of coefficient
 # data would be skipped. This CPU crossover is expressed in bytes per product.
 function _vector_packing_capacity(plan::DenseReconstructorPlan{Float32,<:_VectorMatrix})
@@ -61,7 +100,7 @@ function _process_dense_vector_reconstruction!(
     plan::DenseReconstructorPlan{T},
     input::AbstractVector{T},
     check_input::Val=Val(true),
-) where {T<:Union{Float32,Float64}}
+) where {T<:AbstractFloat}
     execution = plan.execution
     if isnothing(execution)
         return _process_vector_matrix!(output, workspace, plan.matrix, nothing, input, check_input)
@@ -115,7 +154,10 @@ so either failure withholds the previously published external output.
     to recognize exact diagonal, uniform scale, and one-input-per-row selections
     in ordinary FP32 calibration arrays at preparation and replacement. Compact
     operators use scalar multiplication or copying, including their signed-zero
-    behavior. A general matrix uses the ordinary FP32 product. `coefficient_storage` defaults
+    behavior. With default FP32 storage, a two-column `TIP_TILT_TO_ACTUATORS_V1`
+    calibration projects both axes in Float64 and rounds once to Float32 before
+    any downstream subtraction. Other dense matrices use the ordinary FP32 product.
+    `coefficient_storage` defaults
     to `"fp32"`. Set it to `"fp16"` for row-scaled Float16 coefficients with
     Float32 ports and accumulation. On the CPU, the FP32 plan can skip exactly zero
     output rows while preserving the declared coordinate order. Rebinding the matrix
@@ -166,6 +208,10 @@ so either failure withholds the previously published external output.
         else
             plan = _configure_dense_reconstructor_storage(
                 DenseReconstructorPlan(Float32, rows, columns, initial), configuration.coefficient_storage)
+        end
+        if columns == 2 && configuration.coefficient_storage == "fp32" &&
+                configuration.reconstructor_schema == TIP_TILT_TO_ACTUATORS_V1
+            plan = _tip_tilt_plan(plan.matrix)
         end
         # Parameter replacement keeps the workspace. Reserve space for any
         # eligible row count of this shape, including an initially dense fit.

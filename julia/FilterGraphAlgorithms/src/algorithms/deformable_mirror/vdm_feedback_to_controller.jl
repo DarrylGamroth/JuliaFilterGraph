@@ -9,6 +9,9 @@ _cpu_feedback_mightalias(output, ::CpuProjectionExecution) = false
 _cpu_feedback_mightalias(output, execution::EmbeddingProjection) =
     Base.mightalias(output, execution.rows)
 
+# Only native binary32/64 projections use the bitwise embedding detector.
+_cpu_feedback_projection_execution(projection::Matrix) = _cpu_projection_execution(projection)
+
 function _cpu_feedback_projection_execution(projection::Matrix{T}) where {T<:Union{Float32,Float64}}
     rows, columns = size(projection)
     rows > columns || return _cpu_projection_execution(projection)
@@ -62,14 +65,14 @@ subnormal-flushing mode retains dense multiplication. GPU preparation uses the
 embedding with disjoint buffers and otherwise uses the dense/identity/selection
 classifier.
 """
-struct VdmFeedbackToControllerPlan{T<:Union{Float32,Float64}} <:
+struct VdmFeedbackToControllerPlan{T<:AbstractFloat} <:
        AbstractAlgorithmPlan
     vdm_to_controller::Matrix{T}
     vdm_to_controller_execution::Union{CpuProjectionExecution,EmbeddingProjection}
 
     function VdmFeedbackToControllerPlan(
         vdm_to_controller::AbstractMatrix{T},
-    ) where {T<:Union{Float32,Float64}}
+    ) where {T<:AbstractFloat}
         isempty(vdm_to_controller) && throw(
             ArgumentError("VDM-to-controller projection must be nonempty"),
         )

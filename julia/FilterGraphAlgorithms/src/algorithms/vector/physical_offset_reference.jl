@@ -6,13 +6,13 @@ explicit sign, and `offset` and `correction` belong to the same snapshot.
 Cold admission may inspect these fields to verify calibration identity. Never
 mutate their arrays; use declared parameter replacement between frame calls.
 """
-struct PhysicalOffsetReferencePlan <: AbstractAlgorithmPlan
-    combination::VectorLinearCombinationPlan
-    physical_to_modes::Matrix{Float32}
-    modes_to_reference::Matrix{Float32}
-    offset::Vector{Float32}
-    correction::Vector{Float32}
-    reference_sign::Float32
+struct PhysicalOffsetReferencePlan{T<:AbstractFloat} <: AbstractAlgorithmPlan
+    combination::VectorLinearCombinationPlan{T}
+    physical_to_modes::Matrix{T}
+    modes_to_reference::Matrix{T}
+    offset::Vector{T}
+    correction::Vector{T}
+    reference_sign::T
 end
 
 function _physical_offset_reference_plan(combination, q, c, offset, reference_sign)

@@ -7,7 +7,7 @@ import FilterGraphs: process!, reset!
 const FGA = FilterGraphAlgorithms
 const CUDAX = Base.get_extension(FGA, :FilterGraphAlgorithmsCUDAExt)
 
-function reconstruction_graph(matrix)
+function reconstruction_graph(matrix; schema="org.example.test.reconstructor/1")
     rows = size(matrix, 1)
     graph = mktemp() do path, io
         write(io, """
@@ -19,7 +19,7 @@ function reconstruction_graph(matrix)
               config = { input_count = 2 output_count = $rows initial_reconstructor = null
                 input_schema = org.example.test.reconstruction-input/1
                 output_schema = org.example.test.reconstruction-output/1
-                reconstructor_schema = org.example.test.reconstructor/1 } }
+                reconstructor_schema = $schema } }
           ]
           links = [ { output = "upstream:output" input = "reconstruct:ordered-input" } ]
           inputs = [ "upstream:requested" "reconstruct:reconstructor" ]
@@ -54,6 +54,22 @@ end
         @test !CUDAX._finite_two_column_gemv(reshape(Float32[0.5, 0.5], 1, 2))
         @test !CUDAX._finite_two_column_gemv(hcat(matrix, zeros(Float32, 3)))
         @test !CUDAX._finite_two_column_gemv(Float64.(matrix))
+
+        for (fit, launches) in ((matrix, 1), (oversized, 2))
+            graph = reconstruction_graph(fit; schema=TIP_TILT_TO_ACTUATORS_V1)
+            captured = prepare_captured_graph(graph, CUDA.device())
+            adapter = last(captured.nodes).adapter
+            @test native_node_count(adapter) == launches
+            outputs = (output=fill(71f0, 3),)
+            x = fill(floatmax(Float32), 2)
+            if fit === oversized
+                @test process!(outputs, captured, (requested=x,)) === DenseReconstructionNonFiniteOutput
+                @test outputs.output == fill(71f0, 3)
+                x .= (0.125f0, -0.25f0)
+            end
+            @test process!(outputs, captured, (requested=x,)) == (output=true,)
+            @test outputs.output == Float32.(BigFloat.(fit) * BigFloat.(x))
+        end
 
         cpu = reconstruction_graph(matrix)
         prepared = last(cpu.nodes).prepared
