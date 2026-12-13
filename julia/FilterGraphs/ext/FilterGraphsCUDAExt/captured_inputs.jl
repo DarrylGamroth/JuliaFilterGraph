@@ -195,6 +195,12 @@ function FilterGraphs._prepare_captured_host_selection(
         graph, nodes, status, feedback, inputs, outputs)
 end
 
+FilterGraphs._worker_inputs(executable::CUDACapturedExecutable) =
+    _worker_inputs(executable.host_selection, executable.host_inputs)
+_worker_inputs(::Nothing, staging) = staging
+_worker_inputs(selection::HostPixelSelection{Port}, staging) where {Port} =
+    merge(staging, NamedTuple{(Port,)}((selection.host_pixels,)))
+
 # Finish the CPU gather while the callback still owns the loan. Only retained
 # arrays can reach asynchronous transfers or a fault quarantine.
 @inline function FilterGraphs._stage_callback_inputs!(
@@ -214,7 +220,7 @@ end
     FilterGraphAlgorithms.process!(selection.host_pixels, selection.selector, inputs[Port])
     omitted = NamedTuple{(Port,)}
     copy_inputs!(values(Base.structdiff(staging, omitted)), values(Base.structdiff(inputs, omitted)))
-    return merge(staging, omitted((selection.host_pixels,)))
+    return _worker_inputs(selection, staging)
 end
 
 @inline function _stage_captured_frame!(graph, inputs, ::Nothing)

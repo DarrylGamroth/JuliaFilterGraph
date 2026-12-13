@@ -58,14 +58,16 @@ function _complete_worker_frame!(owner, filter, outputs)
     worker = owner.worker
     graph = worker.graph
     records = values(owner.output_records)
-    names = keys(owner.output_bindings)
     try
-        if length(outputs) != length(names) || !(@atomic :acquire owner.active)
+        if length(outputs) != length(owner.output_bindings) || !(@atomic :acquire owner.active)
             expire_captured!(worker)
         end
         decide = function (_)
             # Copy metadata and payload while the fresh loans are unavailable.
             # Only the final lease check can allow the controller to advance.
+            # Derive the names here so inference sees the binding keys. A
+            # captured tuple of Symbols loses its values across the callback.
+            names = keys(owner.output_bindings)
             arrays = _borrow_buffers(owner.output_bindings, outputs)
             FilterGraphs._validate_external_output_aliases!(names, values(arrays))
             _preflight_output_slots!(records, map(_ -> 0, records), nothing, outputs, 1)
@@ -84,7 +86,7 @@ function _complete_worker_frame!(owner, filter, outputs)
         end
         result = FilterGraphs._take_captured_admitted!(decide, worker)
         if result isa NamedTuple
-            available = values(NamedTuple{names}(result))
+            available = values(NamedTuple{keys(owner.output_bindings)}(result))
             _finalize_output_times!(available, records, outputs, 1)
             _publish_captured_outputs!(available, outputs, 1)
         elseif result isa Enum
