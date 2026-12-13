@@ -29,8 +29,9 @@ lists the matching port schemas and shows how to convert an actuator request.
 Set `coefficient_storage = "fp16"` in a node's `config` to store its
 reconstructor coefficients as Float16 with one power-of-two Float32 scale per
 row. The default is `"fp32"`. Both settings use Float32 calibration inputs,
-measurements, accumulation, and outputs. Changing the setting requires a
-graph rebuild.
+measurements and outputs. The standard dense product accumulates in Float32.
+The controller projections described below use Float64 accumulation with
+Float32 coefficients. Changing storage requires a graph rebuild.
 
 The option applies to `dense-vector-reconstructor-f32` and
 `scc-reconstructor-f32` on CPU and in CUDA and AMDGPU captures, and to
@@ -45,6 +46,33 @@ Julia callers can supply `Diagonal`, a sized graph with `λ * I`, or a sparse
 selection matrix directly. The node owns its calibration. Compact CPU and
 GPU products retain scalar multiplication and gather semantics, including
 signed zeros, and check the entire input for nonfinite values.
+
+### CUDA feedback tuning
+
+Load `cuTile` alongside `CUDA`, `KernelAbstractions`, `FilterGraphAlgorithms`
+and `FilterGraphs` before calling `prepare_captured_graph` to enable tuning.
+Without cuTile, CUDA uses the existing KernelAbstractions projection.
+The optional extension leaves CPU and AMDGPU execution unchanged.
+
+Tuning applies to dense native PDM constraint feedback projected to
+controller constraint feedback. Two-column products retain their separate
+rounding rule. For the other feedback dimensions, the stock kernel and both
+cuTile candidates use 32 ordered Float64 partial sums and the same reduction
+tree. The two tile kernels fuse input validation, projection and output
+validation. One lets the compiler choose its worker count and the other
+requests a single warp. An earlier node's failure takes precedence.
+
+The tuner works on private buffers on the selected device, checks the
+calibration result, nonfinite input priority, overflow, recovery and prior
+failure handling, then times captured replays on a private stream. Unsupported
+compiler options and failed numerical checks exclude a candidate. The lowest
+median time across 41 single-frame replays after 16 warmups wins. Host load
+can affect the result. Prepare on an idle device before starting control.
+The graph keeps the selected implementation until it is rebuilt. No trials,
+compilation or timing take place in replay.
+
+Run [the CUDA feedback tests](test/gpu/feedback_tuning_cuda.jl) in a GPU
+environment containing these packages with support for the one-warp hint.
 
 ## Modal LQG control
 
