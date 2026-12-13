@@ -40,7 +40,7 @@ end
 
 # The conservative FP32 row bound also covers an FP64 dot rounded to FP32.
 # Inspect the adopted host calibration once, before recording any device work.
-_compact_projection_bounded(::CUDA.CuDevice, matrix::FilterGraphAlgorithms._TipTiltToActuators) =
+_compact_projection_bounded(::CUDA.CuDevice, matrix::FilterGraphAlgorithms._WideVectorProjection) =
     _finite_two_column_gemv(matrix.coefficients)
 
 function _finite_dense_reconstruction_output(projection::CUBLASProjection, ::_FiniteInput)

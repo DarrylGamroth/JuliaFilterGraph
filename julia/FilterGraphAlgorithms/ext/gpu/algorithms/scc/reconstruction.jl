@@ -46,7 +46,7 @@ _compact_projection_bounded(device, matrix) = false
 _finite_dense_reconstruction_output(projection::CompactReconstructorProjection, ::_FiniteInput) =
     projection.finite_for_finite_input
 
-_capture_reconstructor(device, matrix::FilterGraphAlgorithms._TipTiltToActuators) =
+_capture_reconstructor(device, matrix::FilterGraphAlgorithms._WideVectorProjection) =
     _capture_array(device, matrix.coefficients)
 _capture_reconstructor(device, matrix::Diagonal) = _capture_array(device, matrix.diag)
 _capture_reconstructor(device, matrix::FilterGraphAlgorithms._UniformReconstructor) = matrix.scale
@@ -57,12 +57,24 @@ _is_identity_reconstructor(::Any) = false
 _is_identity_reconstructor(matrix::FilterGraphAlgorithms._UniformReconstructor) = isone(matrix.scale)
 
 function _prepare_dense_vector_projection(
-    device, matrix::Union{Diagonal,FilterGraphAlgorithms._TipTiltToActuators,
+    device, matrix::Union{Diagonal,FilterGraphAlgorithms._WideVectorProjection,
         FilterGraphAlgorithms._UniformReconstructor,
         FilterGraphAlgorithms._SelectionReconstructor}, output, input, _status, _lanes,
 )
     size(matrix) == (length(output), length(input)) ||
         throw(DimensionMismatch("compact reconstructor dimensions"))
+    if matrix isa FilterGraphAlgorithms._WideVectorProjection && length(input) != 2
+        # The reduction order is part of the feedback contract, independent
+        # of the graph's preferred workgroup size for ordinary dense products.
+        lanes = 32
+        _require_capture_workgroup(device, lanes; shared_memory=lanes * sizeof(Float64))
+        backend = KernelAbstractions.get_backend(output)
+        return KAProjection(
+            _transposed_projection!(backend, (lanes, 1)),
+            _capture_array(device, permutedims(matrix.coefficients)),
+            Val(lanes), Val(Float64),
+        )
+    end
     if _is_identity_reconstructor(matrix)
         return _prepare_projection_execution(
             FilterGraphAlgorithms.IdentityProjection(), device, matrix, output, input,
@@ -78,7 +90,7 @@ function _prepare_dense_vector_projection(
 end
 
 @inline _reconstruct_coordinate(matrix::AbstractMatrix{Float32}, input, row) =
-    FilterGraphAlgorithms._tip_tilt_projection(matrix, input, row)
+    FilterGraphAlgorithms._two_axis_projection(matrix, input, row)
 @inline _reconstruct_coordinate(scale::AbstractFloat, input, row) = @inbounds scale * input[row]
 @inline _reconstruct_coordinate(diagonal::AbstractVector{<:AbstractFloat}, input, row) =
     @inbounds diagonal[row] * input[row]

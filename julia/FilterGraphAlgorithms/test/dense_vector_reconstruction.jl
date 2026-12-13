@@ -54,6 +54,50 @@ end
     @test process_allocation_bytes(output, prepared, input) == 0
 end
 
+@testset "Centroid residuals and native mirror feedback accumulate in Float64" begin
+    for (columns, src, dst) in (
+        (2, CENTER_OF_GRAVITY_OFFSET_V1, CONTROLLER_RESIDUAL_ERROR_V1),
+        (69, NATIVE_PDM_CONSTRAINT_FEEDBACK_V1, CONTROLLER_CONSTRAINT_FEEDBACK_V1),
+    )
+        function prepare(input_schema, output_schema)
+            return prepare_algorithm(DenseVectorReconstructorF32,
+                DenseVectorReconstructorF32Configuration(;
+                    input_count=columns, output_count=2, initial_reconstructor=nothing,
+                    input_schema, output_schema, reconstructor_schema=RECONSTRUCTOR_SCHEMA,
+                ))
+        end
+        prepared = prepare(src, dst)
+        matrix = zeros(Float32, 2, columns)
+        matrix[1, 1] = 2
+        matrix[1, end] = -2
+        if columns > 2
+            # The first pair at stride 16 cancels before the unit is added.
+            matrix[2, [1, 2, 17]] .= (2.0f0^60, 1f0, -2.0f0^60)
+        end
+        replace_parameter!(prepared, :reconstructor, matrix)
+        input = ones(Float32, columns)
+        output = zeros(Float32, 2)
+        @test isnothing(process!(output, prepared, input))
+        @test output == Float32.(BigFloat.(matrix) * BigFloat.(input))
+        @test process_allocation_bytes(output, prepared, input) == 0
+        fill!(input, 0f0)
+        input[1] = input[end] = floatmax(Float32)
+        if columns > 2
+            input[17] = floatmax(Float32)
+        end
+        @test isnothing(process!(output, prepared, input))
+        @test iszero(output)
+        input[end] = 0
+        @test process!(output, prepared, input) === DenseReconstructionNonFiniteOutput
+        input[end] = Inf32
+        @test process!(output, prepared, input) === DenseReconstructionNonFiniteInput
+        for other in (prepare(src, src), prepare(dst, dst))
+            replace_parameter!(other, :reconstructor, matrix)
+            @test other.plan.matrix isa Matrix{Float32}
+        end
+    end
+end
+
 @testset "dense vector reconstruction declares explicit ordered-vector formats" begin
     prepared = prepared_fixture()
 

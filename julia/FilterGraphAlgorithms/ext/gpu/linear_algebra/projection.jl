@@ -69,19 +69,20 @@ end
     transposed_projection,
     input,
     ::Val{Lanes},
-) where {Lanes}
+    ::Val{T},
+) where {Lanes,T}
     local_index = @index(Local, Linear)
     _, row = @index(Group, NTuple)
-    local_sums = @localmem eltype(output) (Lanes,)
+    local_sums = @localmem T (Lanes,)
     @uniform frame_valid = @inbounds iszero(frame_status[1])
-    value = zero(eltype(output))
+    value = zero(T)
     column = Int(local_index)
     while frame_valid && column <= length(input)
-        @inbounds value = fma(
-            _projection_coefficient(transposed_projection, column, row),
-            input[column],
-            value,
-        )
+        @inbounds coefficient = _projection_coefficient(transposed_projection, column, row)
+        @inbounds x = input[column]
+        # Widen both operands before multiplying FP32 inputs in an FP64 dot.
+        value = T === Float64 && eltype(output) === Float32 ?
+            fma(Float64(coefficient), Float64(x), value) : fma(coefficient, x, value)
         column += Lanes
     end
     @inbounds local_sums[local_index] = value
@@ -153,11 +154,14 @@ function _capture_projection_input(
            _capture_zeros(device, eltype(input), size(matrix, 1)) : input
 end
 
-struct KAProjection{Launch,Matrix,Lanes}
+struct KAProjection{Launch,Matrix,Lanes,Accumulator}
     launch!::Launch
     matrix::Matrix
     lanes::Lanes
+    accumulator::Accumulator
 end
+
+KAProjection(launch!, matrix, lanes) = KAProjection(launch!, matrix, lanes, nothing)
 
 function _prepare_projection(
     ::Val{:ka},
@@ -243,7 +247,8 @@ function _enqueue_projection!(
         frame_status,
         projection.matrix,
         input,
-        projection.lanes;
+        projection.lanes,
+        something(projection.accumulator, Val(eltype(output)));
         ndrange=(
             _lane_count(projection.lanes),
             length(output),
