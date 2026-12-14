@@ -136,9 +136,11 @@ include("calibration_capture.jl")
 CalibrationCaptureTests.run_calibration_capture_tests(
     TEST_DEVICE, AMDGPU.ROCArray, AMDGPU.synchronize, record_resident_test,
 )
-CalibrationCaptureTests.run_docrime_captured_graph_tests(TEST_DEVICE)
+CalibrationCaptureTests.run_docrime_captured_graph_tests(TEST_DEVICE, FilterGraphs)
 
 include("device_catalog_regression.jl")
 DeviceCatalogRegression.run_catalog_regression_tests(
     TEST_DEVICE, AMDGPU.ROCArray, AMDGPU.synchronize, record_resident_test,
 )
+
+DeviceCatalogRegression.check_catalog_chopped(TEST_DEVICE, AMDGPU.ROCArray, FilterGraphs)

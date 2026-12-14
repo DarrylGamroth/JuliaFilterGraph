@@ -1,7 +1,6 @@
 module CalibrationCaptureTests
 
 using FilterGraphAlgorithms, Test
-import FilterGraphs
 import FilterGraphAlgorithms: FrameData, OutputPort, complete!, enqueue!, prepare_capture,
     prepare_properties, process!, reset!
 
@@ -213,7 +212,7 @@ filter.graph = {
 }
 """
 
-function run_docrime_captured_graph_tests(device)
+function run_docrime_captured_graph_tests(device, FilterGraphs)
     @testset "Captured covariance and open-loop solve" begin
         checked = mktemp() do path, io
             write(io, DOCRIME_CHAIN)

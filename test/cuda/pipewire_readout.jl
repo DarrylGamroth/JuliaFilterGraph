@@ -26,6 +26,7 @@ end
         file = joinpath(packages, "FilterGraphs", "test", "data", "examples", name, "readout.conf")
         graph = prepare_gpu_readout_graph(file, CUDA.device();
             algorithms=(wfs, IncrementalDenseReconstructorF32))
+        @test_throws ArgumentError PipeWireNode(graph; connect=false, fifo_inputs=false)
         node = PipeWireNode(graph; rate=500//1, connect=false)
         try
             owner = node.owner

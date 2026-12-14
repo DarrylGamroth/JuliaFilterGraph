@@ -430,7 +430,7 @@ end
 const TEST_DEVICE = TestDevice()
 _capture_array(::TestDevice, values) = copy(values)
 _capture_zeros(::TestDevice, ::Type{T}, dimensions...) where {T} = zeros(T, dimensions...)
-_require_capture_array(name, array::Array, ::TestDevice) = nothing
+_require_capture_array(name, array::AbstractArray, ::TestDevice) = nothing
 _require_capture_workgroup(::TestDevice, lanes::Integer; shared_memory::Integer=0) = nothing
 
 @testset "shared controller preparation does not qualify CPU validation reuse" begin
@@ -514,6 +514,6 @@ end
     include("ka_cpu_reconstruction.jl")
 end
 
-include("ka_cpu_llowfs.jl")
+include("ka_cpu_resident.jl")
 
 end

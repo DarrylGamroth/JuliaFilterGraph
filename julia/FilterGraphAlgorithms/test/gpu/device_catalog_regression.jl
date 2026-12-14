@@ -1,7 +1,6 @@
 module DeviceCatalogRegression
 
 using FilterGraphAlgorithms, Test
-import FilterGraphs
 import FilterGraphAlgorithms: FrameData, OutputPort, complete!, enqueue!, prepare_capture,
     prepare_properties, process!, reset!
 
@@ -162,7 +161,7 @@ function check_primed_chopped_adapter(device, upload, synchronize)
     @test expected[1] == Float32[4, 0]
 end
 
-function check_catalog_chopped(device, upload)
+function check_catalog_chopped(device, upload, FilterGraphs)
     checked = mktemp() do path, io
         write(io, CHOPPED_GRAPH)
         flush(io)
@@ -249,7 +248,6 @@ function run_catalog_regression_tests(device, upload, synchronize, record)
                 ((Float32[1, 2, 3],), (Float32[NaN, 1, 2],), (Float32[-2, 1, 4],)))
         end
         @testset "Chopped camera metadata" begin
-            check_catalog_chopped(device, upload)
             check_primed_chopped_adapter(device, upload, synchronize)
         end
         @testset "Validity-gated store and hold" begin

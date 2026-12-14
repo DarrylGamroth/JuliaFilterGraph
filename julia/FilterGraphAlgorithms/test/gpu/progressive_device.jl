@@ -110,7 +110,7 @@ function run_weighted_centroid_layout_tests(selected_device, to_device)
     end
 end
 
-function run_progressive_device_tests(selected_device, to_device)
+function run_progressive_device_tests(selected_device, to_device; separate_memory=true)
     run_weighted_centroid_layout_tests(selected_device, to_device)
     pyramid_matrix = Float32[0.0625 * (mod(index, 9) - 4) for index in 1:24]
     shack_matrix = Float32[0.125 * (mod(index, 7) - 3) for index in 1:16]
@@ -156,14 +156,18 @@ function run_progressive_device_tests(selected_device, to_device)
         device = map(to_device, host)
         blocks = detector_blocks(reshape(T.(1:16), 4, 4), layout)
         compare_block!(cpu, gpu, host, device, blocks[1], to_device)
-        @test_throws ArgumentError process!(device..., gpu, blocks[1], metadata(key, SampleMetadata(1)))
+        if separate_memory
+            @test_throws ArgumentError process!(device..., gpu, blocks[1], metadata(key, SampleMetadata(1)))
+        end
         if declaration ∉ (PixelCalibrationRowU16F32, PixelCalibrationReadoutU16F32)
             detector = gpu.workspace.detector
             prior = reshape(Float32.(1:length(detector)), size(detector))
             copyto!(detector, prior)
             block = blocks[1]
             shifted = reshape(view(vec(detector), 2:(length(block) + 1)), size(block))
-            @test typeof(shifted) === typeof(to_device(block))
+            if separate_memory
+                @test typeof(shifted) === typeof(to_device(block))
+            end
             @test_throws ArgumentError process!(device..., gpu, shifted, metadata(key, SampleMetadata(1)))
             @test Array(detector) == prior
         end

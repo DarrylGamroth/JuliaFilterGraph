@@ -59,14 +59,27 @@ function run_curvature_paired_signal_capture_tests(
     device_fill,
     device_zeros,
     synchronize,
-    array_device,
-    used_memory,
+    array_device=nothing,
+    used_memory=nothing,
 )
     function enqueue_curvature_paired_signal_frame!(captured, frame_status)
         fill!(frame_status, Int32(0))
         enqueue!(captured)
         synchronize()
         return only(Array(frame_status))
+    end
+
+    function check_device_storage(captured, frame_status, buffers...)
+        isnothing(array_device) && return
+        for buffer in buffers
+            @test array_device(buffer) == device
+        end
+        isnothing(used_memory) && return
+        before = used_memory()
+        for _ in 1:8
+            @test iszero(enqueue_curvature_paired_signal_frame!(captured, frame_status))
+        end
+        @test used_memory() <= before
     end
 
     @testset "captured paired Curvature image matches the synthetic fixture" begin
@@ -91,14 +104,8 @@ function run_curvature_paired_signal_capture_tests(
 
         @test iszero(enqueue_curvature_paired_signal_frame!(captured, frame_status))
         @test Array(signal) ≈ expected rtol=2eps(Float32)
-        @test array_device(captured.staged_signal) == device
-        @test array_device(captured.support) == device
-        @test array_device(captured.reference_signal) == device
-        device_bytes = used_memory()
-        for _ in 1:8
-            @test iszero(enqueue_curvature_paired_signal_frame!(captured, frame_status))
-        end
-        @test used_memory() <= device_bytes
+        check_device_storage(captured, frame_status, captured.staged_signal,
+            captured.support, captured.reference_signal)
     end
 
     @testset "captured paired Curvature channels match the synthetic fixture" begin
@@ -125,15 +132,8 @@ function run_curvature_paired_signal_capture_tests(
 
         @test iszero(enqueue_curvature_paired_signal_frame!(captured, frame_status))
         @test Array(signal) ≈ expected rtol=2eps(Float32)
-        @test array_device(captured.staged_signal) == device
-        @test array_device(captured.channel_offsets) == device
-        @test array_device(captured.support) == device
-        @test array_device(captured.reference_signal) == device
-        device_bytes = used_memory()
-        for _ in 1:8
-            @test iszero(enqueue_curvature_paired_signal_frame!(captured, frame_status))
-        end
-        @test used_memory() <= device_bytes
+        check_device_storage(captured, frame_status, captured.staged_signal,
+            captured.channel_offsets, captured.support, captured.reference_signal)
     end
 
     @testset "captured paired Curvature failures preserve caller output" begin
