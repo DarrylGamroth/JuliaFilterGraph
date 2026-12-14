@@ -2,7 +2,7 @@ using FilterGraphAlgorithms, Test, TOML
 import FilterGraphAlgorithms: PreparedAlgorithm, process!, reset!, prepare_capture, enqueue!, complete!, replace_parameter!
 
 function run_control_algorithm_tests(device, to_device, device_zeros, synchronize;
-        record=nothing, replay=nothing)
+        record=nothing, replay=nothing, supports_uint128=true)
     function capture(cpu::PreparedAlgorithm{D}) where {D}
         formats = zip(algorithm_ports(D), algorithm_formats(cpu))
         input_format = [format for (port, format) in formats if
@@ -189,12 +189,14 @@ function run_control_algorithm_tests(device, to_device, device_zeros, synchroniz
             @test abs(Float64(stroke_result[2]) - Float64(stroke_result[3])) <= Float64(smallest)
             @test check(stroke, Float32[Inf32, 0, 0]) === InterActuatorStrokeLimitNonFiniteInput
 
-            power = capture(prepare_algorithm(PdmCommandPowerLimitF32,
-                PdmCommandPowerLimitF32Configuration(actuator_count=3, max_command_power=1f0)))
-            @test check(power, Float32[1, smallest, -0.0]) === nothing
-            @test check(power, Float32[largest, -largest, largest]) === nothing
-            @test sum(x -> abs2(Rational{BigInt}(x)), Array(only(power.outputs))) <= 1
-            @test check(power, Float32[NaN32, 0, 0]) === PdmCommandPowerLimitNonFiniteInput
+            if supports_uint128
+                power = capture(prepare_algorithm(PdmCommandPowerLimitF32,
+                    PdmCommandPowerLimitF32Configuration(actuator_count=3, max_command_power=1f0)))
+                @test check(power, Float32[1, smallest, -0.0]) === nothing
+                @test check(power, Float32[largest, -largest, largest]) === nothing
+                @test sum(x -> abs2(Rational{BigInt}(x)), Array(only(power.outputs))) <= 1
+                @test check(power, Float32[NaN32, 0, 0]) === PdmCommandPowerLimitNonFiniteInput
+            end
 
             optimization = capture(prepare_algorithm(PdmStrokeOptimizationF32,
                 PdmStrokeOptimizationF32Configuration(actuator_count=2, null_mode_count=1,

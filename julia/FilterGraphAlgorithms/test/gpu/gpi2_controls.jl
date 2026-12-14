@@ -4,7 +4,8 @@ gpi2_control_replay_bytes(launch) = @allocated launch()
 import FilterGraphAlgorithms: process!, reset!, prepare_capture, enqueue!, complete!
 
 function run_gpi2_control_tests(device, to_device, device_zeros, synchronize;
-    record=nothing, replay=nothing)
+    record=nothing, replay=nothing, block_vote=true)
+    controllers = block_vote ? (false, true) : (false,)
     cascade(n, coefficients) = prepare_algorithm(BiquadCascadeF32,
         BiquadCascadeF32Configuration(extent=n, section_count=size(coefficients, 2),
             per_mode=size(coefficients, 3) != 1,
@@ -80,7 +81,7 @@ function run_gpi2_control_tests(device, to_device, device_zeros, synchronize;
     end
 
     @testset "GPI2 temporal controls: trajectories, rejection, reset and capture" begin
-        for n in (1, 257, 513), controller in (false, true), in_place in (false, true),
+        for n in (1, 257, 513), controller in controllers, in_place in (false, true),
             recorded in (isnothing(record) ? (false,) : (false, true))
             coefficients = zeros(Float32, 5, 3, n)
             for mode in 1:n, section in 1:3
@@ -147,7 +148,7 @@ function run_gpi2_control_tests(device, to_device, device_zeros, synchronize;
 
     @testset "GPI2 late overflow rejects complete sample and preserves local adoption" begin
         n = 257
-        for controller in (false, true), in_place in (false, true)
+        for controller in controllers, in_place in (false, true)
             coefficients = zeros(Float32, 5, 2, 1)
             coefficients[1, :, :] .= 1f0
             coefficients[2, 2, 1] = floatmax(Float32)
@@ -260,6 +261,7 @@ function run_gpi2_control_tests(device, to_device, device_zeros, synchronize;
     @testset "GPI2 shifted input/output views stage before publication" begin
         coefficients = reshape(Float32[0.5,0.25,0.125,-0.3,0.05], 5, 1, 1)
         for (controller, n) in ((false, 2), (false, 513), (true, 513))
+            controller && !block_vote && continue
             cpu = controller ? integrator(n) : cascade(n, coefficients)
             source = controller ? integrator(n) : cascade(n, coefficients)
             backing = device_zeros(Float32, n+1)
@@ -294,6 +296,8 @@ function run_gpi2_control_tests(device, to_device, device_zeros, synchronize;
         @test only(Array(case.outputs[1])) == floatmax(Float32)
         check_history(case, cpu, false)
     end
+
+    block_vote || return nothing
 
     @testset "GPI2 integrator fused cancellation preserves CPU grouping" begin
         for feedback_case in (false, true)

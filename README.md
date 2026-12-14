@@ -88,6 +88,12 @@ CUDA and KernelAbstractions.
 * Run `julia --project=<gpu-environment> test/cuda/selected_pixels.jl` to check
   masked host inputs, ordered centroiding and crop normalization.
 
+The CPU test suite also runs the portable kernels on KernelAbstractions.CPU.
+It checks numerical results, state, aliasing and rejection. Device-specific
+workgroup votes, 128-bit operations and separate address spaces require the
+native tests. Use the same control, vector and progressive fixtures on CUDA
+with `julia --project=<gpu-environment> test/cuda/control_and_readout.jl`.
+
 The native GPU release checks exercise captured service feedback and strict chopped
 acquisition continuity on CUDA and AMDGPU, and progressive exposure continuity on
 CUDA. Use an environment with the three local packages, PipeWireAO,
@@ -98,6 +104,9 @@ device for its backend.
 julia --startup-file=no --project=<gpu-environment> test/native_gpu_release.jl cuda
 julia --startup-file=no --project=<gpu-environment> test/native_gpu_release.jl amdgpu
 ```
+
+The [combined coverage check](test/coverage/README.md) measures all three
+packages, including their extensions, against the project target of over 90%.
 
 The [ML LLOWFS example](examples/ml-llowfs/README.md) fits a synthetic model
 and runs it through a prepared Algorithm.

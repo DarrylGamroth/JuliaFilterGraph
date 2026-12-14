@@ -3,7 +3,7 @@ include(joinpath(GPU_SOURCE, "algorithms", "docrime", "excitation.jl"))
 include(joinpath(GPU_SOURCE, "algorithms", "wavefront_sensor", "pyramid_pixel.jl"))
 _with_eager_device(f, ::TestDevice) = f()
 _require_current_device(::TestDevice) = nothing
-_require_array_device(name, values::Array, ::TestDevice) = nothing
+_require_array_device(name, values::AbstractArray, ::TestDevice) = nothing
 
 @testset "portable eager DO-CRIME state and precision" begin
     for T in (Float32, Float64), Plan in (DocrimeExcitationPlan, DocrimeBinaryExcitationPlan)
