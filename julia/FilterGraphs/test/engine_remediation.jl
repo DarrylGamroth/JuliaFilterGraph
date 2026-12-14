@@ -226,6 +226,54 @@ pipeline_take_bytes(y, p) = @allocated take_captured_result!(y, p)
     end
 end
 
+@testset "captured pipeline fault quarantine, reset and close" begin
+    graph = prepare_graph_text(CAPTURED_PASS_GRAPH; algorithms=(FastPassF32,))
+    pipeline = prepare_captured_pipeline(graph, TestCapturedDevice())
+    context = pipeline.graph.context
+    inputs = (input=Float32[1, 2, 3],)
+    outputs = (output=fill(71f0, 3),)
+    try
+        @test isopen(pipeline)
+        @test_throws ArgumentError submit_captured_frame!(pipeline, inputs, -1)
+        @test submit_captured_frame!(pipeline, inputs, 10)
+        @test_throws ArgumentError submit_captured_frame!(pipeline, inputs, 10)
+        @test_throws InvalidStateException reset!(pipeline)
+        @test submit_captured_frame!(pipeline, inputs, 11)
+        context.fail_launch = true
+        @test_throws CapturedGraphFault advance_captured_pipeline!(pipeline)
+        fault = captured_pipeline_counters(pipeline).fault
+        @test fault.phase == :progress
+        @test occursin("injected captured launch failure", sprint(showerror, fault))
+        @test captured_pipeline_counters(pipeline).occupied == 2
+        @test_throws CapturedGraphFault take_captured_result!(outputs, pipeline)
+        @test outputs.output == fill(71f0, 3)
+        context.fail_launch = false
+        context.fail_synchronize = true
+        @test_throws CapturedGraphFault reset!(pipeline)
+        @test captured_pipeline_counters(pipeline).fault === fault
+        context.fail_synchronize = false
+        @test reset!(pipeline) === pipeline
+        @test isnothing(captured_pipeline_counters(pipeline).fault)
+        @test captured_pipeline_counters(pipeline).occupied == 0
+        @test submit_captured_frame!(pipeline, inputs, 1)
+        for _ in 1:3
+            advance_captured_pipeline!(pipeline)
+        end
+        @test take_captured_result!(outputs, pipeline).sequence == 1
+        @test outputs.output == inputs.input
+        @test reset!(pipeline) === pipeline
+        context.fail_restore = true
+        @test_throws CapturedGraphFault close(pipeline)
+        @test isopen(pipeline)
+    finally
+        context.fail_restore = false
+        close(pipeline)
+    end
+    @test !isopen(pipeline)
+    @test_throws InvalidStateException reset!(pipeline)
+    @test_throws InvalidStateException submit_captured_frame!(pipeline, inputs, 2)
+end
+
 @testset "exception payloads and parsed Node storage retain concrete types" begin
     for cause in (ErrorException("test"), :arbitrary_thrown_symbol, UInt32(7), nothing)
         fault = CapturedGraphFault(:execution, cause)
