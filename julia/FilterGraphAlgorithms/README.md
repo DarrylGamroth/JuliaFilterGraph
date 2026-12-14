@@ -155,6 +155,14 @@ declarations, five progressive Shack–Hartmann declarations,
 implementation can feed its output to the next Algorithm on the same device.
 Progressive processing can synchronize to report scalar progress or rejection.
 
+For captured `MlLlowfsF32`, CUDA preloads 16 dense weights at a time and
+accumulates their products in column order with FP32 `fma`. Bias addition
+rounds separately. When the final layer is dense and produces at most 32
+modes, one warp checks every activated mode before writing any of them.
+Larger outputs and other final layers use separate validation and publication
+kernels. Both paths preserve the previous modes when a frame fails. The crop
+normalization keeps its compensated FP64 fallback for signed inputs.
+
 This example calibrates the first detector row using distinct input and output
 arrays on the same GPU.
 

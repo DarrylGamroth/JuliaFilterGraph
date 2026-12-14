@@ -26,14 +26,18 @@ end
     end
 end
 
+@inline function _llowfs_dot(weights, input, row)
+    x = 0f0
+    @inbounds for j in axes(weights, 2)
+        x = fma(weights[row, j], input[j], x)
+    end
+    return x
+end
+
 @kernel function _llowfs_dense!(out, input, weights, bias, activation, status)
     row = @index(Global, Linear)
     @inbounds if iszero(status[1])
-        x = 0f0
-        for j in axes(weights,2)
-            x = fma(weights[row,j], input[j], x)
-        end
-        x += bias[row]
+        x = _llowfs_dot(weights, input, row) + bias[row]
         out[row] = activation(x)
     end
 end
@@ -59,6 +63,8 @@ function _llowfs_layer(device, backend, layer::SC.TurboDense, parameters, input,
     return out, (launch,)
 end
 
+_llowfs_readout(device, backend, layer, parameters, input, out, status, failure) = nothing
+
 struct CapturedMlLlowfs{K,F}
     kernels::K
     failures::F
@@ -82,7 +88,14 @@ function prepare_capture(::CompleteTransition, device::DeviceType, p::PreparedAl
         p.plan.ready ? Int32(0) : failures[1],
         (nonfinite=failures[2], flux=failures[3], deviation=failures[4]))
     kernels = (normalize,)
-    for (layer, params) in zip(chain.layers, parameters)
+    for (i, (layer, params)) in enumerate(zip(chain.layers, parameters))
+        if i == length(chain.layers)
+            readout = _llowfs_readout(device, backend, layer, params, input,
+                only(outputs), status, last(failures))
+            if readout !== nothing
+                return CapturedMlLlowfs((kernels..., readout), map(Pair, failures, errors))
+            end
+        end
         input, launches = _llowfs_layer(device, backend, layer, params, input, status)
         kernels = (kernels..., launches...)
     end

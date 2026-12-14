@@ -93,4 +93,7 @@ end
     end
 end
 
+test_resident_llowfs(CUDA.device(), CUDA.CuArray, CUDA.synchronize, record_cuda)
 test_resident_llowfs_normalization(CUDA.device(), CUDA.CuArray, CUDA.synchronize, record_cuda)
+test_resident_llowfs_dense(CUDA.device(), CUDA.CuArray, CUDA.synchronize, record_cuda;
+    fused_readout=true)
