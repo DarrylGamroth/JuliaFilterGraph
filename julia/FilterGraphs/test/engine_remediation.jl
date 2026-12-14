@@ -235,6 +235,11 @@ end
     try
         @test isopen(pipeline)
         @test_throws ArgumentError submit_captured_frame!(pipeline, inputs, -1)
+        context.fail_restore = true
+        @test_throws CapturedGraphFault submit_captured_frame!(pipeline, inputs, 1)
+        @test captured_pipeline_counters(pipeline).fault.phase === :input
+        context.fail_restore = false
+        @test reset!(pipeline) === pipeline
         @test submit_captured_frame!(pipeline, inputs, 10)
         @test_throws ArgumentError submit_captured_frame!(pipeline, inputs, 10)
         @test_throws InvalidStateException reset!(pipeline)

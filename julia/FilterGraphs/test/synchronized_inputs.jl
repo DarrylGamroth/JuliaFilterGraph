@@ -663,3 +663,67 @@ end
     @test leaky_integrator_state(workspace) == zero
     @test FilterGraphs.synchronized_input_counters(owner).overflow_windows == 0
 end
+
+@testset "completion probes reserve only the last coherent input" begin
+    # PipeWire checks the destination slot before lending a publication buffer.
+    probe = FilterGraphs._completing_synchronized_slot
+    for depth in (1, 3)
+        graph = prepare_synchronized_sum_graph()
+        owner = FilterGraphs.prepare_synchronized_inputs(graph; match=:acquisition, buffer_depth=depth)
+        outputs = (sum=fill(-1f0, 2),)
+        first = synchronized_acquisition_metadata(10)
+        next = synchronized_acquisition_metadata(11)
+        @test FilterGraphs.output_metadata_source_inputs(owner) == (1,)
+        @test probe(owner, first, 3) == 0
+        process!(outputs, owner, :a, Float32[1, 2], first)
+        @test probe(owner, first, 3) == 0
+        if depth > 1
+            process!(outputs, owner, :a, Float32[3, 4], next)
+        end
+        process!(outputs, owner, :b, Float32[10, 20],
+            synchronized_acquisition_metadata(10; discontinuity=true))
+        @test probe(owner, first, 2) == 0
+        @test probe(owner, next, 3) == 0
+        @test probe(owner, SampleMetadata(10), 3) == 0
+        @test probe(owner, synchronized_acquisition_metadata(10; generation=2), 3) == 0
+        @test probe(owner, synchronized_acquisition_metadata(10; corrupted=true), 3) == 0
+        slot = probe(owner, first, 3)
+        @test 1 <= slot <= depth
+        @test probe(owner, first, 3) == slot
+        @test outputs.sum == Float32[-1, -1]
+        @test process!(outputs, owner, :c, Float32[100, 200], first) == (sum=true,)
+        @test outputs.sum == Float32[111, 222]
+        @test FilterGraphs.output_metadata(graph).sum.discontinuity
+        @test probe(owner, first, 3) == 0
+        @test FilterGraphs.synchronized_input_counters(owner).discontinuities == 1
+        FilterGraphs._clear_synchronized_input_counters!(owner)
+        @test all(iszero, FilterGraphs.synchronized_input_counters(owner))
+        if depth > 1
+            # Resetting diagnostics leaves the pending exposure intact.
+            process!(outputs, owner, :b, Float32[10, 20], next)
+            @test probe(owner, next, 3) != 0
+            @test process!(outputs, owner, :c, Float32[100, 200], next) == (sum=true,)
+            @test outputs.sum == Float32[113, 224]
+        end
+    end
+end
+
+@testset "aborted acquisition releases its slot without publishing" begin
+    graph = prepare_graph_text(SYNCHRONIZED_TRANSACTION_GRAPH;
+        algorithms=(SynchronizedSumF32, LeakyIntegratorF32, TestGateF32))
+    owner = FilterGraphs.prepare_synchronized_inputs(graph; match=:acquisition, buffer_depth=2)
+    outputs = (output=fill(71f0, 2),)
+    zeros2 = zeros(Float32, 2)
+    first = synchronized_acquisition_metadata(1)
+    @test_throws ErrorException process_acquisition_window!(outputs, owner, first,
+        Float32[120, 2], zeros2, zeros2)
+    @test outputs.output == Float32[71, 71]
+    @test isnothing(FilterGraphs.output_metadata(graph).output)
+    @test !FilterGraphs.expire!(owner)
+    @test FilterGraphs.synchronized_input_counters(owner).aborted_windows == 1
+    @test process_acquisition_window!(outputs, owner, synchronized_acquisition_metadata(2),
+        Float32[1, 2], zeros2, zeros2) == (output=true,)
+    # Upstream integration committed before the downstream gate threw.
+    @test outputs.output == Float32[61, 3]
+    @test FilterGraphs.synchronized_input_counters(owner).completed_windows == 1
+end

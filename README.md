@@ -79,10 +79,14 @@ Passing the captured graph directly keeps synchronous processing.
 It provides no scheduling guarantee. Run the worker tests with
 `julia --threads=2,0 --project=<gpu-environment> test/cuda/captured_worker.jl`.
 
-The CUDA tests for masked host inputs, ordered centroiding and crop normalization
-run with `julia --project=<gpu-environment> test/cuda/selected_pixels.jl`. Use an
-environment with the local FilterGraphAlgorithms and FilterGraphs packages,
+Use a GPU environment with local FilterGraphAlgorithms and FilterGraphs packages,
 CUDA and KernelAbstractions.
+
+* Run `julia --threads=2,0 --project=<gpu-environment> test/cuda/controller_graph.jl`
+  to check early and complete command publication, feedback on the host and
+  device, rejection and recovery after a publisher fault.
+* Run `julia --project=<gpu-environment> test/cuda/selected_pixels.jl` to check
+  masked host inputs, ordered centroiding and crop normalization.
 
 The native GPU release checks exercise captured service feedback and strict chopped
 acquisition continuity on CUDA and AMDGPU, and progressive exposure continuity on

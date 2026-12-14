@@ -138,3 +138,48 @@ end
     @test FilterGraphs.rejection_context(graph).inputs == (a=nothing,b=nothing,c=nothing)
     @test snapshot.inputs == metadata
 end
+
+@testset "preflight rejection preserves publication before any captured launch" begin
+    source = prepare_graph_text(CAPTURED_PASS_GATE_GRAPH; algorithms=(FastPassF32, CapturedGateF32))
+    inputs = (input=Float32[1, 2, 3],)
+    metadata = (input=SampleMetadata(19),)
+    output = (output=fill(71f0, 3),)
+    captured = prepare_captured_graph(source, TestCapturedDevice();
+        batched_readback=true, host_pixel_selection=true)
+    @test FilterGraphs.required_input_sample_metadata(captured) == (input=(),)
+    # The gate has no declared metadata source, even though the first node does.
+    @test FilterGraphs.output_metadata_source_inputs(captured) == (0,)
+    @test_throws GraphConfigurationError prepare_controller_graph(captured, Returns(nothing); command=:output)
+    captured.nodes[2].adapter.reject_preflight = true
+    @test process!(output, captured, inputs, metadata) === TestGateRejected
+    @test FilterGraphs.rejection_context(captured).inputs == metadata
+    @test captured.nodes[1].adapter.adoptions == 0
+    @test output.output == fill(71f0, 3)
+    captured.nodes[2].adapter.reject_preflight = false
+    @test process!(output, captured, inputs, metadata) == (output=true,)
+    @test isnothing(FilterGraphs.rejection_context(captured))
+    @test output.output == inputs.input
+
+    pipeline = prepare_captured_pipeline(source, TestCapturedDevice())
+    try
+        fill!(output.output, 71f0)
+        pipeline.graph.nodes[2].adapter.reject_preflight = true
+        @test submit_captured_frame!(pipeline, inputs, metadata, 19)
+        advance_captured_pipeline!(pipeline)
+        @test pipeline.graph.nodes[1].adapter.adoptions == 0
+        pipeline.graph.nodes[2].adapter.reject_preflight = false
+        @test submit_captured_frame!(pipeline, inputs, 20)
+        for _ in 1:4
+            advance_captured_pipeline!(pipeline)
+        end
+        rejected = take_captured_result!(output, pipeline; diagnostics=true)
+        @test rejected.sequence == 19
+        @test rejected.result === TestGateRejected
+        @test rejected.rejection.inputs == metadata
+        @test output.output == fill(71f0, 3)
+        @test take_captured_result!(output, pipeline).sequence == 20
+        @test output.output == inputs.input
+    finally
+        close(pipeline)
+    end
+end

@@ -232,3 +232,41 @@ Base.getindex(::ThrowingHeldSample, i::Int) =
     @test process!(outputs, join, Float32[10, 20], SampleMetadata(101)) == (joined=true,)
     @test outputs.joined == Float32[13, 24]
 end
+
+@testset "held-first routing preserves the acquisition fence" begin
+    graph = prepare_graph_text(replace(LATEST_HOLD_GRAPH,
+        "\"add:primary\" \"add:held\"" => "\"add:held\" \"add:primary\"");
+        algorithms=(LatestHoldAddF32,))
+    join = FilterGraphs.prepare_latest_hold(graph, :primary, :held)
+    outputs = (joined=fill(-1f0, 2),)
+    @test FilterGraphs.output_metadata_source_inputs(join) == (1,)
+    @test FilterGraphs.accept_held!(join, Float32[1, 2])
+    @test process!(outputs, join, Float32[10, 20]) == (joined=true,)
+    @test outputs.joined == Float32[11, 22]
+    @test isnothing(FilterGraphs.output_metadata(graph).joined)
+
+    identity = SampleAcquisitionIdentity(ntuple(_ -> 0x41, 16), 1, 10)
+    sample = SampleMetadata(42; acquisition_identity=identity)
+    @test FilterGraphs.accept_held!(join, Float32[3, 4], sample)
+    @test !FilterGraphs.accept_held!(join, Float32[5, 6], SampleMetadata(43))
+    @test !FilterGraphs.accept_held!(join, Float32[7, 8])
+    @test FilterGraphs.latest_hold_counters(join).stale_held == 2
+    FilterGraphs._clear_latest_hold_counters!(join)
+    @test all(iszero, FilterGraphs.latest_hold_counters(join))
+    @test process!(outputs, join, Float32[10, 20], SampleMetadata(100)) == (joined=true,)
+    @test outputs.joined == Float32[13, 24]
+    @test FilterGraphs.output_metadata(graph).joined == sample
+    # A stale packet does not renew the two-cycle lease.
+    @test !FilterGraphs.accept_held!(join, Float32[7, 8])
+    @test process!(outputs, join, Float32[11, 21], SampleMetadata(101)) == (joined=true,)
+    @test process!(outputs, join, Float32[12, 22], SampleMetadata(102)) == (joined=false,)
+    @test outputs.joined == Float32[14, 25]
+    @test !FilterGraphs.accept_held!(join, Float32[7, 8])
+    newer = SampleMetadata(43; acquisition_identity=SampleAcquisitionIdentity(identity.domain, 1, 11))
+    @test FilterGraphs.accept_held!(join, Float32[5, 6], newer)
+    @test process!(outputs, join, Float32[12, 22], SampleMetadata(103)) == (joined=true,)
+    @test outputs.joined == Float32[17, 28]
+    @test FilterGraphs.output_metadata(graph).joined == newer
+    reset!(join)
+    @test FilterGraphs.accept_held!(join, Float32[7, 8])
+end

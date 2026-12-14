@@ -39,6 +39,9 @@ end
     outputs = ((; output=zeros(Float32, 2)), (; output=zeros(Float32, 2)),
         (; output=zeros(Float32, 2)))
     owner = prepare_cpu_loans(document; algorithms, input_slots=inputs, output_slots=outputs)
+    @test FilterGraphs.input_formats(owner).input.shape == (2,)
+    @test FilterGraphs.output_formats(owner).output.shape == (2,)
+    @test isnothing(FilterGraphs.rejection_context(owner))
     for (nodes, slot) in zip(owner.nodes_by_input, inputs)
         @test only(nodes).prepared.plan === slot.input
     end
@@ -46,6 +49,7 @@ end
     @test process_cpu_loan!(owner, 1, 3, (; input=sample)) == (; output=true)
     @test outputs[3].output == inputs[1].input
     @test process_cpu_loan!(owner, 2, 2) == LoanTestRejected
+    @test FilterGraphs.rejection_context(owner).reason === LoanTestRejected
     @test outputs[2].output[1] == -1
     @test FilterGraphs.output_metadata(owner).output == sample
     @test outputs[3].output == inputs[1].input

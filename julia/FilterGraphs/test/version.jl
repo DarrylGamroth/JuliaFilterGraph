@@ -5,6 +5,14 @@
     @test isnothing(version.git_commit) || occursin(r"^[0-9a-f]{40,64}$", version.git_commit)
     @test version.git_dirty isa Union{Nothing,Bool}
     @test FilterGraphs.software_version() === version
+    # Discovery can fail on a deployment host without changing the loaded identity.
+    withenv("PATH" => "") do
+        observed = FilterGraphs._software_version()
+        @test observed.version == version.version
+        @test isnothing(observed.git_commit)
+        @test isnothing(observed.git_dirty)
+        @test FilterGraphs.software_version() === version
+    end
     # Diagnostics are not stored on Graphs or attached to results.
     @test :revision ∉ fieldnames(PreparedGraph)
     @test !isdefined(FilterGraphs, :ConfigurationReceipt)
