@@ -16,7 +16,11 @@ symlink paths with resolved paths in the coverage prefix. Use fresh processes
 for each test and stop on the first error. Start over with clean coverage
 files if a test fails. CoverageTools combines all matching process records.
 Check that each process wrote source records. A mismatched prefix can
-silently leave a passing suite out of the report.
+silently leave a passing suite out of the report. Julia can retain a
+symlink path in its precompile cache even after updating the project.
+In that case set `COVERAGE_ROOT` to the narrowest common directory of
+the two paths before running the CUDA script. Only records under the
+checkout's `julia/` directory enter the report.
 
 Run the [CPU workflow](../../.github/workflows/cpu.yml) commands for all
 three packages, including the live diagnostic publisher. Set
@@ -28,20 +32,7 @@ For the native portion use the environment described in the
 checks. Set `GPU_ENV` to its absolute path. Run from the repository root.
 
 ```sh
-set -e
-run_cuda_test() {
-    julia --startup-file=no --threads=3,0 --code-coverage="@$(pwd -P)/julia" \
-        --project="$GPU_ENV" "$@"
-}
-run_cuda_test test/native_gpu_release.jl cuda
-for name in control_and_readout pyramid_pupil selected_pixels captured_worker controller_graph
-do
-    run_cuda_test "test/cuda/$name.jl"
-done
-for name in pdm_command_capture sparse_feedback_capture weighted_scc_capture compact_dense_vector_cuda feedback_tuning_cuda
-do
-    run_cuda_test "julia/FilterGraphAlgorithms/test/gpu/$name.jl"
-done
+bash test/coverage/cuda.sh
 ```
 
 After all tests succeed, write one report to a new file outside the checkout.
@@ -56,3 +47,35 @@ including when the result falls below the target. Pooling raw records here
 and merging per-job LCOV files on Codecov can produce different sets of
 executable lines. Report both hits and total lines. Qualifying another GPU
 backend or measuring real-time performance requires separate tests.
+
+## Publish CUDA coverage
+
+GitHub runs the three CPU suites and uploads one Codecov flag per package.
+To add the CUDA flag for the same commit, run the following **instead of**
+the local combined check above. Use a clean checkout of current `main`
+on a trusted CUDA host, with no existing `.cov` files. Set `GPU_ENV` as
+above. The command requires Julia, Bash, XZ, base64 and the GitHub CLI
+authenticated with Actions write permission.
+
+```sh
+bash test/coverage/cuda.sh --publish
+```
+
+The script runs the native tests, checks for fresh extension coverage
+and exports only their host line counts with `report.jl --cuda`. This
+partial report has no project threshold. The combined local check retains
+its strict 90% gate.
+
+The script dispatches the [CUDA workflow](../../.github/workflows/cuda-coverage.yml)
+using compressed LCOV and the tested commit. The workflow accepts only
+that revision of `main` and uses GitHub OIDC for the upload. If `main`
+moves, update the checkout and retest. The workflow input is limited to
+65,535 characters. The script fails on an oversized report. Verify
+the workflow and the CUDA flag on the commit in Codecov. A later revision
+needs a fresh hardware run.
+
+The Codecov project total combines all flags on that commit. The
+[status checks](../../codecov.yml) compare CPU suites with CPU suites
+and CUDA with CUDA, so an optional hardware upload on the base commit
+does not distort a CPU-only pull request. A commit with only CPU uploads
+has no CUDA status or inherited hardware results.

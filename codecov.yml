@@ -1,0 +1,12 @@
+coverage:
+  status:
+    default_rules:
+      flag_coverage_not_uploaded_behavior: exclude
+    project:
+      # Compare the same CPU suites even if only the base has a hardware run.
+      default:
+        target: auto
+        flags: [FilterGraphAlgorithms, FilterGraphs, FilterGraphPipeWire]
+      CUDA:
+        target: auto
+        flags: [CUDA]

@@ -1,7 +1,7 @@
 using CoverageTools
 using Logging
 
-function report(output)
+function report(output; cuda_only=false)
     files = FileCoverage[]
     for package in ("FilterGraphAlgorithms", "FilterGraphs", "FilterGraphPipeWire")
         for folder in ("src", "ext")
@@ -17,14 +17,25 @@ function report(output)
         end
     end
     hits, lines = get_summary(files)
-    println("Project  ", hits, "/", lines, "  ", round(100hits / lines; digits=2), "%")
+    label = cuda_only ? "CUDA run" : "Project"
+    println(label, "  ", hits, "/", lines, "  ", round(100hits / lines; digits=2), "%")
+    if cuda_only
+        for extension in ("FilterGraphAlgorithmsCUDAExt", "FilterGraphsCUDAExt")
+            any(f -> occursin(extension, f.filename) && first(get_summary(f)) > 0, files) ||
+                error("No coverage for $extension")
+        end
+    end
     LCOV.writefile(output, files)
-    10hits > 9lines || error("Combined CPU and GPU coverage must exceed 90%")
+    if !cuda_only && 10hits <= 9lines
+        error("Combined CPU and GPU coverage must exceed 90%")
+    end
 end
 
-length(ARGS) == 1 || error("Usage: julia --project=test/coverage test/coverage/report.jl OUTPUT.info")
-output = abspath(only(ARGS))
+cuda_only = length(ARGS) == 2 && first(ARGS) == "--cuda"
+cuda_only || (length(ARGS) == 1 && only(ARGS) != "--cuda") ||
+    error("Usage: julia --project=test/coverage test/coverage/report.jl [--cuda] OUTPUT.info")
+output = abspath(last(ARGS))
 (ispath(output) || islink(output)) && error("Coverage report already exists at $output")
 cd(joinpath(@__DIR__, "..", "..")) do
-    report(output)
+    report(output; cuda_only)
 end
