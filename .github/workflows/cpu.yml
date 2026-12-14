@@ -45,8 +45,15 @@ jobs:
         env:
           TEST_PACKAGE: ${{ matrix.package }}
         run: |
-          julia --startup-file=no --threads=3,0 --code-coverage="@${GITHUB_WORKSPACE}/julia" \
-            --project="julia/$TEST_PACKAGE/test" .github/scripts/cpu_coverage.jl "$TEST_PACKAGE"
+          # Keep the ordinary run above for uninstrumented allocation checks.
+          collect_coverage() {
+            julia --startup-file=no --threads=3,0 --code-coverage="@${GITHUB_WORKSPACE}/julia" \
+              --project="julia/$TEST_PACKAGE/test" "$1"
+          }
+          collect_coverage "julia/$TEST_PACKAGE/test/runtests.jl"
+          if [[ "$TEST_PACKAGE" == FilterGraphPipeWire ]]; then
+            collect_coverage test/diagnostic_publisher_live.jl
+          fi
       - uses: julia-actions/julia-processcoverage@v1
         with:
           directories: julia/FilterGraphAlgorithms/src,julia/FilterGraphAlgorithms/ext,julia/FilterGraphs/src,julia/FilterGraphPipeWire/src,julia/FilterGraphPipeWire/ext
