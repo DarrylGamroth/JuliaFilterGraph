@@ -1,0 +1,73 @@
+# The fixture has a stateless pass-through node. Both recordings execute
+# that node, but each must stage a different host input slot.
+struct TestWorkerExecution{E,S,I}
+    executable::E
+    frame_status::S
+    host_inputs::I
+end
+
+function FilterGraphs._paired_nodes(::TestCapturedContext, graph, nodes, ::Tuple{},
+        inputs, node_outputs, public_outputs)
+    return (nodes, nodes)
+end
+
+function FilterGraphs._retain_paired_state(executable::TestCapturedExecutable, variants, ::Tuple{})
+    return TestWorkerExecution(executable, executable.frame_status, (input=zeros(Float32, 3),))
+end
+
+FilterGraphs._launch_captured_graph!(context::TestCapturedContext, run::TestWorkerExecution) =
+    FilterGraphs._launch_captured_graph!(context, run.executable)
+
+@testset "captured worker publication, expiry, reset and faults" begin
+    graph = prepare_graph_text(CAPTURED_PASS_GRAPH; algorithms=(FastPassF32,))
+    if Threads.threadpoolsize(:default) < 2
+        @test_throws GraphConfigurationError prepare_captured_worker(graph, TestCapturedDevice())
+    else
+        signals = Channel{Nothing}(1)
+        worker = prepare_captured_worker(graph, TestCapturedDevice();
+            on_ready=() -> put!(signals, nothing))
+        input = (input=Float32[1, 2, 3],)
+        output = (output=fill(71f0, 3),)
+        function submit_and_wait!()
+            @test try_submit_captured!(worker, input)
+            timedwait(() -> isready(signals), 10.0; pollint=0.001) === :ok ||
+                error("missing worker completion")
+            take!(signals)
+        end
+        try
+            @test !expire_captured!(worker)
+            initial = worker.graph.executable
+            submit_and_wait!()
+            @test !try_submit_captured!(worker, input)
+            @test_throws CapturedGraphBusy reset!(worker)
+            @test expire_captured!(worker)
+            @test try_take_captured!(Returns(true), output, worker) === :discarded
+            @test output.output == fill(71f0, 3)
+            @test worker.graph.executable === initial
+            submit_and_wait!()
+            @test try_take_captured!(Returns(true), output, worker) == (output=true,)
+            @test output.output == input.input
+            @test worker.graph.executable.host_inputs !== initial.host_inputs
+            @test reset!(worker) === worker
+            @test worker.graph.executable === initial
+            worker.graph.context.fail_launch = true
+            fill!(input.input, 9f0)
+            submit_and_wait!()
+            @test_throws CapturedGraphFault try_take_captured!(Returns(true), output, worker)
+            @test_throws CapturedGraphFault try_submit_captured!(worker, input)
+            @test output.output == Float32[1, 2, 3]
+        finally
+            close(worker)
+        end
+        @test_throws InvalidStateException reset!(worker)
+
+        worker = prepare_captured_worker(graph, TestCapturedDevice())
+        try
+            worker.graph.context.fail_restore = true
+            @test_throws CapturedGraphFault reset!(worker)
+            @test_throws CapturedGraphFault try_submit_captured!(worker, input)
+        finally
+            close(worker)
+        end
+    end
+end
