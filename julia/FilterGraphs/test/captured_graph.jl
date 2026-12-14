@@ -119,6 +119,7 @@ mutable struct TestCapturedGate{O,I,S}
     frame_status::S
     node_index::Int32
     adoptions::Int
+    reject_preflight::Bool
 end
 
 const TEST_CAPTURE_EVENT_COUNT = Ref(0)
@@ -165,7 +166,7 @@ function FilterGraphAlgorithms.prepare_capture(
     frame_status,
     node_index::Int32,
 )
-    return TestCapturedGate(only(outputs), only(inputs), frame_status, node_index, 0)
+    return TestCapturedGate(only(outputs), only(inputs), frame_status, node_index, 0, false)
 end
 
 function FilterGraphAlgorithms.prepare_capture(
@@ -182,7 +183,8 @@ end
 
 FilterGraphAlgorithms.preflight(::TestCapturedPass) = nothing
 FilterGraphAlgorithms.preflight(::TestCapturedSplit) = nothing
-FilterGraphAlgorithms.preflight(::TestCapturedGate) = nothing
+FilterGraphAlgorithms.preflight(gate::TestCapturedGate) =
+    gate.reject_preflight ? TestGateRejected : nothing
 
 function FilterGraphAlgorithms.enqueue!(captured::TestCapturedPass)
     record_test_capture_event!(captured.node_index, :algorithm)
@@ -823,6 +825,7 @@ end
     captured = prepare_captured_graph(graph, TestCapturedDevice(); readback=(:output,))
     @test keys(FilterGraphs.output_formats(captured)) == (:diagnostic,:output)
     @test keys(captured.host_outputs) == (:output,)
+    @test_throws GraphConfigurationError prepare_controller_graph(captured, Returns(nothing); command=:output)
     # The queue contains status and the selected output before synchronization.
     captured.context.fail_copy_from_at = 3
     inputs = (; input=Float32[1,2,3])
@@ -845,13 +848,17 @@ end
 
 FilterGraphs._prepare_output_snapshot_transfer(context::TestCapturedContext, source) =
     TestOutputSnapshotTransfer(context)
-FilterGraphs._pin_output_snapshot_destination!(::TestCapturedContext, destination) = nothing
+function FilterGraphs._pin_output_snapshot_destination!(context::TestCapturedContext, destination)
+    context.fail_pin && error("injected output snapshot pin failure")
+    return nothing
+end
 FilterGraphs._unpin_output_snapshot_destination!(::TestCapturedContext, destination) = nothing
 FilterGraphs._with_output_snapshot_device(f, ::TestCapturedContext) = f()
 
 function FilterGraphs._enqueue_output_snapshot!(context::TestCapturedContext,
         ::TestOutputSnapshotTransfer, destination, source)
     context.fail_launch && error("injected output snapshot submission failure")
+    copyto!(destination, source)
     return nothing
 end
 
@@ -884,6 +891,13 @@ end
     graph = prepare_graph_text(CAPTURED_PASS_GRAPH; algorithms=(FastPassF32,))
     captured = prepare_captured_graph(graph, TestCapturedDevice(); readback=())
     live = length(FilterGraphs._live_output_snapshots)
+    captured.context.fail_pin = true
+    try
+        @test_throws ErrorException FilterGraphs.prepare_output_snapshot(captured, :output, zeros(Float32, 3))
+        @test length(FilterGraphs._live_output_snapshots) == live
+    finally
+        captured.context.fail_pin = false
+    end
     captured.context.fail_restore = true
     try
         @test_throws ErrorException FilterGraphs.prepare_output_snapshot(captured, :output, zeros(Float32, 3))
@@ -915,4 +929,28 @@ end
         end
         @test !haskey(FilterGraphs._live_output_snapshots, snapshot)
     end
+end
+
+@testset "output snapshot slot stays stable until the consumer reuses it" begin
+    graph = prepare_graph_text(CAPTURED_PASS_GRAPH; algorithms=(FastPassF32,))
+    captured = prepare_captured_graph(graph, TestCapturedDevice(); readback=())
+    destination = fill(71f0, 3)
+    snapshot = FilterGraphs.prepare_output_snapshot(captured, :output, destination)
+    try
+        @test !FilterGraphs.snapshot_ready(snapshot)
+        @test !FilterGraphs.try_snapshot!(snapshot)
+        @test process!(NamedTuple(), captured, (input=Float32[1, 2, 3],)) == (output=true,)
+        @test FilterGraphs.try_snapshot!(snapshot)
+        @test !FilterGraphs.try_snapshot!(snapshot)
+        @test FilterGraphs.snapshot_ready(snapshot)
+        @test process!(NamedTuple(), captured, (input=Float32[4, 5, 6],)) == (output=true,)
+        @test FilterGraphs.snapshot_ready(snapshot)
+        @test destination == Float32[1, 2, 3]
+        @test FilterGraphs.try_snapshot!(snapshot)
+        @test FilterGraphs.snapshot_ready(snapshot)
+        @test destination == Float32[4, 5, 6]
+    finally
+        close(snapshot)
+    end
+    @test !FilterGraphs.snapshot_ready(snapshot)
 end

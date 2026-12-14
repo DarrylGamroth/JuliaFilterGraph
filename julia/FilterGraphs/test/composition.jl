@@ -51,6 +51,8 @@ end
                 FGA._process_finite_combination!, FGA._process_finite_combination!)
         end
         @test keys(FG.input_formats(c)) == (Symbol("a-image"),Symbol("b-image"))
+        @test FG.required_input_sample_metadata(c) == map(_ -> (), FG.input_formats(c))
+        @test FG.parameter_formats(c) == FG.parameter_formats(c.graph)
         @test FG.output_formats(c).command.schema == FGA.DEMANDED_PDM_COMMAND_V1
         @test FG.output_formats(c).requested.schema == FGA.CONTROLLER_COMMAND_V1
         sources=NamedTuple{keys(FG.output_formats(c))}(FG.output_metadata_source_inputs(c))

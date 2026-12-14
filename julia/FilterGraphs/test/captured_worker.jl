@@ -19,7 +19,7 @@ FilterGraphs._launch_captured_graph!(context::TestCapturedContext, run::TestWork
     FilterGraphs._launch_captured_graph!(context, run.executable)
 
 @testset "captured worker publication, expiry, reset and faults" begin
-    graph = prepare_graph_text(CAPTURED_PASS_GRAPH; algorithms=(FastPassF32,))
+    graph = prepare_graph_text(CAPTURED_PASS_GATE_GRAPH; algorithms=(FastPassF32, CapturedGateF32))
     if Threads.threadpoolsize(:default) < 2
         @test_throws GraphConfigurationError prepare_captured_worker(graph, TestCapturedDevice())
     else
@@ -44,6 +44,12 @@ FilterGraphs._launch_captured_graph!(context::TestCapturedContext, run::TestWork
             @test try_take_captured!(Returns(true), output, worker) === :discarded
             @test output.output == fill(71f0, 3)
             @test worker.graph.executable === initial
+            worker.graph.nodes[2].adapter.reject_preflight = true
+            submit_and_wait!()
+            @test try_take_captured!(Returns(true), output, worker) === TestGateRejected
+            @test worker.graph.executable === initial
+            @test output.output == fill(71f0, 3)
+            worker.graph.nodes[2].adapter.reject_preflight = false
             submit_and_wait!()
             @test try_take_captured!(Returns(true), output, worker) == (output=true,)
             @test output.output == input.input

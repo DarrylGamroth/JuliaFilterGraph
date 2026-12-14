@@ -4,6 +4,7 @@ mutable struct TestCapturedContext
     fail_launch::Bool
     fail_synchronize::Bool
     fail_restore::Bool
+    fail_pin::Bool
     fail_copy_from_at::Int
     active::Bool
     pending_destinations::Vector{Any}
@@ -31,6 +32,7 @@ end
 
 FilterGraphs._prepare_captured_context(::TestCapturedDevice) =
     TestCapturedContext(
+        false,
         false,
         false,
         false,

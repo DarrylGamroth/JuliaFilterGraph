@@ -27,6 +27,7 @@ end
     """, (LeakyIntegratorF32,))
     @test_throws ArgumentError prepare_scheduled_inputs(graph; deadline_policy=:predict_only)
     @test_throws ArgumentError prepare_scheduled_inputs(graph; buffer_depth=0)
+    @test_throws ArgumentError prepare_scheduled_inputs(graph; deadline_policy=:unknown)
     owner = prepare_scheduled_inputs(graph; buffer_depth=2)
     workspace = only(graph.nodes).prepared.workspace
     outputs = (output=Float32[-9],)
@@ -144,6 +145,8 @@ end
     }
     """, (ScheduledSumF32,))
     owner = prepare_scheduled_inputs(graph; buffer_depth=2)
+    @test FilterGraphs.output_formats(owner) == FilterGraphs.output_formats(graph)
+    @test FilterGraphs.parameter_formats(owner) == FilterGraphs.parameter_formats(graph)
     outputs = (sum=Float32[-9],)
     first, second, third = (acquisition(50, 1, k) for k in 1:3)
     ports = (:a, :b, :c, :d, :e)

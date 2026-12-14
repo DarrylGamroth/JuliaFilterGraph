@@ -778,3 +778,74 @@ end
         end
     end
 end
+
+@testset "configured row workers, block admission and close" begin
+    algorithms = (IncrementalDenseReconstructorF32,)
+    source = progressive_dense_graph_text(2, 2, 1)
+    configured(ids) = replace(source, "nodes =" =>
+        "execution = { cpu = { worker_thread_ids = $ids } } nodes =")
+    for ids in ("true", "[true]", "[0]", "[-1]", "[1.5]")
+        @test_throws GraphConfigurationError prepare_cpu_progressive_graph_text(configured(ids); algorithms)
+    end
+    @test_throws ArgumentError prepare_cpu_progressive_graph_text(configured("[1 1]"); algorithms)
+    @test_throws ArgumentError prepare_cpu_progressive_graph_text(configured("[999999]"); algorithms)
+    @test_throws GraphConfigurationError prepare_graph_text(configured("[1]"); algorithms)
+
+    # Empty thread selection explicitly requests serial execution. The worker
+    # run follows the same two-block protocol with the same calibration.
+    ids = Threads.threadpoolsize(:default) >= 2 ? ("[]", "[2]") : ("[]",)
+    for selection in ids
+        owner = prepare_cpu_progressive_graph_text(configured(selection); algorithms)
+        outputs = (reconstructed=fill(71f0, 2),)
+        block = (measurements=Float32[2], columns=UInt32[0], count=UInt32[1])
+        try
+            replace_parameters!(owner, :reconstructor => Float32[1 2; 3 4])
+            if selection == "[2]"
+                executor = FilterGraphs._cpu_dense_executor(only(owner.graph.nodes))
+                @test executor.worker_thread_ids == [2]
+            end
+            @test process!(outputs, owner, block) === IncrementalDenseReconstructionMetadataMissing
+            @test FilterGraphs.rejection_context(owner).node === :reconstruct
+            @test outputs.reconstructed == Float32[71, 71]
+            for i in 0:1
+                block.columns[1] = i
+                metadata = (measurements=SampleMetadata(1, i; terminal=i == 1),
+                    columns=nothing, count=nothing)
+                @test process!(outputs, owner, block, metadata) == (reconstructed=i == 1,)
+            end
+            @test outputs.reconstructed == Float32[6, 14]
+            @test isnothing(FilterGraphs.rejection_context(owner))
+        finally
+            close(owner)
+        end
+        @test_throws ArgumentError process!(outputs, owner, block)
+    end
+end
+
+@testset "row workers stage the first block after an interrupted exposure" begin
+    # Each three-row block completes two subapertures, with two slopes each.
+    text = replace(PROGRESSIVE_SHACK_GRAPH_TEXT, "row_block_rows = 1" => "row_block_rows = 3",
+        "blocks_per_sample = 6" => "blocks_per_sample = 2")
+    graph = prepare_cpu_progressive_graph_text(text;
+        algorithms=(ShackHartmannMeasurementBlockF32, IncrementalDenseReconstructorF32), workers=2)
+    try
+        replace_parameters!(graph, :reconstructor => progressive_reconstructor(PROGRESSIVE_SHACK_FIXTURE))
+        image = progressive_shack_image()
+        output = fill(-71f0, 3)
+        submit(block, sample) = process!((reconstructed=output,), graph,
+            progressive_inputs(block), progressive_metadata(sample))
+        @test submit(reverse(image[1:3, :]; dims=2), SampleMetadata(802, 0)) == (reconstructed=false,)
+        before = FilterGraphs.cpu_progressive_counters(graph)[:reconstruct]
+        @test before.direct_columns == 4
+        # The first block of the new frame cannot reuse storage still owned by 802.
+        @test submit(image[1:3, :], SampleMetadata(803, 0)) == (reconstructed=false,)
+        @test output == fill(-71f0, 3)
+        @test submit(image[4:6, :], SampleMetadata(803, 3; terminal=true)) == (reconstructed=true,)
+        @test output == progressive_shack_fused_output(image)
+        after = FilterGraphs.cpu_progressive_counters(graph)[:reconstruct]
+        @test after.copied_columns - before.copied_columns == 4
+        @test after.direct_columns - before.direct_columns == 4
+    finally
+        close(graph)
+    end
+end

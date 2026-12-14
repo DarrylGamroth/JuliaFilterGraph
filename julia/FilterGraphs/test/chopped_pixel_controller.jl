@@ -59,6 +59,10 @@ end
         flush(io)
         prepare_graph(path; algorithms=FilterGraphAlgorithms.algorithms())
     end
+    # The pair node consumes a derived pixel vector. Its sample facts must
+    # be traced back through pixel selection to the public camera input.
+    @test FilterGraphs.required_input_sample_metadata(graph) ==
+        (image=(:acquisition_identity, :exposure_duration_nanoseconds, :chopped_image_kind),)
     outputs = (; output=fill(71f0, 3), var"pair-status"=UInt8[99])
     fringed = Float32[10 20 30; 40 50 60]
     unfringed = Float32[1 2 3; 4 5 6]

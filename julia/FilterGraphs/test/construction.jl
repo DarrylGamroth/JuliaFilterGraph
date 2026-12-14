@@ -3,7 +3,7 @@ module NativeConstructionTests
 using FilterGraphAlgorithms
 using FilterGraphs
 using Test
-using ..FilterGraphsTests: TestGateF32, FastPassF32, GRAPH_FIXTURE,
+using ..FilterGraphsTests: TestGateF32, TestGateRejected, FastPassF32, GRAPH_FIXTURE,
     PairAccumulatorF32, ConditionalConsumerF32, PreviewF32, CONDITIONAL_GRAPH_FIXTURE
 import FilterGraphAlgorithms: process!, reset!
 
@@ -51,6 +51,48 @@ end
     for bad in (merge(node, Dict("name" => "alias")), merge(node, Dict(1 => "unexpected")), 1)
         description[:nodes] = [bad]
         @test_throws GraphConfigurationError prepare_graph(description; algorithms=DECLARATIONS)
+    end
+end
+
+@testset "selected command retains the checked routes and publication state" begin
+    description = (nodes=(INTEGRATOR, GATE), links=("integrate" => "gate",),
+        inputs=(measurement="integrate",),
+        outputs=((name="diagnostic", endpoint="integrate"), (name="command", endpoint="gate")))
+    graph = prepare_graph(description; algorithms=DECLARATIONS)
+    @test FilterGraphs._select_execution_outputs(graph, (:diagnostic, :command)) === graph
+    selected = FilterGraphs._select_execution_outputs(graph, (:command,))
+    @test keys(FilterGraphs.output_formats(selected)) == (:command,)
+    @test FilterGraphs.output_metadata_source_inputs(selected) == (1,)
+    output = (command=fill(71f0, 3),)
+    sample = (measurement=SampleMetadata(10),)
+    @test process!(output, selected, (measurement=ones(Float32, 3),), sample) == (command=true,)
+    @test output.command == ones(Float32, 3)
+    @test FilterGraphs.output_metadata(selected).command == sample.measurement
+    admitted = FilterGraphs._output_metadata_admitted(selected).command
+    @test admitted.present && admitted.value == sample.measurement
+    bad = (measurement=SampleMetadata(11),)
+    @test process!(output, selected, (measurement=fill(-2f0, 3),), bad) === TestGateRejected
+    @test FilterGraphs.rejection_context(selected).node == :gate
+    @test FilterGraphs.rejection_context(selected).inputs == bad
+    @test output.command == ones(Float32, 3)
+    @test FilterGraphs.output_metadata(selected).command == sample.measurement
+    @test process!(output, selected, (measurement=ones(Float32, 3),)) == (command=true,)
+    @test output.command == fill(0.25f0, 3)
+end
+
+@testset "reject ambiguous ports and invalid initial properties during preparation" begin
+    offset = (name=:offset, label="vector-offset-f32", config=(extent=2, schema="test.signal/1"))
+    for (inputs, outputs) in (
+        (("offset",), ("offset:output", "offset:current-offset")),
+        (("offset:requested", "offset:offset"), ("offset",)),
+    )
+        @test_throws GraphConfigurationError prepare_graph((; nodes=(offset,), inputs, outputs);
+            algorithms=DECLARATIONS)
+    end
+    for props in ((unknown=1f0,), (pole=2f0,))
+        node = merge(INTEGRATOR, (; props))
+        @test_throws GraphConfigurationError prepare_graph(
+            (nodes=(node,), inputs=("integrate",), outputs=("integrate",)); algorithms=DECLARATIONS)
     end
 end
 
@@ -166,6 +208,7 @@ end
         inputs=(input="front:input", calibration="front:offset"),
         outputs=(output="front:output", current="front:current")); algorithms=DECLARATIONS)
     @test keys(FilterGraphs.parameter_formats(graph)) == (:calibration,)
+    @test_throws ArgumentError replace_parameters!(graph, 1 => Float32[2, 3])
     replace_parameters!(graph, :calibration => Float32[2, 3])
     outputs = (output=zeros(Float32, 2), current=zeros(Float32, 2))
     process!(outputs, graph, (input=Float32[4, 5],))

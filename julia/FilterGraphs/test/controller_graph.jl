@@ -51,6 +51,7 @@ function run_controller_tests(device=nothing)
             @test output_formats(owner)==output_formats(graph)
             @test parameter_formats(owner)==parameter_formats(graph)
             @test FilterGraphs.required_input_sample_metadata(owner)==FilterGraphs.required_input_sample_metadata(graph)
+            @test FilterGraphs.output_metadata_source_inputs(owner) == FilterGraphs.output_metadata_source_inputs(graph)
             for frame in eachindex(F.DRIVE)
                 sequence[]=frame;F.drive!(error,frame)
                 metadata=resident ? (error=SampleMetadata(frame),) :
@@ -134,7 +135,13 @@ function run_controller_tests(device=nothing)
                 throw(ErrorException("publisher failed after command escape"))
             end
             owner=prepare_controller_graph(graph,publisher;publication);ref[]=owner
-            @test_throws (device===nothing ? ControllerFault : CapturedGraphFault) process!(output,owner,inputs)
+            fault = try
+                process!(output, owner, inputs)
+            catch error
+                error
+            end
+            @test fault isa (device === nothing ? ControllerFault : CapturedGraphFault)
+            @test occursin("publisher failed after command escape", sprint(showerror, fault))
             @test owner.faulted && owner.command_published && !owner.running
             reset!(owner)
             @test !owner.faulted && !owner.command_published

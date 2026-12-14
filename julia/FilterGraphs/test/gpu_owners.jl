@@ -172,6 +172,7 @@ FG._finish_gpu_dense!(out, b::DenseBackend) = FG._replay_gpu_dense!(out, b, b.ma
         write(io, progressive_dense_graph_text(2, 2, 1))
         flush(io)
         algorithms = (IncrementalDenseReconstructorF32,)
+        @test_throws FG.GraphConfigurationError prepare_gpu_progressive_graph(path, nothing; algorithms)
         owner = prepare_gpu_progressive_graph(path, HostDevice(); algorithms)
         check_format_queries(owner, owner.graph.input_formats, owner.graph.output_formats,
             owner.graph.parameter_formats)
@@ -185,6 +186,10 @@ FG._finish_gpu_dense!(out, b::DenseBackend) = FG._replay_gpu_dense!(out, b, b.ma
         try
             matrix = Float32[1 2; 3 4]
             @test FG.replace_parameters!(owner, :reconstructor => matrix) === owner
+            @test FG.process!(y, owner, packet(2, 0)) === IncrementalDenseReconstructionMetadataMissing
+            @test y.reconstructed == fill(9f0, 2)
+            @test FG.reset!(owner) === owner
+            @test isnothing(FG.rejection_context(owner))
             first = packet(2, 0)
             @test submit(1, first) == (reconstructed=false,)
             first.measurements[1] = 20f0
