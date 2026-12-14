@@ -204,6 +204,74 @@ function test_resident_llowfs_normalization(device, upload, synchronize, record)
     end
 end
 
+# Round once per FMA and once for the separate bias, using the normalized
+# Float32 input as the boundary between the two stages.
+function reference_llowfs_dense(weights, bias, input)
+    return setprecision(BigFloat, 256) do
+        map(axes(weights, 1)) do row
+            value = 0f0
+            for j in axes(weights, 2)
+                value = Float32(fma(BigFloat(weights[row, j]), BigFloat(input[j]), BigFloat(value)))
+            end
+            Float32(BigFloat(value) + BigFloat(bias[row]))
+        end
+    end
+end
+
+function test_resident_llowfs_dense(device, upload, synchronize, record; fused_readout=false)
+    @testset "LLOWFS ordered dense readout and atomic rejection on $device" begin
+        F = FilterGraphAlgorithms
+        SC = F.SimpleChains
+        for (n, count) in ((15, 1), (16, 32), (33, 33), (400, 14))
+            model = MlLlowfsModel(SC.SimpleChain((n, 1, 1), SC.Flatten(3),
+                SC.TurboDense(identity, count)))
+            cpu = prepare_algorithm(MlLlowfsF32, MlLlowfsF32Configuration(;
+                model, modes_schema="test/llowfs-modes/1", parameters_schema="test/llowfs-parameters/1"))
+            params = Float32[mod(17i, 59) / 13 - 2 for i in 1:model.parameter_count]
+            weights, bias = last(SC.params(model.chain, params))
+            # Only the final mode overflows when the last pixel is an outlier.
+            weights[end, end] = 0.4f0 * floatmax(Float32)
+            F.replace_parameter!(cpu, Symbol("model-parameters"), params)
+            image = reshape(Float32.(1:n), 1, n, 1)
+            pixels = upload(image)
+            output = upload(fill(75f0, count))
+            status = upload(Int32[0])
+            adapter = F.prepare_capture(CompleteTransition(), device, cpu,
+                (output,), (pixels,), status, Int32(3))
+            @test length(adapter.kernels) == (fused_readout && count <= 32 ? 2 : 4)
+            replay = resident_replay(adapter, record, status, synchronize)
+            fill!(status, Int32(1))
+            replay()
+            synchronize()
+            @test only(Array(status)) == 1
+            @test all(==(75f0), Array(output))
+
+            outlier = ones(Float32, size(image))
+            outlier[end] = 10f0
+            retained = Array(output)
+            for data in (image, outlier, reverse(image; dims=2))
+                input = similar(cpu.workspace.input)
+                @test isnothing(F._normalize_llowfs!(input, data))
+                reference = reference_llowfs_dense(weights, bias, input)
+                if data === outlier
+                    @test findall(!isfinite, reference) == [count]
+                    expected = MlLlowfsNonFiniteOutput
+                else
+                    @test all(isfinite, reference)
+                    retained = reference
+                    expected = nothing
+                end
+                copyto!(pixels, data)
+                fill!(status, Int32(0))
+                replay()
+                synchronize()
+                @test F.complete!(adapter, only(Array(status))) === expected
+                @test isequal(Array(output), retained)
+            end
+        end
+    end
+end
+
 function test_resident_detector_chop(device, upload, synchronize)
     F = FilterGraphAlgorithms
     @testset "Resident chopped detector on $device" begin

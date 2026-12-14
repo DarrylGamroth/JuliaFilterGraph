@@ -104,6 +104,7 @@ include("gpu/algorithms/wavefront_sensor/pyramid_progressive.jl")
 include("gpu/algorithms/scc/chopped_detector.jl")
 include("gpu/algorithms/image/crop_normalization.jl")
 include("gpu/algorithms/wavefront_sensor/ml_llowfs.jl")
+include("FilterGraphAlgorithmsCUDAExt/algorithms/wavefront_sensor/ml_llowfs.jl")
 include("FilterGraphAlgorithmsCUDAExt/paired_state.jl")
 
 end
