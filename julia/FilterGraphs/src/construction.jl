@@ -201,8 +201,6 @@ itself does not establish capture support.
 function prepare_graph(description::Union{NamedTuple,AbstractDict}; algorithms::Tuple)
     boundaries = GraphSpec[]
     spec = _construction_graph(deepcopy(description), "", Base.IdSet{Any}(), 1, boundaries)
-    iszero(spec.cpu_execution.row_workers) || throw(GraphConfigurationError(
-        "filter.graph execution cpu row_workers requires prepare_cpu_progressive_graph"))
-    graph = _prepare_graph(spec; algorithms)
+    graph = _prepare_frame_graph(spec, algorithms)
     return _validate_construction_boundaries(graph, boundaries)
 end

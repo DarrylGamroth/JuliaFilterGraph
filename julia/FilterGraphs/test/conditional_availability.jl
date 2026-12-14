@@ -245,7 +245,11 @@ const CONDITIONAL_GRAPH_FIXTURE =
         consumed=expected_aggregate_metadata,
         preview=monitor_last,
     )
-    @test @allocated(FilterGraphs.output_metadata(graph)) == 0
+    # Coverage changes the measured allocation count for this tuple.
+    # The uninstrumented CI run measures the allocation contract.
+    if Base.JLOptions().code_coverage == 0
+        @test @allocated(FilterGraphs.output_metadata(graph)) == 0
+    end
     @test_throws ArgumentError process!(
         outputs,
         graph,

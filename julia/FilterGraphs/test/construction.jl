@@ -22,6 +22,38 @@ formats(graph) = (FilterGraphs.input_formats(graph),
     FilterGraphs.output_formats(graph), FilterGraphs.parameter_formats(graph))
 allocations(output, graph, input, metadata) = @allocated process!(output, graph, input, metadata)
 
+@testset "SPA-JSON strings, comments and endpoint boundaries" begin
+    parse_document = FilterGraphs._parse_spa_json
+    doc = parse_document("// heading\n{ note = \"first\\nsecond\\t\\\"line\\\"\" } // end")
+    @test doc["note"] == "first\nsecond\t\"line\""
+    for malformed in ("{ note = \"unfinished", "{ note = \"unfinished\\")
+        @test_throws GraphConfigurationError parse_document(malformed)
+    end
+    @test FilterGraphs.Endpoint("pass") == FilterGraphs.Endpoint(:pass, nothing)
+    for malformed in ("", ":input", "pass:")
+        @test_throws GraphConfigurationError FilterGraphs.Endpoint(malformed)
+    end
+end
+
+@testset "native dictionary records normalize keys without masking collisions" begin
+    config = Dict("extent" => 3)
+    node = Dict{Any,Any}(:name => "pass", "label" => "fast-pass-f32", :config => config)
+    description = Dict{Any,Any}(:nodes => [node], "links" => [],
+        :inputs => ["pass:input"], "outputs" => ["pass:output"])
+    graph = prepare_graph(description; algorithms=DECLARATIONS)
+    # A parsed SPA-JSON document and a Julia dictionary describe the same graph.
+    parsed = FilterGraphs._parse_spa_json(read(GRAPH_FIXTURE, String))
+    @test formats(prepare_graph(parsed; algorithms=DECLARATIONS)) ==
+        formats(prepare_graph(GRAPH_FIXTURE; algorithms=DECLARATIONS))
+    config["extent"] = 4
+    @test only(FilterGraphs.input_formats(graph)).shape == (3,)
+    @test only(FilterGraphs.output_formats(graph)).shape == (3,)
+    for bad in (merge(node, Dict("name" => "alias")), merge(node, Dict(1 => "unexpected")), 1)
+        description[:nodes] = [bad]
+        @test_throws GraphConfigurationError prepare_graph(description; algorithms=DECLARATIONS)
+    end
+end
+
 @testset "file and native Graph boundaries and state trajectories" begin
     native = prepare_graph(DESCRIPTION; algorithms=DECLARATIONS)
     file = prepare_graph(GRAPH_FIXTURE; algorithms=DECLARATIONS)

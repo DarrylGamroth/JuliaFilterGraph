@@ -289,6 +289,7 @@ include("corrector_stages.jl")
 include("vector_offset.jl")
 include("physical_offset_reference.jl")
 include("engine_remediation.jl")
+include("captured_worker.jl")
 
 @testset "SPA-JSON preserves full-width unsigned integers" begin
     document = FilterGraphs._parse_spa_json(
@@ -390,6 +391,7 @@ include("lifecycle.jl")
 include("gpu_progressive_fallback.jl")
 include("properties.jl")
 include("formats.jl")
+include("gpu_owners.jl")
 include("rejection.jl")
 include("stateful_example.jl")
 include("construction.jl")
