@@ -98,8 +98,19 @@ only incremental reconstruction to CUDA while retaining the checked CPU WFS and
 controller. `prepare_gpu_readout_graph` additionally prepares GPU pyramid or
 Shack–Hartmann WFS, incremental reconstruction and a captured controller,
 projection and command suffix. Intermediate data stays on-device, with one
-terminal wait and final output transfer. Both profiles use bounded staging;
-neither currently selects a PipeWire GPU row mode or direct-device transport.
+terminal wait and final output transfer. The readout owner can be wrapped in a
+[PipeWire node](../FilterGraphPipeWire/README.md#progressive-cuda-readout).
+It uses bounded host staging and one exposure at a time.
+
+CUDA capture can schedule one independent pair of contiguous branches in
+the ordinary graph or in the suffix after progressive reconstruction.
+Each branch needs at least two supported nodes and disjoint output storage.
+The branches can reconverge at a node or finish on separate output ports.
+Capture keeps separate failure status and workspace for the second branch.
+The join preserves graph-order rejection and staged mirror state. A sensor
+failure also blocks both branches. Unqualified topologies, state transitions,
+drivers or devices use serial capture. A dependency graph permits overlap.
+Actual concurrency depends on available GPU resources.
 
 An acquisition path can supply standard FGN sample identity without exposing
 PipeWire types to an Algorithm.

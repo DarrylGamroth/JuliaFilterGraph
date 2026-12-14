@@ -75,6 +75,10 @@ end
     @test submit!(1) == (status=failed, value=Inf32, gain=11f0)
     @test submit!(2) == (status=failed, value=Inf32, gain=11f0)
 
+    # A terminal overflow must not advance the next frame's normalization.
+    submit! = capture_readout_packets((1,), (0,); coefficient=floatmax(Float32))
+    @test submit!(1) == (status=failed, value=Inf32, gain=11f0)
+
     # A one-block frame starts from its own WFS error, discarding stale status.
     submit! = capture_readout_packets((1,), (2,))
     @test submit!(1) == (status=0x102, value=19f0, gain=11f0)

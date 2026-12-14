@@ -20,6 +20,7 @@ _adopt_pending_properties!(::GpuReadoutOwner) = false
 _adopt_pending_recovery!(::GpuReadoutOwner) = false
 function _prepare_owner(owner::GpuReadoutOwner)
     isnothing(owner.metadata_fault) || throw(owner.metadata_fault)
+    FilterGraphs._assert_gpu_readout_open(owner.graph)
     owner.active = true
     return nothing
 end
@@ -28,7 +29,12 @@ function _latch_metadata_fault!(owner::GpuReadoutOwner, error::MetadataPublicati
     owner.metadata_fault = error
     return nothing
 end
-_deactivate_owner(owner::GpuReadoutOwner) = (owner.active = false; nothing)
+function _deactivate_owner(owner::GpuReadoutOwner)
+    owner.active = false
+    # A later activation must never complete a frame from an earlier session.
+    owner.graph.frame.active && FilterGraphs._abandon_gpu_readout!(owner.graph)
+    return nothing
+end
 function _reset_owner!(owner::GpuReadoutOwner)
     FilterGraphs.reset!(owner.graph)
     _clear_metadata_snapshots!(owner.input_records)
@@ -42,7 +48,10 @@ function _process_graph_buffers!(
     outputs::NdArrayFilterBuffers{true},
 )
     _set_outputs_unavailable!(values(owner.output_bindings), outputs, 1)
-    _all_inputs_available(values(owner.input_bindings), inputs, 1) || return nothing
+    if !_all_inputs_available(values(owner.input_bindings), inputs, 1)
+        FilterGraphs._abandon_gpu_readout!(owner.graph)
+        return nothing
+    end
     input_arrays = _borrow_buffers(owner.input_bindings, inputs)
     metadata = _input_metadata(owner.input_bindings, inputs)
     graph = owner.graph
@@ -90,7 +99,8 @@ function PipeWireNode(graph::FilterGraphs.PreparedGpuReadoutGraph;
     rate=nothing, boundary_layout::Union{Nothing,ArrayLayout}=nothing,
     input_metadata::NamedTuple=NamedTuple(), output_metadata::NamedTuple=NamedTuple(),
     fifo_inputs::Bool=true, kwargs...)
-    isopen(graph) || throw(ArgumentError("CUDA readout Graph is closed"))
+    FilterGraphs._assert_gpu_readout_open(graph)
+    fifo_inputs || throw(ArgumentError("GPU readout requires FIFO input delivery"))
     inputs = _port_bindings(graph.input_formats, boundary_layout)
     outputs = _port_bindings(graph.output_formats, boundary_layout)
     owner = GpuReadoutOwner(graph, inputs, outputs, _metadata_snapshots(inputs),

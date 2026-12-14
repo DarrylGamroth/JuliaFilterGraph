@@ -88,12 +88,16 @@ function _enqueue_cuda_readout_reconstruction!(
     backend = KernelAbstractions.get_backend(candidate)
     _cuda_readout_merge_status!(backend, 1)(
         frame_status.value, wfs.storage.statuses[ordinal], first; ndrange = 1)
-    terminal && _enqueue_cuda_readout_terminal!(wfs, frame_status.value)
-    empty_block && return nothing
+    if empty_block
+        terminal && _enqueue_cuda_readout_terminal!(wfs, frame_status.value)
+        return nothing
+    end
     _cuda_readout_reconstruct!(backend, (lanes, 1))(
         candidate, matrix, wfs.storage.packets[ordinal], frame_status.value,
         failures, first, Val(lanes); ndrange = (lanes, length(candidate))
     )
     _cuda_readout_reconstruction_status!(backend, 256)(frame_status.value, failures; ndrange = 256)
+    # The final packet can overflow even when every measurement is finite.
+    terminal && _enqueue_cuda_readout_terminal!(wfs, frame_status.value)
     return nothing
 end

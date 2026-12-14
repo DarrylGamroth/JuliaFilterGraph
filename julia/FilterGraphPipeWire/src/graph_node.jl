@@ -2147,7 +2147,37 @@ function _finish_feedback_candidate!(owner, bridge, inputs, buffers, result::Nam
     return nothing
 end
 
+# A failed first sensor cannot have advanced controller or feedback state.
+# Only its incremental reconstructor may still hold an earlier block.
+function _recoverable_readout_rejection(graph, failure)
+    graph.rejection.node == 1 || return false
+    sensor = _feedback_node_declaration(first(graph.nodes))
+    if sensor === PyramidRowReconstructorF32
+        failure in (PyramidRowNonFiniteInput, PyramidRowNonFiniteMean,
+            PyramidRowNonFiniteNormalizationGain, PyramidRowNonFiniteOutput,
+            PyramidRowNonFiniteReconstruction) || return false
+    elseif sensor === PyramidReadoutMeasurementBlockF32 || sensor === PyramidReadoutReconstructorF32
+        failure in (PyramidReadoutNonFiniteInput, PyramidReadoutNonFiniteMean,
+            PyramidReadoutNonFiniteNormalizationGain, PyramidReadoutNonFiniteOutput,
+            PyramidReadoutNonFiniteReconstruction) || return false
+    else
+        return false
+    end
+    for (i, pending) in pairs(graph.node_inflight)
+        pending[] || continue
+        i == 2 && sensor === PyramidReadoutMeasurementBlockF32 &&
+            _feedback_node_declaration(graph.nodes[i]) === IncrementalDenseReconstructorF32 &&
+            graph.input_routes[i] == (FilterGraphs.NodeOutput{1,1}(),
+                FilterGraphs.NodeOutput{1,2}(), FilterGraphs.NodeOutput{1,3}()) || return false
+    end
+    return true
+end
+
 function _finish_feedback_candidate!(owner, bridge, inputs, buffers, failure::Enum)
+    if _recoverable_readout_rejection(owner.graph, failure)
+        FilterGraphs._discard_inflight!(owner.graph)
+        return _finish_graph_candidate!(owner, buffers, failure)
+    end
     if _recoverable_pupil_flux_rejection(owner.graph, failure) &&
             !any(inflight -> inflight[], owner.graph.node_inflight)
         return _finish_graph_candidate!(owner, buffers, failure)
