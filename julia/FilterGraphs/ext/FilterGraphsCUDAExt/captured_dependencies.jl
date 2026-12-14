@@ -5,11 +5,16 @@ const FG = FilterGraphs
 _parent_node(::Any) = 0
 _parent_node(::FG.NodeOutput{I}) where I = I
 
-function _branch_ranges(routes)
+function _branch_ranges(routes; offset=0)
     parents = map(routes) do inputs
-        unique(filter(!iszero, map(_parent_node, inputs)))
+        unique(filter(!iszero, map(route -> max(0, _parent_node(route) - offset), inputs)))
     end
-    any(p -> length(p) == 2, parents) || return ()
+    # Readback is a join too. Include terminal branches even when the
+    # scientific graph exposes their results on separate output ports.
+    sinks = setdiff(collect(eachindex(parents)), Iterators.flatten(parents))
+    joins = findall(p -> length(p) == 2, parents)
+    length(sinks) == 2 && push!(joins, length(parents) + 1)
+    isempty(joins) && return ()
     ancestors = BitSet[]
     for (i, dependencies) in pairs(parents)
         closure = BitSet((i,))
@@ -19,9 +24,9 @@ function _branch_ranges(routes)
         push!(ancestors, closure)
     end
     regions = Tuple{UnitRange{Int},UnitRange{Int}}[]
-    for join in reverse(eachindex(parents))
-        length(parents[join]) == 2 || continue
-        a, b = map(i -> ancestors[i], parents[join])
+    for join in Iterators.reverse(joins)
+        dependencies = join > length(parents) ? sinks : parents[join]
+        a, b = map(i -> ancestors[i], dependencies)
         left, right = setdiff(a, b), setdiff(b, a)
         # Two extra status launches have a cost. Skip single-node branches.
         min(length(left), length(right)) >= 2 || continue
@@ -46,7 +51,7 @@ end
 _qualified_fork_node(node::FG.CapturedNode{D}, adapters) where D =
     parentmodule(D) === FG.FilterGraphAlgorithms && node.adapter isa adapters
 
-function _cuda_fork_regions(nodes, routes, inputs, outputs)
+function _cuda_fork_regions(nodes, routes, inputs, outputs; offset=0)
     ext = Base.get_extension(FG.FilterGraphAlgorithms, :FilterGraphAlgorithmsCUDAExt)
     ext === nothing && return nothing
     required = (:ControllerToVdm, :VdmShapeOffset, :VdmToPdm, :PdmOffset,
@@ -61,7 +66,7 @@ function _cuda_fork_regions(nodes, routes, inputs, outputs)
         ext.VdmFeedbackToController,ext.DenseVectorReconstruction}
     earlier = Union{stateless,ext.PdmCommand,ext.BiquadCascade}
     later = Union{stateless,ext.PdmCommand}
-    for (early, late) in _branch_ranges(routes)
+    for (early, late) in _branch_ranges(routes; offset)
         all(i -> _qualified_fork_node(nodes[i], earlier), early) || continue
         all(i -> _qualified_fork_node(nodes[i], later), late) || continue
         commits = filter(i -> nodes[i].adapter isa ext.PdmCommand, late)
@@ -130,7 +135,8 @@ function _capture_segment(f, graph, after, context, workspace=context.workspace)
     end
 end
 
-function _record_captured_fork(context, status, nodes, feedback, region, pupil_region)
+function _record_captured_fork(context, status, nodes, feedback, region, pupil_region;
+        inherit_status=false)
     branch_status = similar(status.value)
     adoption = region.commit === nothing ? nothing : similar(status.value)
     workspace = similar(context.workspace)
@@ -154,13 +160,19 @@ function _record_captured_fork(context, status, nodes, feedback, region, pupil_r
             status.clear!(status.value; ndrange=1)
             copy!(branch_status, status.value; ndrange=1)
             join!(status.value, branch_status, adoption, pdm_failure; ndrange=1)
-            FG._warm_captured!(context, status, nodes, feedback)
+            if inherit_status
+                # The readout preparer already warmed and reset the suffix.
+                FG._synchronize_captured_graph!(context)
+            else
+                FG._warm_captured!(context, status, nodes, feedback)
+            end
         end
 
         graph = CUDA.CuGraph()
         head = if pupil_region === nothing
             _capture_segment(graph, CUDA.CuGraphNode[], context) do
-                status.clear!(status.value; ndrange=1)
+                # A progressive suffix must propagate earlier WFS and reconstruction failures.
+                inherit_status || status.clear!(status.value; ndrange=1)
                 FG._enqueue_captured_nodes!(prefix)
                 copy!(branch_status, status.value; ndrange=1)
             end
@@ -181,6 +193,7 @@ function _record_captured_fork(context, status, nodes, feedback, region, pupil_r
             FG._enqueue_captured_feedback!(feedback)
         end
         _require_cuda_graph_fixed_storage(graph)
+        inherit_status && return graph
         executable = _instantiate_cuda_graph(context, graph)
         outcome = CapturedFrameOutcome(status.value, status.host)
         return CUDACapturedExecutable(graph, executable, outcome, nothing, feedback)
@@ -194,10 +207,14 @@ const _CUDA_CAN_CAPTURE_DEPENDENCIES = pkgversion(CUDA) >= v"6.5.1" &&
     isdefined(CUDA, :capture!) && isdefined(CUDA, :CuGraphNode) && _CAPTURE_SUPPORTS_STREAM &&
     hasmethod(CUDA.capture!, Tuple{Function,CUDA.CuGraph}, (:after, :stream))
 
+function _cuda_can_fork(context)
+    return _CUDA_CAN_CAPTURE_DEPENDENCIES && CUDA.driver_version() >= v"12.3" &&
+        !iszero(CUDA.attribute(context.device, CUDA.CUDACore.CU_DEVICE_ATTRIBUTE_CONCURRENT_KERNELS))
+end
+
 function FG._prepare_captured_executable(context::CUDACapturedContext, status,
         nodes, feedback, routes, inputs, outputs)
-    if _CUDA_CAN_CAPTURE_DEPENDENCIES && CUDA.driver_version() >= v"12.3" &&
-            !iszero(CUDA.attribute(context.device, CUDA.CUDACore.CU_DEVICE_ATTRIBUTE_CONCURRENT_KERNELS))
+    if _cuda_can_fork(context)
         region = _cuda_fork_regions(nodes, routes, inputs, outputs)
         pupil_region = _cuda_ordered_pupil_region(nodes, routes, status.value, region)
         region === nothing ||

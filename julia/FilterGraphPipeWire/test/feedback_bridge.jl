@@ -470,3 +470,60 @@ end
         close(node)
     end
 end
+
+@testset "Feedback discards partial reconstruction on a rejected detector block" begin
+    nodes = """
+        { type = ndarray name = measure label = pyramid-readout-measurement-block-f32
+          config = { detector_size = [2 2] region_lines = 2 block_lines = 1 region_samples = 2
+                     detector_origins = [[0 0]] detector_line_steps = [[1 0]]
+                     detector_sample_steps = [[0 1]] pupil_size = [1 1]
+                     pupil_origins = [[0 0] [0 1] [1 0] [1 1]] pupil_mask = null
+                     measurements_schema = test/pixels/1 column_indices_schema = test/columns/1
+                     measurement_count_schema = test/count/1 } }
+        { type = ndarray name = reconstruct label = incremental-dense-reconstructor-f32
+          config = { measurement_count = 4 measurement_block_capacity = 4 blocks_per_sample = 2
+                     reconstructed_count = 1 initial_reconstructor = [1 0 0 0]
+                     measurements_schema = test/pixels/1 column_indices_schema = test/columns/1
+                     measurement_count_schema = test/count/1
+                     reconstructed_schema = $CONTROLLER_RESIDUAL_ERROR_V1
+                     reconstructor_schema = test/matrix/1 } }
+        """
+    links = """
+        { output = "measure:measurements" input = "reconstruct:measurements" }
+        { output = "measure:columns" input = "reconstruct:columns" }
+        { output = "measure:count" input = "reconstruct:count" }
+        { output = "reconstruct:reconstructed" input = "correction:residual-error" }
+        """
+    graph_text = replace(CALLBACK_FEEDBACK_GRAPH,
+        "nodes = [" => "nodes = [\n$nodes",
+        "links = [" => "links = [\n$links",
+        "\"correction:residual-error\"" => "\"measure:readout-block\"")
+    graph = prepared_callback_feedback_graph(; graph_text)
+    node = PipeWireNode(graph; rate=500//1, connect=false, fifo_inputs=true, feedback=CALLBACK_FEEDBACK_PAIR)
+    try
+        FilterGraphPipeWire._prepare_owner(node.owner)
+        demanded = Float32[71]
+        unavailable = PipeWireAO.LibPipeWire.PW_NDARRAY_FILTER_BUFFER_FLAG_OUTPUT_UNAVAILABLE
+        for seq in 1:5
+            saved = copy(node.owner.feedback.slot)
+            for terminal in (false, true)
+                row = fill((seq == 3 && terminal) || (seq == 4 && !terminal) ? NaN32 : 1f0, 2)
+                input = progressive_feedback_buffer(row, seq, terminal)
+                output = native_callback_buffer(demanded; header_available=true, properties_available=true)
+                process_progressive_feedback!(node, row, demanded, input, output)
+                expected = terminal && !(seq in (3, 4))
+                @test iszero(native_callback_flags(output) & unavailable) == expected
+                @test !node.owner.feedback.failed
+                if !expected
+                    @test node.owner.feedback.slot == saved
+                end
+                if seq == 3 && terminal
+                    @test FilterGraphs.rejection_context(graph).reason === PyramidReadoutNonFiniteInput
+                    @test !any(pending -> pending[], graph.node_inflight)
+                end
+            end
+        end
+    finally
+        close(node)
+    end
+end

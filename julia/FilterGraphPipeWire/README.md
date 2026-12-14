@@ -56,8 +56,10 @@ With `--capture-backend cuda` or `--capture-backend amdgpu`, pass
 Both ports must carry the same FP32 controller constraint feedback vector. The
 pair stays on the GPU. PipeWire exposes the remaining ports in graph order.
 A public output that inherits sample metadata must trace to a public input.
-On both CPU and GPU, a declared rejection in this service holds the last
-published command and requires reset before another command can publish.
+An expected low-flux rejection before controller state changes withholds
+publication and keeps the last feedback. A CPU feedback graph can also
+recover from nonfinite data at its first progressive pyramid sensor. Other
+feedback failures can require a reset before another command can publish.
 An upstream controller may already have advanced when a later node rejects.
 A reset clears the retained vector. PipeWireAO propagates callback faults out
 of the standalone service loop, so restart the failed service with a fresh
@@ -128,6 +130,19 @@ output needs a larger metadata allocation.
 
 Scientific algorithms remain in FilterGraphAlgorithms. Use PipeWireAO.jl
 0.9.10 and PipeWireAO_jll 4.0.13+0 or newer within the supported majors.
+
+## Progressive CUDA readout
+
+Prepare `graph = prepare_gpu_readout_graph(path, CUDA.device(); algorithms)`
+with a pyramid or Shack–Hartmann readout measurement block followed by
+incremental dense reconstruction. Pass that owner to
+`PipeWireNode(graph; rate=500//1, connect=false)` for a 500 Hz frame rate.
+The node requires FIFO delivery. Set the offset to the zero-based readout
+ordinal for calibrated blocks and mark the terminal packet. A camera can
+deliver the next block while earlier GPU work is pending. Only a complete
+successful exposure publishes outputs. Lost blocks, callback deactivation
+and numerical rejection cannot splice two partial exposures together.
+Close the PipeWire node before closing the graph.
 
 ## Deferred CUDA publication
 

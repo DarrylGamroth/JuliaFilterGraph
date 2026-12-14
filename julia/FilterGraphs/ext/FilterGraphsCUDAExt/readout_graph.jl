@@ -31,7 +31,7 @@ mutable struct CUDAReadoutGraph{W, M, V, F, D, N, O, H, S, MS, G, E, HB, DP, FB}
 end
 
 function _capture_cuda_readout_stages(
-        wfs, context, candidate, matrix, status, failures, nodes, feedback, lanes)
+        wfs, context, candidate, matrix, status, failures, nodes, feedback, lanes, region)
     for ordinal in eachindex(wfs.storage.packets)
         _enqueue_cuda_readout_wfs!(wfs, ordinal)
         _enqueue_cuda_readout_reconstruction!(
@@ -58,9 +58,14 @@ function _capture_cuda_readout_stages(
                 wfs, candidate, matrix, status, failures, ordinal, lanes)
         end
     end
-    suffix_graph = _capture_cuda_graph() do
-        FilterGraphs._enqueue_captured_nodes!(nodes)
-        FilterGraphs._enqueue_captured_feedback!(feedback)
+    suffix_graph = if isnothing(region)
+        _capture_cuda_graph() do
+            FilterGraphs._enqueue_captured_nodes!(nodes)
+            FilterGraphs._enqueue_captured_feedback!(feedback)
+        end
+    else
+        _record_captured_fork(context, status, nodes, feedback, region, nothing;
+            inherit_status = true)
     end
     return wfs_graphs, reconstruction_graphs, suffix_graph
 end
@@ -126,10 +131,16 @@ function FilterGraphs._prepare_gpu_readout_backend(graph, device::CUDA.CuDevice,
             host_outputs = map(format -> _allocate_captured_host_buffer(context, format), formats)
             push!(roots, host_outputs)
             input_stream, wfs_stream = CUDA.CuStream(), CUDA.CuStream()
+            # The first two Nodes run in the block pipeline. Their reconstruction
+            # is a shared, read-only input to the captured suffix.
+            region = if _cuda_can_fork(context)
+                _cuda_fork_regions(nodes, graph.input_routes[3:end],
+                    (values(device_inputs)..., candidate), node_outputs[3:end]; offset = 2)
+            end
             wfs_graphs, reconstruction_graphs, suffix_graph =
                 FilterGraphs._with_captured_workspace(context) do
                     _capture_cuda_readout_stages(
-                        wfs, context, candidate, matrix, status, failures, nodes, bindings, lanes
+                        wfs, context, candidate, matrix, status, failures, nodes, bindings, lanes, region
                     )
                 end
             wfs_executables = map(graph -> _instantiate_cuda_graph(context, graph), wfs_graphs)
