@@ -731,19 +731,14 @@ end
 
 """
     prepare_graph(path; algorithms)
-    prepare_graph(document::AbstractDict; algorithms)
 
-Read a PipeWire filter-graph SPA-JSON file or accept its dictionary form
-directly. Resolve its Node labels
+Read a PipeWire filter-graph SPA-JSON file. Resolve its Node labels
 against the explicit Algorithm declaration tuple, validate and prepare the
 fixed DAG, allocate Graph-owned buffers, and precompile the dense checked call
 shape. No registry or configuration lookup remains in repeated processing.
 """
 prepare_graph(path::AbstractString; algorithms::Tuple) =
     _prepare_frame_graph(_load_graph(path), algorithms)
-
-prepare_graph(document::AbstractDict; algorithms::Tuple) =
-    _prepare_frame_graph(_graph_spec(document), algorithms)
 
 function _prepare_frame_graph(spec::GraphSpec, algorithms)
     iszero(spec.cpu_execution.row_workers) || throw(
