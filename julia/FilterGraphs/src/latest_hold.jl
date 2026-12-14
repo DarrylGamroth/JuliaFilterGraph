@@ -200,6 +200,10 @@ end
                 _metadata_with_discontinuity(sample),
             )
         end
+    elseif state.last_identity !== nothing
+        # Omitting metadata must not bypass the same identity check above.
+        counters.stale_held += UInt64(1)
+        return false
     else
         copyto!(join.staging_buffer, held)
     end
@@ -220,7 +224,9 @@ end
 Copy one slower input arrival into the prepared one-sample retention slot.
 Returns `true` when the sample becomes the retained value. Corrupted or
 out-of-order arrivals return `false`, update counters, and never reach an
-Algorithm.
+Algorithm. After a sample establishes a physical acquisition identity,
+arrivals with missing identity or missing metadata count as stale until
+`reset!`. They leave the retained sample and its remaining lifetime unchanged.
 """
 function accept_held!(
     join::PreparedLatestHold{PrimaryIndex,HeldIndex},
