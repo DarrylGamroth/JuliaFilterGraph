@@ -37,8 +37,19 @@ function start_worker(worker, thread, idle_strategy)
     # A failed notification must terminate the task, never retry the slot.
     runner = Agent.AgentRunner(strategy, agent;
         error_handler=(_, _) -> rethrow())
-    Agent.start_on_thread(runner, thread)
-    return take!(agent.started)
+    try
+        Agent.start_on_thread(runner, thread)
+        return take!(agent.started)
+    catch
+        # Until the handoff succeeds the caller has no Task to join. An
+        # interrupted wait must not leave an idle runner holding the graph.
+        try
+            close(runner, 0)
+        catch error
+            @error "Failed to close the starting capture agent" exception=(error, catch_backtrace())
+        end
+        rethrow()
+    end
 end
 
 end
