@@ -5,8 +5,9 @@ _pdm_role_metadata_alias(array, ::Union{DenseProjection,IdentityProjection}) = f
 _pdm_role_metadata_alias(array, execution::SelectionProjection) = Base.mightalias(array, execution.columns)
 _pdm_role_metadata_alias(array, execution::CompletionProjection) = _cpu_completion_mightalias(array, execution)
 
-function _vdm_completion_roles(completion::Matrix{T}) where {T}
+function _vdm_completion_roles(completion::_PhysicalMap{T}) where {T}
     rows, columns = size(completion)
+    completion isa _IdentityMap && return (collect(1:rows), fill(UInt8(1), rows))
     controlled = zeros(Int, columns)
     full_roles = fill(UInt8(3), rows)
     for row in 1:rows
@@ -23,7 +24,7 @@ function _vdm_completion_roles(completion::Matrix{T}) where {T}
     return controlled, full_roles
 end
 
-function _pdm_correction_roles(completion::Matrix{T}, projection::Matrix{T}) where {T}
+function _pdm_correction_roles(completion::_PhysicalMap{T}, projection::_PhysicalMap{T}) where {T}
     controlled, full_roles = _vdm_completion_roles(completion)
     if all(!iszero, controlled)
         for row in eachindex(full_roles)
@@ -35,6 +36,7 @@ function _pdm_correction_roles(completion::Matrix{T}, projection::Matrix{T}) whe
             full_roles[row] == 1 && (full_roles[row] = 3)
         end
     end
+    projection isa _IdentityMap && return full_roles
     roles = fill(UInt8(3), size(projection, 1))
     for row in axes(projection, 1)
         nonzero = findall(!iszero, view(projection, row, :))
@@ -52,12 +54,12 @@ end
 Prepare the active-to-full virtual-deformable-mirror (VDM) completion and the
 full-VDM-to-physical-deformable-mirror (PDM) projection. Matrix rows select the
 destination coordinates and columns select the source coordinates. Both
-matrices are copied into dense Julia storage and must be nonempty, compatible,
-and finite.
+maps must be nonempty, compatible, and finite. The plan owns the calibration
+and can represent exact identity matrices implicitly.
 """
 struct VdmToPdmPlan{T<:AbstractFloat} <: AbstractAlgorithmPlan
-    active_to_full::Matrix{T}
-    vdm_to_pdm::Matrix{T}
+    active_to_full::_PhysicalMap{T}
+    vdm_to_pdm::_PhysicalMap{T}
     active_to_full_execution::CpuCompletionExecution{T}
     vdm_to_pdm_execution::CpuProjectionExecution
     correction_roles::Vector{UInt8}
@@ -81,8 +83,8 @@ struct VdmToPdmPlan{T<:AbstractFloat} <: AbstractAlgorithmPlan
         )
         all(isfinite, vdm_to_pdm) ||
             throw(ArgumentError("VDM-to-PDM projection must be finite"))
-        completion = Matrix(active_to_full)
-        projection = Matrix(vdm_to_pdm)
+        completion = _owned_physical_map(active_to_full)
+        projection = _owned_physical_map(vdm_to_pdm)
         return new{T}(
             completion,
             projection,

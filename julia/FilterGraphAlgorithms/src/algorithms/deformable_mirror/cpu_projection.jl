@@ -1,10 +1,43 @@
-# Execution metadata is prepared from each plan's owned, logically read-only
-# dense matrix. Keep the matrix for dense execution and GPU capture, and keep
-# the plan type independent of which CPU execution method was selected.
+# Plans own their calibration. Keep the element type and matrix interface stable
+# across replacements, including when an exact identity needs no coefficients.
+# Give each calibration an object identity even when the row range is isbits.
+# Base.mightalias must reject output views into it before either port is written.
+mutable struct _UnitRows{T,R} <: AbstractMatrix{T}
+    const rows::R
+    const columns::Int
+end
+
+Base.size(map::_UnitRows) = (length(map.rows), map.columns)
+Base.dataids(map::_UnitRows{T,Vector{Int}}) where {T} = Base.dataids(map.rows)
+function Base.getindex(map::_UnitRows{T}, row::Int, column::Int) where {T}
+    @boundscheck checkbounds(map, row, column)
+    return map.rows[row] == column ? one(T) : zero(T)
+end
+
+const _IdentityMap{T} = _UnitRows{T,Base.OneTo{Int}}
+const _PhysicalMap{T} = Union{Matrix{T},_IdentityMap{T}}
+_owned_physical_map(matrix::_IdentityMap{T}) where {T<:Union{Float32,Float64}} = matrix
+_owned_physical_map(matrix::AbstractMatrix) = Matrix(matrix)
+
+function _owned_physical_map(matrix::AbstractMatrix{T}) where {T<:Union{Float32,Float64}}
+    rows, columns = size(matrix)
+    rows == columns || return Matrix(matrix)
+    # Do not let the host's denormal mode discard a stored subnormal. Retain
+    # negative-zero coefficients in dense storage for exact parameter readback.
+    U = T === Float32 ? UInt32 : UInt64
+    unit = reinterpret(U, one(T))
+    for (column, j) in enumerate(axes(matrix, 2)), (row, i) in enumerate(axes(matrix, 1))
+        expected = row == column ? unit : zero(U)
+        reinterpret(U, matrix[i, j]) == expected || return Matrix(matrix)
+    end
+    return _IdentityMap{T}(Base.OneTo(rows), columns)
+end
+
 # Both matrix and metadata are logically read-only: parameter replacement
 # rebuilds both through the plan constructor. Direct mutation is unsupported.
 struct DenseProjection end
 struct IdentityProjection end
+_cpu_projection_execution(::_IdentityMap) = IdentityProjection()
 struct SelectionProjection
     columns::Vector{Int}
 end
@@ -46,7 +79,7 @@ function _cpu_projection_execution(projection::Matrix{T}) where {T}
     return identity ? IdentityProjection() : SelectionProjection(selected_columns)
 end
 
-function _cpu_completion_execution(projection::Matrix, physical::Matrix)
+function _cpu_completion_execution(projection::_PhysicalMap, physical::_PhysicalMap)
     return _cpu_completion_execution(projection, _cpu_projection_execution(projection), physical)
 end
 
@@ -97,7 +130,7 @@ end
 # Bound both stages so normal-range execution cannot introduce or suppress a
 # legacy overflow rejection through a different BLAS reduction order. Extreme
 # inputs execute the retained dense matrices. All bound work is preparation.
-function _cpu_completion_input_limit(completion::Matrix{T}, physical::Matrix{T}) where {T}
+function _cpu_completion_input_limit(completion::Matrix{T}, physical::_PhysicalMap{T}) where {T}
     rounding = (size(completion, 2) + size(physical, 2)) * Float64(eps(T))
     rounding < 0.25 || return zero(T)
     completion_bound = _cpu_projection_row_bound(completion)
@@ -108,6 +141,8 @@ function _cpu_completion_input_limit(completion::Matrix{T}, physical::Matrix{T})
         (1 - rounding)^2
     return T(limit)
 end
+
+_cpu_projection_row_bound(::_IdentityMap) = 1.0
 
 function _cpu_projection_row_bound(matrix)
     bound = 0.0
