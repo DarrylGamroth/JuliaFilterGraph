@@ -105,7 +105,7 @@ function check_feedback(n)
     @test_throws InvalidStateException expire_captured!(worker)
 end
 
-function check_command(n; agent_thread=nothing, idle_strategy=nothing)
+function check_command(n; agent_thread=nothing, idle_strategy=nothing, expected_cpu=nothing)
     node = (name=:limit, label="pdm-command-f32",
         config=(actuator_count=n, command_limits=(-1f0, 1f0), slew_limit=0.25f0,
             initial_current=nothing, quantization_origin=nothing,
@@ -118,6 +118,10 @@ function check_command(n; agent_thread=nothing, idle_strategy=nothing)
         agent_thread, idle_strategy, on_ready=() -> put!(ready, Threads.threadid()))
     actual = (demanded=zeros(Float32, n), feedback=zeros(Float32, n))
     try
+        if !isnothing(expected_cpu)
+            mask = FG.ThreadPinning.getaffinity(; threadid=agent_thread)
+            @test findall(!iszero, mask) == [expected_cpu + 1]
+        end
         for frame in 1:4
             @test try_submit_captured!(worker, (; input=ones(Float32, n)))
             timedwait(() -> isready(ready), 60) === :ok || error("missing worker signal")
@@ -181,7 +185,18 @@ end
             Threads.threadpool(i) === :default && i != Threads.threadid())
         @test_throws FG.GraphConfigurationError prepare_captured_worker(feedback_graph(2),
             CUDA.device(); idle_strategy=Agent.YieldingIdleStrategy())
-        check_command(2; agent_thread=thread)
+        if Sys.islinux()
+            before = FG.ThreadPinning.getaffinity(; threadid=thread)
+            cpu = findlast(!iszero, before) - 1
+            withenv("FILTERGRAPH_CUDA_WORKER_CPU" => string(cpu)) do
+                @test_throws FG.GraphConfigurationError prepare_captured_worker(
+                    feedback_graph(2), CUDA.device())
+                check_command(2; agent_thread=thread, expected_cpu=cpu)
+            end
+            @test FG.ThreadPinning.getaffinity(; threadid=thread) == before
+        else
+            check_command(2; agent_thread=thread)
+        end
         check_command(3; agent_thread=thread, idle_strategy=Agent.YieldingIdleStrategy())
         check_command(3; agent_thread=thread, idle_strategy=Agent.BackoffIdleStrategy())
     end

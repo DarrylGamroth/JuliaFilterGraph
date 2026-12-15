@@ -37,7 +37,8 @@ _worker_phase(worker) = @atomic :acquire worker.state
 _set_worker_phase!(worker, state) = @atomic :release worker.state = state
 
 """
-    prepare_captured_worker(graph, device; on_ready=nothing, agent_thread=nothing, idle_strategy=nothing, kwargs...)
+    prepare_captured_worker(graph, device; on_ready=nothing, agent_thread=nothing,
+                            worker_cpu=nothing, idle_strategy=nothing, kwargs...)
 
 Record two CUDA executions for whole-frame acceptance. Takes the same keywords
 as [`prepare_captured_graph`](@ref). Only explicitly qualified adapters are
@@ -52,7 +53,10 @@ default Julia thread ID distinct from the caller. The assigned runner uses
 `Agent.YieldingIdleStrategy()` or a configured `Agent.BackoffIdleStrategy`.
 Backoff parks the runtime thread and can delay both pickup and shutdown.
 Use a separate strategy per worker.
-Thread assignment does not set OS CPU affinity or scheduling priority.
+On Linux use `worker_cpu` or the deployment setting `FILTERGRAPH_CUDA_WORKER_CPU`
+to pin that thread to a zero-based OS CPU. Placement is verified before startup
+returns and the previous affinity is restored when the agent stops. The setting
+requires a dedicated `agent_thread`. It does not change scheduling priority.
 
 The optional zero-argument
 `on_ready` callback runs on the worker after each result is available, including
@@ -67,7 +71,20 @@ plane, where waiting for the driver is permitted. Keep the worker's graph,
 staging and executables private. No scheduling or deadline guarantee is made.
 """
 function prepare_captured_worker(graph::PreparedGraph, device;
-        on_ready=nothing, agent_thread=nothing, idle_strategy=nothing, kwargs...)
+        on_ready=nothing, agent_thread=nothing, worker_cpu=nothing, idle_strategy=nothing,
+        kwargs...)
+    if haskey(ENV, "FILTERGRAPH_CUDA_WORKER_CPU")
+        text = ENV["FILTERGRAPH_CUDA_WORKER_CPU"]
+        cpu = occursin(r"\A[0-9]+\z", text) ? tryparse(Int, text) : nothing
+        isnothing(cpu) && throw(GraphConfigurationError("invalid FILTERGRAPH_CUDA_WORKER_CPU"))
+        isnothing(worker_cpu) || worker_cpu == cpu || throw(GraphConfigurationError(
+            "worker_cpu conflicts with FILTERGRAPH_CUDA_WORKER_CPU"))
+        worker_cpu = cpu
+    end
+    if !isnothing(worker_cpu)
+        worker_cpu isa Int && worker_cpu >= 0 && Sys.islinux() && !isnothing(agent_thread) ||
+            throw(GraphConfigurationError("worker_cpu requires a Linux CPU and agent_thread"))
+    end
     Threads.threadpoolsize(:default) >= 2 || throw(GraphConfigurationError(
         "captured worker requires at least two default threads"))
     agent = if isnothing(agent_thread)
@@ -88,7 +105,7 @@ function prepare_captured_worker(graph::PreparedGraph, device;
     worker.task = if isnothing(agent)
         Threads.@spawn _run_captured_worker!(worker)
     else
-        agent.start_worker(worker, agent_thread, idle_strategy)
+        agent.start_worker(worker, agent_thread, idle_strategy, worker_cpu)
     end
     return worker
 end
