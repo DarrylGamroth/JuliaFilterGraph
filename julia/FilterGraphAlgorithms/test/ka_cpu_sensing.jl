@@ -46,3 +46,29 @@ end
             (Float32[5, 6, 7], valid, UInt8[UInt8(ChoppedImagePriming)]),
             (Float32[6, 7, 8], valid, complete)))
 end
+
+@testset "Raster captures snapshot coordinates across workgroups" begin
+    image = reshape(Float32.(1:323), 17, 19)
+    prepared = prepare_algorithm(PixelSelectionF32, PixelSelectionF32Configuration(
+        image_size=size(image), mask=fill(true, length(image)),
+        input_schema="example/image/1", output_schema="example/pixels/1"))
+    output = zeros(Float32, length(image))
+    status = zeros(Int32, 1)
+    capture_selection() = prepare_capture(CompleteTransition(), TEST_DEVICE, prepared,
+        (output,), (image,), status, Int32(1))
+
+    original = capture_selection()
+    @test original.arguments[3] isa FullRaster
+    # Changing the last row leaves the pixel count and full mask unchanged.
+    prepared.plan.selected_rows[end] = 1
+    edited = capture_selection()
+    enqueue!(edited)
+    synchronize_cpu()
+    expected = vec(permutedims(image))
+    expected[end] = image[1, end]
+    @test output == expected
+
+    enqueue!(original)
+    synchronize_cpu()
+    @test output == vec(permutedims(image))
+end
