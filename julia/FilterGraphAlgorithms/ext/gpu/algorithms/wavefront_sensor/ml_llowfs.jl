@@ -42,28 +42,44 @@ end
     end
 end
 
-function _llowfs_layer(device, backend, layer::SC.Conv, parameters, input, status)
-    weights,bias = map(x -> _capture_array(device, Array(x)), parameters)
-    out = _capture_zeros(device, Float32, size(input,1)-size(weights,1)+1,
-        size(input,2)-size(weights,2)+1, length(bias))
-    kernel = CapturedKernel(_llowfs_convolution!(backend, 128),
-        (out,input,weights,bias,layer.f,status), length(out))
-    return out, (kernel,)
-end
-function _llowfs_layer(device, backend, ::SC.MaxPool{W}, ::Nothing, input, status) where {W}
-    out = _capture_zeros(device, Float32, size(input,1)÷W[1], size(input,2)÷W[2], size(input,3))
-    return out, (CapturedKernel(_llowfs_max_pool!(backend, 128), (out,input,W,status), length(out)),)
-end
-_llowfs_layer(device, backend, ::SC.Flatten, ::Nothing, input, status) = (vec(input), ())
-function _llowfs_layer(device, backend, layer::SC.TurboDense, parameters, input, status)
-    weights,bias = map(x -> _capture_array(device, Array(x)), parameters)
-    out = _capture_zeros(device, Float32, length(bias))
-    launch = CapturedKernel(_llowfs_dense!(backend, 128),
-        (out,input,weights,bias,layer.f,status), length(out))
-    return out, (launch,)
+function _llowfs_layer(device, backend, layer::SC.Conv, parameters, input, out, status)
+    weights, bias = map(x -> _capture_array(device, Array(x)), parameters)
+    return CapturedKernel(_llowfs_convolution!(backend, 128),
+        (out, input, weights, bias, layer.f, status), length(out))
 end
 
-_llowfs_readout(device, backend, layer, parameters, input, out, status, failure) = nothing
+function _llowfs_layer(device, backend, ::SC.MaxPool{W}, ::Nothing, input, out, status) where {W}
+    return CapturedKernel(_llowfs_max_pool!(backend, 128), (out, input, W, status), length(out))
+end
+
+function _llowfs_layer(device, backend, layer::SC.TurboDense, parameters, input, out, status)
+    weights, bias = map(x -> _capture_array(device, Array(x)), parameters)
+    return CapturedKernel(_llowfs_dense!(backend, 128),
+        (out, input, weights, bias, layer.f, status), length(out))
+end
+
+_fused_llowfs_readout(backend, layer, out) = false
+function _llowfs_readout end
+
+# This chain is serial and has no residual branches. A layer consumes only the
+# preceding activation. Flatten is a view and must keep its parent's slot.
+function _llowfs_activations(device, shape, layers)
+    layout = Tuple{Int,Tuple}[(1, shape)]
+    capacities = [prod(shape), 0]
+    slot = 1
+    for layer in layers
+        shape, _ = FilterGraphAlgorithms._llowfs_layer_extents(layer, shape)
+        if !(layer isa SC.Flatten)
+            slot = 3 - slot
+            capacities[slot] = max(capacities[slot], prod(shape))
+        end
+        push!(layout, (slot, shape))
+    end
+    storage = map(n -> iszero(n) ? nothing : _capture_zeros(device, Float32, n), capacities)
+    return map(layout) do (slot, dims)
+        reshape(view(storage[slot], 1:prod(dims)), dims)
+    end
+end
 
 struct CapturedMlLlowfs{K,F}
     kernels::K
@@ -83,21 +99,26 @@ function prepare_capture(::CompleteTransition, device::DeviceType, p::PreparedAl
     chain = p.plan.model.chain
     parameters = SC.params(chain, p.plan.parameters)
     _, rows, columns = size(only(inputs))
-    input = _capture_zeros(device, Float32, rows, columns, 1)
+    fused = _fused_llowfs_readout(backend, last(chain.layers), only(outputs))
+    layers = fused ? Base.front(chain.layers) : chain.layers
+    activations = _llowfs_activations(device, (rows, columns, 1), layers)
+    input = first(activations)
     normalize = _capture_crop_normalization(backend, input, only(inputs), status,
         p.plan.ready ? Int32(0) : failures[1],
         (nonfinite=failures[2], flux=failures[3], deviation=failures[4]))
     kernels = (normalize,)
-    for (i, (layer, params)) in enumerate(zip(chain.layers, parameters))
-        if i == length(chain.layers)
-            readout = _llowfs_readout(device, backend, layer, params, input,
-                only(outputs), status, last(failures))
-            if readout !== nothing
-                return CapturedMlLlowfs((kernels..., readout), map(Pair, failures, errors))
-            end
+    for (i, layer) in pairs(layers)
+        out = activations[i + 1]
+        if !(layer isa SC.Flatten)
+            launch = _llowfs_layer(device, backend, layer, parameters[i], input, out, status)
+            kernels = (kernels..., launch)
         end
-        input, launches = _llowfs_layer(device, backend, layer, params, input, status)
-        kernels = (kernels..., launches...)
+        input = out
+    end
+    if fused
+        readout = _llowfs_readout(device, backend, last(chain.layers), last(parameters),
+            input, only(outputs), status, last(failures))
+        return CapturedMlLlowfs((kernels..., readout), map(Pair, failures, errors))
     end
     validate = CapturedKernel(_validate_projection_values_portable!(backend, VALIDATION_WORKGROUP_SIZE),
         (status, input, last(failures)), VALIDATION_WORKGROUP_SIZE)

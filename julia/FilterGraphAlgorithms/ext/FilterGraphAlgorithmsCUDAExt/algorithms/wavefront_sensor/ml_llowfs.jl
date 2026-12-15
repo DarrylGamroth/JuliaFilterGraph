@@ -32,9 +32,10 @@ end
     end
 end
 
+_fused_llowfs_readout(::CUDA.CUDACore.CUDABackend, ::SC.TurboDense, out) = length(out) <= 32
+
 function _llowfs_readout(device, backend::CUDA.CUDACore.CUDABackend, layer::SC.TurboDense,
         parameters, input, out, status, failure)
-    length(out) <= 32 || return nothing
     weights, bias = map(x -> _capture_array(device, Array(x)), parameters)
     return CapturedKernel(_llowfs_readout!(backend, 32),
         (out, input, weights, bias, layer.f, status, failure), 32)
