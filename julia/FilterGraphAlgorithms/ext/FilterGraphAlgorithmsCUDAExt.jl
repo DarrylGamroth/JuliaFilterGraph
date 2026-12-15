@@ -71,6 +71,7 @@ include("gpu/algorithms/vector/vector_linear_combination.jl")
 include("FilterGraphAlgorithmsCUDAExt/algorithms/vector/vector_linear_combination.jl")
 include("gpu/algorithms/vector/vector_offset.jl")
 include("gpu/algorithms/deformable_mirror/vdm_shape_offset.jl")
+include("FilterGraphAlgorithmsCUDAExt/algorithms/deformable_mirror/vdm_shape_offset.jl")
 
 include("gpu/preparation.jl")
 include("gpu/algorithms/scc/composition.jl")

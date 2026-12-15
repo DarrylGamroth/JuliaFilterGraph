@@ -72,6 +72,31 @@ accepted command and its feedback together after publication. Use `expire_captur
 to suppress a late frame. Continue polling until it drains before submitting
 again. Bound how long the receiver holds the last accepted command independently.
 
+The worker yields when idle by default. To reserve a Julia runtime thread
+for polling, load Agent.jl 0.4.1 or later and pass `agent_thread`. For example,
+from thread 1 with `--threads=2,0`, use
+`prepare_captured_worker(graph, CUDA.device(); agent_thread=2)` after
+`import Agent`. Leave that default-pool thread free for the worker. Its
+AgentRunner defaults to CPU pause hints and periodic GC safepoints until
+close, using about one logical CPU even between frames. Pass
+`idle_strategy=Agent.YieldingIdleStrategy()` to yield on that thread or
+`idle_strategy=Agent.BackoffIdleStrategy()` to spin, yield and then sleep.
+Use a separate strategy per worker. The default backoff can request sleeps
+of up to 1 ms, longer than a 2 kHz frame period. Account for scheduling
+delays beyond the requested sleep as well. Worker placement does not pin
+an OS CPU, change scheduling priority or spin the PipeWire event loop.
+
+CUDA capture can specialize a leading `vdm-shape-offset-f32` with zero
+active offset followed by `vdm-to-pdm-f32` with an identity physical map.
+For small mirrors in pedantic mode, a host request that excites just one
+actuator can send its index and amplitude and read one completion column.
+Preparation checks the adopted calibration. Staging checks the request.
+The bounds keep every nonzero product in the normal FP32 range. Both
+captures use the same command history and publication decision. Dense
+requests, signed-zero padding, inputs outside the bounds and direct device
+arrays retain the original matrix reduction order. Measure with the
+expected request distribution when evaluating control-loop latency.
+
 Close the worker on the control plane before destroying the wakeup target.
 For an event-driven PipeWire follower, see the
 [worker Node](julia/FilterGraphPipeWire/README.md#deferred-cuda-publication).
@@ -80,7 +105,8 @@ It provides no scheduling guarantee. Run the worker tests with
 `julia --threads=2,0 --project=<gpu-environment> test/cuda/captured_worker.jl`.
 
 Use a GPU environment with local FilterGraphAlgorithms and FilterGraphs packages,
-CUDA and KernelAbstractions.
+CUDA and KernelAbstractions. Add Agent.jl to that environment to exercise
+the dedicated worker and all three idle strategies.
 
 * Run `julia --threads=2,0 --project=<gpu-environment> test/cuda/controller_graph.jl`
   to check early and complete command publication, feedback on the host and

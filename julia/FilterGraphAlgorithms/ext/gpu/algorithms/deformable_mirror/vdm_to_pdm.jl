@@ -169,8 +169,8 @@ function complete!(captured::VdmToPdm, status::Int32)
 end
 
 function reset!(captured::VdmToPdm)
-    # An exact identity can borrow upstream storage; reset owns only scratch.
-    if captured.full_vdm !== captured.input
+    # Either identity can borrow a port. Reset owns only private scratch.
+    if captured.full_vdm !== captured.input && captured.full_vdm !== captured.output
         captured.clear_scratch!(captured.full_vdm; ndrange=length(captured.full_vdm))
     end
     return captured

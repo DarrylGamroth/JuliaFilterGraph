@@ -502,6 +502,21 @@ include("FilterGraphsCUDAExt/output_snapshot.jl")
 include("FilterGraphsCUDAExt/captured_feedback.jl")
 include("captured_pupils.jl")
 include("captured_frame_status.jl")
+
+function _first_node_enqueue(ext,
+        node::FilterGraphs.CapturedNode{FilterGraphAlgorithms.VdmShapeOffsetF32}, status)
+    isdefined(ext, :_enqueue_shape_offset!) || return nothing
+    shape = node.adapter
+    shape isa ext.VdmShapeOffset && shape.frame_status === status || return nothing
+    # The single block initializes status even on success. Only use this
+    # path when the status word is independent of all data buffers.
+    shape.publish! === nothing && FilterGraphAlgorithms.preserves_inputs(shape) || return nothing
+    if isdefined(ext, :_enqueue_zero_shape!) && shape.zero_active &&
+            max(length(shape.output), length(shape.current_offset)) <= 512
+        return () -> ext._enqueue_zero_shape!(shape)
+    end
+    return () -> ext._enqueue_shape_offset!(shape, Val(true))
+end
 include("FilterGraphsCUDAExt/captured_layouts.jl")
 include("FilterGraphsCUDAExt/captured_bounds.jl")
 include("FilterGraphsCUDAExt/captured_dependencies.jl")

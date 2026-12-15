@@ -184,7 +184,10 @@ enqueue!(captured::DenseVectorReconstruction) =
 
 _finite_dense_reconstruction_output(projection, validate_input!) = false
 
-function _enqueue_dense_vector_reconstruction!(projection, captured::DenseVectorReconstruction)
+_enqueue_dense_vector_reconstruction!(projection, captured::DenseVectorReconstruction) =
+    _enqueue_validated_projection!(projection, captured)
+
+function _enqueue_validated_projection!(projection, captured::DenseVectorReconstruction)
     captured.validate_input!(
         captured.frame_status,
         captured.input,

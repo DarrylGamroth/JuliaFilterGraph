@@ -3,10 +3,12 @@ import FilterGraphAlgorithms: VdmShapeOffsetF32, VdmShapeOffsetPlan
 # Shape offset rejects the earliest coordinate, checking its input before its
 # addition. This differs from VectorOffset's complete input scan before sums.
 @kernel function _vdm_shape_offset_candidate!(candidate, requested, active_offset,
-        status, input_failure, output_failure, publication)
+        status, input_failure, output_failure, publication, ::Val{First}) where {First}
     lane = @index(Local, Linear)
-    failures = @localmem Int32 (VALIDATION_WORKGROUP_SIZE,)
-    @uniform valid = @inbounds iszero(status[1])
+    failures = @localmem Int32 (1,)
+    @uniform valid = First || @inbounds iszero(status[1])
+    lane == 1 && @inbounds(failures[1] = typemax(Int32))
+    @synchronize
     failure = typemax(Int32)
     index = Int(lane)
     while valid && index <= length(requested)
@@ -23,22 +25,20 @@ import FilterGraphAlgorithms: VdmShapeOffsetF32, VdmShapeOffsetPlan
         @inbounds candidate[index] = addition
         index += VALIDATION_WORKGROUP_SIZE
     end
-    @inbounds failures[lane] = failure
-    @synchronize
-    for stride in (128, 64, 32, 16, 8, 4, 2, 1)
-        if lane <= stride
-            @inbounds failures[lane] = min(failures[lane], failures[lane + stride])
-        end
-        @synchronize
+    # Only failing lanes contend. The barrier also joins all readers of
+    # requested before an in-place publication can change it.
+    if failure != typemax(Int32)
+        KernelAbstractions.@atomic min(failures[1], failure)
     end
+    @synchronize
     earliest = @inbounds failures[1]
-    if valid && earliest != typemax(Int32)
-        lane == 1 && @inbounds(status[1] = isodd(earliest) ? input_failure : output_failure)
-    elseif valid && publication !== nothing
-        # The reduction joined all readers of requested, including exact
-        # in-place bindings, before any lane publishes to output.
+    if valid && lane == 1 && (First || earliest != typemax(Int32))
+        @inbounds status[1] = earliest == typemax(Int32) ? Int32(0) :
+            isodd(earliest) ? input_failure : output_failure
+    end
+    if valid && earliest == typemax(Int32) && publication !== nothing
         index = Int(lane)
-        while index <= length(publication.output)
+        while !First && index <= length(publication.output)
             @inbounds publication.output[index] = candidate[index]
             index += VALIDATION_WORKGROUP_SIZE
         end
@@ -62,6 +62,7 @@ struct VdmShapeOffset{K,P,O,C,I,A,S,B}
     frame_status::S
     input_failure::Int32
     output_failure::Int32
+    zero_active::Bool
 end
 
 function _prepare_capture(::CompleteTransition, device,
@@ -84,7 +85,7 @@ function _prepare_capture(::CompleteTransition, device,
     output === requested || !_capture_arrays_overlap(output, requested) ||
         throw(ArgumentError("shape offset command must not partially overlap input"))
     _require_capture_workgroup(device, VALIDATION_WORKGROUP_SIZE;
-        shared_memory=VALIDATION_WORKGROUP_SIZE * sizeof(Int32))
+        shared_memory=sizeof(Int32))
     backend = KernelAbstractions.get_backend(requested)
     # Keep parallel publication for larger vectors and unqualified backends.
     publish! = _supports_validation_reuse(backend) &&
@@ -96,15 +97,21 @@ function _prepare_capture(::CompleteTransition, device,
         _capture_array(device, prepared.plan.active_offset), _capture_array(device, prepared.plan.shape_offset),
         _capture_array(device, zeros(Float32, length(output))), frame_status,
         _failure_code(node_index, VectorLinearCombinationNonFiniteInput),
-        _failure_code(node_index, VectorLinearCombinationNonFiniteOutput))
+        _failure_code(node_index, VectorLinearCombinationNonFiniteOutput),
+        all(bits -> iszero(bits & 0x7fffffff), reinterpret(UInt32, prepared.plan.active_offset)))
 end
 
 preflight(::VdmShapeOffset) = nothing
-function enqueue!(c::VdmShapeOffset)
+enqueue!(c::VdmShapeOffset) = _enqueue_shape_offset!(c, Val(false))
+
+function _enqueue_shape_offset!(c::VdmShapeOffset, first::Val{First}) where {First}
     publication = c.publish! === nothing ?
         (; c.output, current=c.current_offset, offset=c.shape_offset) : nothing
-    c.candidate!(c.candidate_output, c.requested, c.active_offset, c.frame_status,
-        c.input_failure, c.output_failure, publication; ndrange=VALIDATION_WORKGROUP_SIZE)
+    # For a graph-owned first node the output itself is private candidate
+    # storage. Status still gates all readback and state adoption.
+    candidate = First ? c.output : c.candidate_output
+    c.candidate!(candidate, c.requested, c.active_offset, c.frame_status,
+        c.input_failure, c.output_failure, publication, first; ndrange=VALIDATION_WORKGROUP_SIZE)
     if c.publish! !== nothing
         c.publish!(c.output, c.candidate_output, c.current_offset, c.shape_offset, c.frame_status;
             ndrange=max(length(c.output), length(c.current_offset)))

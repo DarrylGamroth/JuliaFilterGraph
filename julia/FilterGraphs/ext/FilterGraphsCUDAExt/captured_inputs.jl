@@ -188,9 +188,10 @@ function _prepare_host_pupil_selection(
 end
 
 function FilterGraphs._prepare_captured_host_selection(
-    context::CUDACapturedContext, captured, graph, nodes, status, feedback, inputs, outputs,
+    context::CUDACapturedContext, captured, graph, nodes, status, feedback, inputs, outputs, pixels,
 )
     isempty(nodes) && return captured
+    pixels || return _prepare_mirror_column(context, captured, graph, nodes, status, feedback, inputs)
     return _prepare_host_pixel_selection(first(graph.nodes), context, captured,
         graph, nodes, status, feedback, inputs, outputs)
 end
@@ -262,4 +263,84 @@ end
         end
         return FilterGraphs._complete_captured_nodes!(graph.nodes, status, graph.rejection)
     end
+end
+
+# Keep the original capture for arbitrary or device-resident requests.
+# A single-actuator excitation instead transports its column and amplitude.
+struct HostMirrorColumn{E,H,D}
+    executable::E
+    host::H
+    device::D
+end
+
+_compact_image_port(::HostMirrorColumn) = nothing
+_worker_inputs(::HostMirrorColumn, staging) = staging
+_stage_callback_inputs!(copy_inputs!, ::HostMirrorColumn, staging, inputs) =
+    _stage_callback_inputs!(copy_inputs!, nothing, staging, inputs)
+
+function _pack_mirror_column!(packed, request::Vector{Float32})
+    column = 0
+    for i in eachindex(request)
+        x = @inbounds request[i]
+        iszero(reinterpret(UInt32, x)) && continue
+        # Exclude negative zero, subnormals, nonfinites and extreme values.
+        iszero(column) && 0x1p-40 <= abs(x) <= 0x1p40 || return false
+        column = i
+    end
+    iszero(column) && return false
+    packed[1] = Float32(column - 1)
+    packed[2] = request[column]
+    return true
+end
+
+@inline function _stage_captured_frame!(graph, inputs, selection::HostMirrorColumn)
+    x = only(values(inputs))
+    if x isa Vector{Float32} && _pack_mirror_column!(selection.host, x)
+        _copy_to_captured!(graph.context, selection.device, selection.host)
+        return selection.executable
+    end
+    return _stage_captured_frame!(graph, inputs, nothing)
+end
+
+function _prepare_mirror_column(context, captured, graph, nodes, status, feedback, inputs)
+    isempty(feedback) && length(inputs) == 1 && length(nodes) >= 2 || return captured
+    nodes[1] isa FG.CapturedNode{FilterGraphAlgorithms.VdmShapeOffsetF32} &&
+        nodes[2] isa FG.CapturedNode{FilterGraphAlgorithms.VdmToPdmF32} || return captured
+    source = only(first(graph.input_routes))
+    source isa FG.ExternalInput && !(source in graph.output_routes) &&
+        !any(routes -> source in routes, Base.tail(graph.input_routes)) || return captured
+    ext = Base.get_extension(FilterGraphAlgorithms, :FilterGraphAlgorithmsCUDAExt)
+    isnothing(ext) && return captured
+    isdefined(ext, :_enqueue_shape_column!) || return captured
+    shape, mirror = nodes[1].adapter, nodes[2].adapter
+    shape isa ext.VdmShapeOffset && mirror isa ext.VdmToPdm &&
+        shape.zero_active && shape.publish! === nothing &&
+        FilterGraphAlgorithms.preserves_inputs(shape) &&
+        length(shape.candidate_output) >= 2 && shape.requested === only(values(inputs)) &&
+        shape.frame_status === status.value && mirror.frame_status === status.value &&
+        mirror.input === shape.output && mirror.full_vdm === mirror.output &&
+        mirror.complete_vdm isa ext.CUBLASProjection &&
+        mirror.project_pdm isa ext.IdentityProjection{Nothing} &&
+        max(length(shape.output), length(shape.current_offset), length(mirror.output)) <= 512 &&
+        CUDA.CUDACore.math_mode() === CUDA.PEDANTIC_MATH || return captured
+    # With the staging bound the exact nonzero products are within
+    # [2^-120, 2^120]. Check the adopted coefficients, including subnormals.
+    weights = graph.nodes[2].prepared.plan.active_to_full
+    all(reinterpret(UInt32, weights)) do bits
+        mag = bits & 0x7fffffff
+        iszero(mag) || reinterpret(UInt32, 2f0^-80) <= mag <= reinterpret(UInt32, 2f0^80)
+    end || return captured
+    host = _allocate_captured_host_buffer(context, (element_type=Float32, shape=(2,)))
+    # The zero-offset kernel has no need of the private candidate. Reuse
+    # its first two words. The node already retains this allocation through
+    # a failed preparation drain. Zeroed warmup data selects column one.
+    device = @view shape.candidate_output[1:2]
+    function enqueue_frame!(_, scheduled)
+        ext._enqueue_shape_column!(shape, mirror, device)
+        return FG._enqueue_captured_nodes!(Base.tail(Base.tail(scheduled)))
+    end
+    alternate = FG._capture_warm_and_record(context, status, nodes, feedback; enqueue_frame!)
+    selection = HostMirrorColumn(alternate, host, device)
+    return CUDACapturedExecutable(captured.graph, captured.executable, captured.frame_status,
+        captured.host_inputs, captured.feedback, selection)
 end

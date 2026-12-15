@@ -50,10 +50,17 @@ end
         matrix[:, 1] .= 2.0f0^60
         matrix[:, 2] .= 1
         matrix[:, 17] .= -2.0f0^60
+        if columns >= 131
+            # Lane 3 loses the unit at 2^60 in FP64, then cancels to zero
+            # across the four-load boundary. Reassociating preserves the unit.
+            matrix[1, 3:32:131] .= (2.0f0^60, 1f0, -2.0f0^60, 3f0, -3f0)
+        end
         graph = reconstruction_graph(matrix;
             input_schema=NATIVE_PDM_CONSTRAINT_FEEDBACK_V1,
             output_schema=CONTROLLER_CONSTRAINT_FEEDBACK_V1)
         captured = prepare_captured_graph(graph, CUDA.device())
+        adapter = last(captured.nodes).adapter
+        @test native_node_count(adapter) == 1
         outputs = (output=zeros(Float32, rows),)
         x = ones(Float32, columns)
         @test process!(outputs, captured, (requested=x,)) == (output=true,)
@@ -75,6 +82,28 @@ end
     old_mode, old_precision = CUDA.CUDACore.math_mode(), CUDA.CUDACore.math_precision()
     try
         CUDA.math_mode!(CUDA.PEDANTIC_MATH)
+        mask = Float32[1 0 0; 0 0 0; 0 0 1]
+        almost = copy(mask)
+        almost[1, 2] = nextfloat(0f0)
+        @test !CUDAX._binary_diagonal(almost)
+        almost[1, 2] = 1
+        for (coefficients, bounded) in ((mask, true), (almost, false))
+            captured = prepare_captured_graph(reconstruction_graph(coefficients), CUDA.device())
+            adapter = last(captured.nodes).adapter
+            @test CUDAX._finite_dense_reconstruction_output(
+                adapter.reconstruct, adapter.validate_input!) == bounded
+            outputs = (output=fill(71f0, 3),)
+            invalid = (requested=Float32[1, NaN, 2],)
+            @test process!(outputs, captured, invalid) === VectorLinearCombinationNonFiniteInput
+            huge = (requested=fill(floatmax(Float32), 3),)
+            if bounded
+                @test process!(outputs, captured, huge) == (output=true,)
+                @test outputs.output == Float32[floatmax(Float32), 0, floatmax(Float32)]
+            else
+                @test process!(outputs, captured, huge) === DenseReconstructionNonFiniteOutput
+                @test outputs.output == fill(71f0, 3)
+            end
+        end
         matrix = Float32[0.5 0.4375; -0.625 0.125; 0.125 -0.75]
         oversized = copy(matrix)
         oversized[1, :] .= (0.75f0, 0.5f0)

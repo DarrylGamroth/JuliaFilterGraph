@@ -16,11 +16,23 @@ struct CUBLASProjection{Matrix, Scalar}
     alpha::Scalar
     beta::Scalar
     maxabs::Float64
-    finite_two_column::Bool
+    finite_for_finite_input::Bool
 end
 
 CUBLASProjection(matrix, alpha, beta, maxabs) =
     CUBLASProjection(matrix, alpha, beta, maxabs, false)
+
+# A binary diagonal applied to a finite vector has at most one exact nonzero
+# term per row. Keep the original GEMV, including its signed-zero behavior.
+_binary_diagonal(matrix) = false
+function _binary_diagonal(matrix::AbstractMatrix{Float32})
+    axes(matrix, 1) == axes(matrix, 2) || return false
+    for j in axes(matrix, 2), i in axes(matrix, 1)
+        bits = reinterpret(UInt32, matrix[i, j])
+        iszero(bits) || (i == j && bits == reinterpret(UInt32, 1f0)) || return false
+    end
+    return true
+end
 
 _finite_two_column_gemv(matrix) = false
 
@@ -47,7 +59,7 @@ function _finite_dense_reconstruction_output(projection::CUBLASProjection, ::_Fi
     # CUDA.jl selects the task's math mode when it submits GEMV. Test it
     # here so a change after preparation keeps the validation launch. The
     # resulting native graph records the selected GEMV implementation.
-    return projection.finite_two_column &&
+    return projection.finite_for_finite_input &&
         CUDA.CUDACore.math_mode() === CUDA.PEDANTIC_MATH
 end
 
@@ -95,7 +107,7 @@ function _prepare_cublas_projection(device, matrix, ::Type{T}) where {T}
         _capture_array(device, fill(one(T), 1)),
         _capture_array(device, fill(zero(T), 1)),
         _coefficient_bound(matrix),
-        _finite_two_column_gemv(matrix),
+        _finite_two_column_gemv(matrix) || _binary_diagonal(matrix),
     )
 end
 
