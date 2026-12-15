@@ -3,11 +3,20 @@ import FilterGraphAlgorithms: process!, reset!
 
 include(joinpath(@__DIR__, "..", "support", "scc_pixels.jl"))
 
-function scc_pixel_graph(; full=false)
+function scc_pixel_graph(; full=false, downstream=false)
     return mktemp() do path, io
         write(io, scc_pixel_graph_text(; full))
         flush(io)
-        prepare_graph(path; algorithms=(PixelSelectionF32, PixelValidityF32, ChoppedImageDifferenceF32))
+        graph = FilterGraphs.read_graph_document(path)["filter.graph"]
+        if downstream
+            # The selected pixels feed a second consumer after the fused chop.
+            check = copy(graph["nodes"][2])
+            check["name"] = "check"
+            push!(graph["nodes"], check)
+            push!(graph["links"], Dict("output" => "select:selected-pixels", "input" => "check:input"))
+            graph["outputs"][2] = "check:validity"
+        end
+        prepare_graph(graph; algorithms=(PixelSelectionF32, PixelValidityF32, ChoppedImageDifferenceF32))
     end
 end
 
@@ -55,6 +64,41 @@ end
 CUDA.functional() || error("These tests require a CUDA device")
 CUDA.allowscalar(false)
 test_host_pixel_selection(CUDA.device(), CUDA.CuArray)
+
+@testset "Full raster and private SCC intermediates" begin
+    ext = Base.get_extension(FilterGraphAlgorithms, :FilterGraphAlgorithmsCUDAExt)
+    device = CUDA.device()
+    image = Float32[-0.0 1 2 3 4; 5 6 7 8 9]
+    image[1, 3] = reinterpret(Float32, 0x7fc0beef)
+    plan = PixelSelectionPlan(size(image), trues(size(image)), "image", "pixels")
+    indices = ext._capture_pixel_indices(device, plan)
+    @test isbits(indices) && sizeof(indices) == 8
+    @test [indices[i] for i in 1:10] == [1, 3, 5, 7, 9, 2, 4, 6, 8, 10]
+    plan.selected_columns[1] = 3
+    @test first(Array(ext._capture_pixel_indices(device, plan))) == 5
+
+    selected = Symbol("selected-pixels")
+    for (diagnostics, downstream) in (((), false), ((selected,), false),
+            ((:validity,), false), ((:validity,), true))
+        reference = scc_pixel_graph(; full=true, downstream)
+        ports = (diagnostics..., :difference, Symbol("output-validity"), Symbol("pair-status"))
+        graph = prepare_captured_graph(reference, device; outputs=ports)
+        args = graph.nodes[3].adapter.kernel.arguments
+        @test (args[6] !== nothing) == (downstream || selected in ports)
+        @test (args[7] !== nothing) == (!downstream && :validity in ports)
+        @test args[9] isa ext.FullRaster
+        expected, actual = scc_pixel_buffers(reference), scc_pixel_buffers(graph)
+        for (sequence, kind) in ((1, ChoppedImageFringed), (2, ChoppedImageUnfringed),
+                (2, ChoppedImageFringed), (3, ChoppedImageFringed))
+            metadata = (image=scc_pixel_sample(sequence, kind),)
+            input = (image=sequence == 1 ? image : fill(Float32(sequence), size(image)),)
+            cpu = process!(expected, reference, input, metadata)
+            gpu = process!(actual, graph, input, metadata)
+            @test gpu == (cpu isa NamedTuple ? NamedTuple{ports}(cpu) : cpu)
+            @test map(scc_pixel_bits, actual) == map(scc_pixel_bits, NamedTuple{ports}(expected))
+        end
+    end
+end
 
 const ALGORITHM_TESTS = joinpath(@__DIR__, "..", "..", "julia", "FilterGraphAlgorithms", "test", "gpu")
 include(joinpath(ALGORITHM_TESTS, "device_catalog_regression.jl"))
