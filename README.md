@@ -83,8 +83,12 @@ close, using about one logical CPU even between frames. Pass
 `idle_strategy=Agent.BackoffIdleStrategy()` to spin, yield and then sleep.
 Use a separate strategy per worker. The default backoff can request sleeps
 of up to 1 ms, longer than a 2 kHz frame period. Account for scheduling
-delays beyond the requested sleep as well. Worker placement does not pin
-an OS CPU, change scheduling priority or spin the PipeWire event loop.
+delays beyond the requested sleep as well. On Linux, pass `worker_cpu` or set
+`FILTERGRAPH_CUDA_WORKER_CPU` to a zero-based CPU ID to pin that Agent
+thread. The two settings must agree when both are supplied. The runner
+verifies its affinity before returning and restores the previous mask on
+close. Leave both unset to inherit the runtime thread's affinity. Pinning
+does not change scheduling priority or spin the PipeWire event loop.
 
 CUDA capture can specialize a leading `vdm-shape-offset-f32` with zero
 active offset followed by `vdm-to-pdm-f32` with an identity physical map.

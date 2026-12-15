@@ -1,3 +1,5 @@
+import Agent
+
 # The fixture has a stateless pass-through node. Both recordings execute
 # that node, but each must stage a different host input slot.
 struct TestWorkerExecution{E,S,I}
@@ -75,5 +77,38 @@ FilterGraphs._launch_captured_graph!(context::TestCapturedContext, run::TestWork
         finally
             close(worker)
         end
+    end
+end
+
+@testset "captured worker CPU placement" begin
+    graph = prepare_graph_text(CAPTURED_PASS_GATE_GRAPH; algorithms=(FastPassF32, CapturedGateF32))
+    device = TestCapturedDevice()
+    setting = "FILTERGRAPH_CUDA_WORKER_CPU"
+    withenv(setting => "0,1") do
+        @test_throws GraphConfigurationError prepare_captured_worker(graph, device)
+    end
+    if Sys.islinux() && Threads.threadpoolsize(:default) >= 2
+        owner = Threads.threadid()
+        thread = first(i for i in 1:Threads.maxthreadid() if
+            Threads.threadpool(i) === :default && i != owner)
+        affinity(id) = FilterGraphs.ThreadPinning.getaffinity(; threadid=id, cutoff=nothing)
+        original = affinity(thread)
+        caller = affinity(owner)
+        cpu = findlast(!iszero, original) - 1
+        withenv(setting => string(cpu)) do
+            for invalid in (cpu + 1, Float64(cpu))
+                @test_throws GraphConfigurationError close(prepare_captured_worker(
+                    graph, device; agent_thread=thread, worker_cpu=invalid))
+            end
+            worker = prepare_captured_worker(graph, device; agent_thread=thread,
+                worker_cpu=cpu, idle_strategy=Agent.YieldingIdleStrategy())
+            try
+                @test findall(!iszero, affinity(thread)) == [cpu + 1]
+                @test affinity(owner) == caller
+            finally
+                close(worker)
+            end
+        end
+        @test affinity(thread) == original
     end
 end

@@ -3,15 +3,23 @@ module FilterGraphsAgentExt
 import Agent
 import FilterGraphs as FG
 
-struct CaptureAgent{W}
+struct CaptureAgent{W,M}
     worker::W
     started::Channel{Task}
+    thread::Int
+    previous_affinity::M
 end
 
 # Give the owner the actual Task for self-close detection and fault reporting.
 # Startup is on the control plane. No channels are used for frame exchange.
 Agent.on_start(a::CaptureAgent) = put!(a.started, current_task())
-Agent.on_close(a::CaptureAgent) = close(a.started)
+function Agent.on_close(a::CaptureAgent)
+    close(a.started)
+    if !isnothing(a.previous_affinity)
+        FG.ThreadPinning.setaffinity(a.previous_affinity; threadid=a.thread)
+    end
+    return nothing
+end
 
 function Agent.do_work(a::CaptureAgent)
     state = FG._worker_phase(a.worker)
@@ -28,18 +36,26 @@ function Agent.do_work(a::CaptureAgent)
     return 1
 end
 
-function start_worker(worker, thread, idle_strategy)
+function start_worker(worker, thread, idle_strategy, cpu)
     strategy = something(idle_strategy, Agent.BusySpinIdleStrategy())
     strategy isa Agent.IdleStrategy || throw(FG.GraphConfigurationError(
         "idle_strategy must be an Agent.IdleStrategy"))
     Agent.reset(strategy)
-    agent = CaptureAgent(worker, Channel{Task}(1))
+    previous = isnothing(cpu) ? nothing :
+        FG.ThreadPinning.getaffinity(; threadid=thread, cutoff=nothing)
+    agent = CaptureAgent(worker, Channel{Task}(1), thread, previous)
     # A failed notification must terminate the task, never retry the slot.
     runner = Agent.AgentRunner(strategy, agent;
         error_handler=(_, _) -> rethrow())
     try
-        Agent.start_on_thread(runner, thread)
-        return take!(agent.started)
+        Agent.start_on_thread(runner, thread; cpuid=cpu)
+        task = take!(agent.started)
+        if !isnothing(cpu)
+            mask = FG.ThreadPinning.getaffinity(; threadid=thread, cutoff=nothing)
+            findall(!iszero, mask) == [cpu + 1] ||
+                throw(FG.GraphConfigurationError("CUDA worker affinity mismatch"))
+        end
+        return task
     catch
         # Until the handoff succeeds the caller has no Task to join. An
         # interrupted wait must not leave an idle runner holding the graph.
