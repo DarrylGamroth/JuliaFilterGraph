@@ -1,4 +1,5 @@
 [deps]
+Agent = "f7939a7f-2bcc-4096-952b-c44031b5533b"
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
 DSP = "717857b8-e6f2-59f4-9121-6e50c889abd2"
 FITSIO = "525bcba6-941b-5504-bd06-fd0dc1a4d2eb"
@@ -12,6 +13,7 @@ TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 FilterGraphs = {path = ".."}
 
 [compat]
+Agent = "0.4.1"
 Aqua = "0.8"
 DSP = "0.8"
 FITSIO = "0.17"

@@ -77,7 +77,7 @@ function prepare_captured_worker(graph::PreparedGraph, device;
         text = ENV["FILTERGRAPH_CUDA_WORKER_CPU"]
         cpu = occursin(r"\A[0-9]+\z", text) ? tryparse(Int, text) : nothing
         isnothing(cpu) && throw(GraphConfigurationError("invalid FILTERGRAPH_CUDA_WORKER_CPU"))
-        isnothing(worker_cpu) || worker_cpu == cpu || throw(GraphConfigurationError(
+        isnothing(worker_cpu) || worker_cpu === cpu || throw(GraphConfigurationError(
             "worker_cpu conflicts with FILTERGRAPH_CUDA_WORKER_CPU"))
         worker_cpu = cpu
     end
