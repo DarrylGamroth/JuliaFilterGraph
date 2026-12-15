@@ -46,6 +46,37 @@ allocated_shape(y,current,prepared,x) = @allocated process!(y,current,prepared,x
     @test_throws ArgumentError VdmShapeOffsetPlan(completion,fill(floatmax(Float32),5,5),fill(2f0,5))
 end
 
+@testset "implicit physical identity and direct row replacements" begin
+    F = FilterGraphAlgorithms
+    identity_map = Matrix{Float32}(I, 3, 3)
+    completion = Float32[0 1; 0 0; 1 0]
+    tiny = nextfloat(0f0)
+    offset = Float32[-0.0, 2, tiny]
+    plan = VdmShapeOffsetPlan(completion, identity_map, offset)
+    @test plan.pdm_to_vdm isa F._IdentityMap
+    @test plan.shape_projection isa F._UnitRows
+    @test plan.controlled_actuators == [true, false, true]
+    @test isequal(plan.active_offset, Float32[tiny, 0])
+    @test isequal(plan.shape_offset, offset)
+    @test isequal(plan.active_offset, identity_map[[3, 1], :] * offset)
+    @test F._replace_shape_offset(plan, ones(Float32, 3)).shape_projection === plan.shape_projection
+    for bad in (NaN32, Inf32, -Inf32)
+        @test_throws ArgumentError F._replace_shape_offset(plan, Float32[1, bad, 2])
+    end
+    identity_map[1, 2] = tiny
+    mixed = F._replace_shape_inverse(plan, identity_map)
+    @test mixed.pdm_to_vdm isa Matrix
+    @test mixed.active_offset == Float32[tiny, 2tiny]
+    moved = F._replace_shape_completion(mixed, Float32[1 0; 0 1; 0 0])
+    @test moved.active_offset == Float32[2tiny, 2]
+    identity_map[1, 2] = -0.0f0
+    @test isequal(F._replace_shape_inverse(plan, identity_map).pdm_to_vdm, identity_map)
+    restored = F._replace_shape_inverse(moved, plan.pdm_to_vdm)
+    @test restored.pdm_to_vdm isa F._IdentityMap
+    @test restored.controlled_actuators == [true, true, false]
+    @test isequal(restored.active_offset, Float32[0, 2])
+end
+
 @testset "dense physical projection retains the intended shape" begin
     q=Float32[1 0.2 0;0 1 0.3;0.1 0 1]
     completion=Matrix{Float32}(I,3,3)

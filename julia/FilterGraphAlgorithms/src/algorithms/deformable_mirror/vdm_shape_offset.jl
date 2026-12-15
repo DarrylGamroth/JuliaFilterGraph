@@ -11,12 +11,18 @@ must pair these maps with the downstream completion and physical projection from
 the same calibration. Projection runs during parameter adoption.
 """
 struct VdmShapeOffsetPlan{T<:AbstractFloat} <: AbstractAlgorithmPlan
-    active_to_full::Matrix{T}
-    pdm_to_vdm::Matrix{T}
-    shape_projection::Matrix{T}
+    active_to_full::_PhysicalMap{T}
+    pdm_to_vdm::_PhysicalMap{T}
+    shape_projection::Union{Matrix{T},_UnitRows{T,Vector{Int}}}
     controlled_actuators::Vector{Bool}
     shape_offset::Vector{T}
     active_offset::Vector{T}
+end
+
+_project_shape(projection::Matrix, offset) = projection * offset
+function _project_shape(projection::_UnitRows{T}, offset) where {T}
+    # Preserve the positive-zero accumulator of the dense shape dot product.
+    return [fma(one(T), offset[row], zero(T)) for row in projection.rows]
 end
 
 function VdmShapeOffsetPlan(completion::AbstractMatrix{T}, inverse::AbstractMatrix{T},
@@ -27,14 +33,20 @@ function VdmShapeOffsetPlan(completion::AbstractMatrix{T}, inverse::AbstractMatr
         throw(DimensionMismatch("shape completion, inverse and physical offset extents differ"))
     all(isfinite, completion) && all(isfinite, inverse) && all(isfinite, offset) ||
         throw(ArgumentError("shape projections and offset must be finite"))
-    owned_completion = Matrix(completion)
+    owned_completion = _owned_physical_map(completion)
     controlled, _ = _vdm_completion_roles(owned_completion)
     all(!iszero, controlled) || throw(ArgumentError("shape completion requires one direct unit row per independent coordinate"))
-    owned_inverse = Matrix(inverse)
-    projection = owned_inverse[controlled, :]
-    mask = Vector{Bool}(vec(any(!iszero, projection; dims=1)))
+    owned_inverse = _owned_physical_map(inverse)
+    if owned_inverse isa _IdentityMap
+        projection = _UnitRows{T,Vector{Int}}(controlled, length(offset))
+        mask = fill(false, length(offset))
+        mask[controlled] .= true
+    else
+        projection = owned_inverse[controlled, :]
+        mask = Vector{Bool}(vec(any(!iszero, projection; dims=1)))
+    end
     owned_offset = Vector(offset)
-    active = projection * owned_offset
+    active = _project_shape(projection, owned_offset)
     all(isfinite, active) || throw(ArgumentError("projected shape offset must be finite"))
     return VdmShapeOffsetPlan(owned_completion, owned_inverse, projection, mask, owned_offset, active)
 end
@@ -48,7 +60,7 @@ function _replace_shape_offset(plan::VdmShapeOffsetPlan{T}, values::AbstractVect
     length(values)==length(plan.shape_offset) || throw(DimensionMismatch("physical shape offset extent differs"))
     all(isfinite,values) || throw(ArgumentError("shape offset must be finite"))
     offset=Vector(values)
-    active=plan.shape_projection*offset
+    active = _project_shape(plan.shape_projection, offset)
     all(isfinite,active) || throw(ArgumentError("projected shape offset must be finite"))
     # Calibration arrays are owned and logically immutable across adoptions.
     return VdmShapeOffsetPlan(plan.active_to_full,plan.pdm_to_vdm,plan.shape_projection,

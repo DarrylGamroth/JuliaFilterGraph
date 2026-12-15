@@ -62,6 +62,15 @@ function test_resident_llowfs(device, upload, synchronize, record)
                 F.replace_parameter!(cpu, Symbol("model-parameters"), params)
             end
             adapter = F.prepare_capture(CompleteTransition(), device, cpu, (output,), (pixels,), status, Int32(1))
+            if test_model === :synthetic
+                # Pool reuses normalization storage. Flatten keeps pool live until
+                # the hidden dense layer, which can reuse the convolution buffer.
+                normalized, convolved, pooled, hidden =
+                    map(k -> first(k.arguments), adapter.kernels[1:4])
+                @test pointer(normalized) == pointer(pooled)
+                @test pointer(convolved) == pointer(hidden)
+                @test pointer(normalized) != pointer(convolved)
+            end
             replay = resident_replay(adapter, record, status, synchronize)
             for data in (values, cancelling, fill(0f0, size(values)), fill(1f0, size(values)),
                          fill(NaN32, size(values)), values)

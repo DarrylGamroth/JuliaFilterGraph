@@ -1,4 +1,4 @@
-function _fuse_captured_scc_pixels(nodes, routes, indices=eachindex(nodes))
+function _fuse_captured_scc_pixels(nodes, routes, indices=eachindex(nodes); public_routes=())
     extension = Base.get_extension(FGA, algorithm_extension)
     extension !== nothing && isdefined(extension, :_fuse_scc_pixel_preparation) || return nodes
 
@@ -15,7 +15,14 @@ function _fuse_captured_scc_pixels(nodes, routes, indices=eachindex(nodes))
             validity.adapter isa extension.CapturedKernel &&
             chop.adapter isa extension.CapturedChoppedImage || continue
 
-        fused = extension._fuse_scc_pixel_preparation(selection.adapter, validity.adapter, chop.adapter)
+        # An empty route set means the owner has not proved which ports are
+        # private (including composition stages and feedback captures).
+        keep(route) = isempty(public_routes) || route in public_routes ||
+            any(j -> route in routes[j], (i+3):length(nodes))
+        fuse = extension._fuse_scc_pixel_preparation
+        args = (selection.adapter, validity.adapter, chop.adapter)
+        stores = (keep(selected), keep(valid))
+        fused = applicable(fuse, args..., stores...) ? fuse(args..., stores...) : fuse(args...)
         fused === nothing && continue
         skipped = extension.FusedSccPixelPreparation()
         result = Base.setindex(nodes, FG._captured_node_with_adapter(selection, skipped), i)

@@ -48,8 +48,8 @@ end
 Prepare the physical-deformable-mirror (PDM) constraint-feedback projection
 into full virtual-deformable-mirror (VDM) coordinates and the subsequent
 full-to-active VDM projection. Matrix rows select destination coordinates and
-columns select source coordinates. Both matrices are copied into dense Julia
-storage and must be nonempty, compatible, and finite.
+columns select source coordinates. Both maps must be nonempty, compatible,
+and finite. The plan owns the calibration and can represent exact identities implicitly.
 
 Set `sparse_feedback=true` to enable bounded sparse Float32 feedback on CPU
 or in a CUDA graph with a retained cuBLAS workspace and pedantic math mode.
@@ -59,8 +59,8 @@ outside its support, magnitude, or numerical error bounds uses dense GEMV.
 The sparse reduction may round differently from dense GEMV.
 """
 struct PdmFeedbackToVdmPlan{T<:AbstractFloat} <: AbstractAlgorithmPlan
-    full_to_active::Matrix{T}
-    pdm_to_vdm::Matrix{T}
+    full_to_active::_PhysicalMap{T}
+    pdm_to_vdm::_PhysicalMap{T}
     full_to_active_execution::CpuProjectionExecution
     pdm_to_vdm_execution::CpuProjectionExecution
     sparse_feedback::Bool
@@ -86,8 +86,8 @@ struct PdmFeedbackToVdmPlan{T<:AbstractFloat} <: AbstractAlgorithmPlan
         )
         all(isfinite, pdm_to_vdm) ||
             throw(ArgumentError("PDM-to-VDM projection must be finite"))
-        selection = Matrix(full_to_active)
-        projection = Matrix(pdm_to_vdm)
+        selection = _owned_physical_map(full_to_active)
+        projection = _owned_physical_map(pdm_to_vdm)
         active_execution = _cpu_projection_execution(selection)
         full_execution = _cpu_projection_execution(projection)
         sparse_execution = sparse_feedback ?
