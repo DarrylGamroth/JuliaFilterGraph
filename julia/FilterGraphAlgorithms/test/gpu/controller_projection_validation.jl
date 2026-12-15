@@ -69,12 +69,17 @@ function run_tests(device, extension, device_array, synchronize)
     valid = (var"controller-command" = Float32[0.125, 0.25],)
 
     @testset "captured controller projection validation reuse and recovery" begin
-        for (producer, consumer, failure) in (
-            (large_controller, physical, ControllerToVdmNonFiniteOutput),
-            (controller, large_physical, VdmToPdmNonFiniteOutput),
+        identity = Matrix{Float32}(I, 4, 4)
+        large_completion = copy(completion)
+        large_completion[3, 1] = floatmax(Float32)
+        for (producer, expansion, consumer, failure) in (
+            (large_controller, completion, physical, ControllerToVdmNonFiniteOutput),
+            (controller, completion, large_physical, VdmToPdmNonFiniteOutput),
+            (controller, large_completion, identity, VdmToPdmNonFiniteOutput),
         )
-            cpu = projection_graph(producer, consumer; completion)
-            gpu = prepare_captured_graph(projection_graph(producer, consumer; completion), device)
+            cpu = projection_graph(producer, consumer; completion=expansion)
+            gpu = prepare_captured_graph(
+                projection_graph(producer, consumer; completion=expansion), device)
             project, pdm = map(node -> node.adapter, gpu.nodes)
             @test pdm.input === project.output
             @test !(project.validate_input! isa finite)
@@ -96,7 +101,15 @@ function run_tests(device, extension, device_array, synchronize)
                 @test result === process!(expected, cpu, valid)
                 @test all(values(result))
                 @test actual.var"requested-pdm-command" ≈ expected.var"requested-pdm-command"
-                @test actual.var"correction-role" == expected.var"correction-role" == UInt8[0, 1, 2, 3]
+                roles = consumer === identity ? UInt8[1, 1, 2, 0] : UInt8[0, 1, 2, 3]
+                @test actual.var"correction-role" == expected.var"correction-role" == roles
+            end
+            if consumer === identity && isdefined(extension, :CUBLASProjection)
+                @test pdm.full_vdm === pdm.output
+                @test pdm.project_pdm isa extension.IdentityProjection{Nothing}
+                FilterGraphAlgorithms.reset!(pdm)
+                synchronize()
+                @test Array(pdm.output) == actual.var"requested-pdm-command"
             end
         end
     end

@@ -37,7 +37,7 @@ _worker_phase(worker) = @atomic :acquire worker.state
 _set_worker_phase!(worker, state) = @atomic :release worker.state = state
 
 """
-    prepare_captured_worker(graph, device; on_ready=nothing, kwargs...)
+    prepare_captured_worker(graph, device; on_ready=nothing, agent_thread=nothing, idle_strategy=nothing, kwargs...)
 
 Record two CUDA executions for whole-frame acceptance. Takes the same keywords
 as [`prepare_captured_graph`](@ref). Only explicitly qualified adapters are
@@ -45,51 +45,84 @@ accepted. Feedback, if present, must bind one private final vector result to
 a single integrator. Failed or expired frames preserve *all* earlier history.
 
 Use one serialized caller, two or more default Julia threads and an available
-worker CPU. The polling task yields while idle. The optional zero-argument
+worker CPU. The default polling task yields while idle. For a dedicated
+worker, load Agent.jl and set `agent_thread` to an otherwise unused
+default Julia thread ID distinct from the caller. The assigned runner uses
+`Agent.BusySpinIdleStrategy()` by default. Pass `idle_strategy` to choose
+`Agent.YieldingIdleStrategy()` or a configured `Agent.BackoffIdleStrategy`.
+Backoff parks the runtime thread and can delay both pickup and shutdown.
+Use a separate strategy per worker.
+Thread assignment does not set OS CPU affinity or scheduling priority.
+
+The optional zero-argument
 `on_ready` callback runs on the worker after each result is available, including
 rejections and faults. It must only signal an external loop and must never
 block or throw. Keep its target alive through close. The loop must poll and
 check freshness on its own thread.
+If setup includes an explicit `GC.gc()`, call `CUDA.synchronize()` afterwards
+on the control plane, before admitting frames. This gives CUDA.jl a chance
+to reclaim retired GPU resources before the first worker synchronization.
 A shared Julia thread pool does not reserve a thread. Always `close` on the control
 plane, where waiting for the driver is permitted. Keep the worker's graph,
 staging and executables private. No scheduling or deadline guarantee is made.
 """
-function prepare_captured_worker(graph::PreparedGraph, device; on_ready=nothing, kwargs...)
+function prepare_captured_worker(graph::PreparedGraph, device;
+        on_ready=nothing, agent_thread=nothing, idle_strategy=nothing, kwargs...)
     Threads.threadpoolsize(:default) >= 2 || throw(GraphConfigurationError(
         "captured worker requires at least two default threads"))
+    agent = if isnothing(agent_thread)
+        isnothing(idle_strategy) || throw(GraphConfigurationError(
+            "idle_strategy requires agent_thread"))
+        nothing
+    else
+        agent_thread isa Int && 1 <= agent_thread <= Threads.maxthreadid() &&
+            Threads.threadpool(agent_thread) === :default && agent_thread != Threads.threadid() ||
+            throw(GraphConfigurationError("agent_thread must be a separate default Julia thread"))
+        ext = Base.get_extension(FilterGraphs, :FilterGraphsAgentExt)
+        isnothing(ext) && throw(GraphConfigurationError("load Agent.jl to use agent_thread"))
+        ext
+    end
     owner, phases = _prepare_capture_owner(graph, device, true; kwargs...)
     worker = _captured_worker(owner, phases, on_ready, owner.result_types)
     reset!(worker)
-    worker.task = Threads.@spawn _run_captured_worker!(worker)
+    worker.task = if isnothing(agent)
+        Threads.@spawn _run_captured_worker!(worker)
+    else
+        agent.start_worker(worker, agent_thread, idle_strategy)
+    end
     return worker
 end
 
 function _run_captured_worker!(worker)
-    graph = worker.graph
     while true
         state = _worker_phase(worker)
         state === _Closed && return
-        if state !== _Running
+        if state === _Running
+            _process_captured_slot!(worker) === _Failed && return
+        else
             yield()
-            continue
         end
-        phase = try
-            worker.result = _process_captured_admitted!(graph.host_outputs,
-                graph, worker.inputs, worker.metadata, graph.result_types)
-            _Complete
-        catch error
-            worker.failure = error
-            _Failed
-        end
-        # Snapshot the signal before exposing completion. An idle frontend
-        # can attach its listener after consuming a warmup frame.
-        on_ready = worker.on_ready
-        _set_worker_phase!(worker, phase)
-        # After release the caller may already be deciding or closing. A
-        # failed signal must terminate the task without overwriting its state.
-        on_ready === nothing || on_ready()
-        phase === _Failed && return
     end
+end
+
+function _process_captured_slot!(worker)
+    graph = worker.graph
+    phase = try
+        worker.result = _process_captured_admitted!(graph.host_outputs,
+            graph, worker.inputs, worker.metadata, graph.result_types)
+        _Complete
+    catch error
+        worker.failure = error
+        _Failed
+    end
+    # Snapshot the signal before exposing completion. An idle frontend
+    # can attach its listener after consuming a warmup frame.
+    on_ready = worker.on_ready
+    _set_worker_phase!(worker, phase)
+    # After release the caller may already be deciding or closing. A
+    # failed signal must terminate the task without overwriting its state.
+    on_ready === nothing || on_ready()
+    return phase
 end
 
 function _check_worker(worker)
@@ -97,7 +130,11 @@ function _check_worker(worker)
     state === _Deciding && throw(CapturedGraphBusy())
     state === _Failed && throw(worker.failure)
     state === _Closed && throw(InvalidStateException("captured worker closed", :closed))
-    istaskfailed(worker.task) && throw(TaskFailedException(worker.task))
+    if istaskdone(worker.task)
+        istaskfailed(worker.task) && throw(TaskFailedException(worker.task))
+        # A runner may also stop cooperatively on an interrupt.
+        throw(InvalidStateException("captured worker stopped", :closed))
+    end
     return state
 end
 

@@ -144,7 +144,7 @@ _captured_input_staging(executable, name) = nothing
     copy_inputs!(values(staging), values(inputs))
     return staging
 end
-_prepare_captured_host_selection(context, executable, graph, nodes, status, feedback, inputs, outputs) = executable
+_prepare_captured_host_selection(context, executable, graph, nodes, status, feedback, inputs, outputs, pixels) = executable
 function _launch_captured_graph! end
 function _synchronize_captured_graph! end
 
@@ -700,10 +700,9 @@ function _prepare_capture_owner(
         function record(scheduled, compact, feedback_edges)
             captured = _prepare_captured_executable(context, frame_status, scheduled,
                 feedback_edges, graph.input_routes, device_inputs, node_outputs)
-            if host_pixel_selection
-                captured = _prepare_captured_host_selection(context, captured, graph,
-                    compact, frame_status, feedback_edges, public_inputs, node_outputs)
-            end
+            captured = _prepare_captured_host_selection(context, captured, graph,
+                host_pixel_selection ? compact : scheduled, frame_status, feedback_edges,
+                public_inputs, node_outputs, host_pixel_selection)
             captured = _prepare_captured_inputs(context, captured, public_inputs)
             return batched_readback ? _prepare_captured_readback(
                 context, captured, host_outputs, public_outputs) : captured
