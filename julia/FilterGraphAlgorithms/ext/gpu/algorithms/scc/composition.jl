@@ -112,15 +112,17 @@ end
             value = iszero(flags[2]) ? previous - current : current - previous
             output_valid = isfinite(value)
         end
-        difference[i] = output_valid ? value : 0f0
-        validity[i] = output_valid
+        if difference !== nothing
+            difference[i] = output_valid ? value : 0f0
+            validity[i] = output_valid
+        end
         history[i] = current
         history_validity[i] = valid
         if i == 1
             pair_status[1] = UInt8(paired ? ChoppedImageComplete : ChoppedImagePriming)
         end
     end
-    return nothing
+    return value, output_valid
 end
 
 @kernel function _chopped_difference!(difference, validity, pair_status, history,

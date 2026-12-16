@@ -45,3 +45,70 @@ function _fuse_scc_pixel_preparation(selection::CapturedKernel, validity::Captur
             image, indices, flags, status), selection.extent)
     return CapturedChoppedImage(fused, chop.flags, chop.plan, chop.workspace)
 end
+
+# The producer owns pair status, so only priming and complete can be written.
+# History advances even when the residual subsequently rejects the pair.
+@kernel function _start_valid_count!(count, extent)
+    @inbounds count[1] = extent
+end
+
+@kernel function _chopped_residual!(values, validity, pair, history, known,
+        image, indices, flags, status, reference, count)
+    i = @index(Global, Linear)
+    @inbounds if iszero(status[1])
+        sample = image[indices[i]]
+        delta, valid = _store_chopped_pixel!(i, nothing, nothing, pair, history, known,
+            sample, isfinite(sample), flags)
+        if !iszero(flags[1])
+            residual = valid ? delta - reference[i] : 0f0
+            valid &= isfinite(residual)
+            validity[i] = valid
+            values[i] = valid ? residual : 0f0
+            if !valid
+                KernelAbstractions.@atomic count[1] += Int32(-1)
+            end
+        end
+    end
+end
+
+struct FusedSccResidual{R,S,K}
+    residual::R
+    start!::S
+    pixels::K
+end
+
+function _fuse_chopped_residual(chop::CapturedChoppedImage, r::SccPixelResidual)
+    r.selected_indices isa Base.OneTo || return nothing
+    difference, validity, pair, history, known, pixels, pixel_validity,
+        image, indices, flags, status = chop.kernel.arguments
+    isnothing(pixels) && isnothing(pixel_validity) || return nothing
+    r.difference === difference && r.difference_validity === validity &&
+        r.pair_status === pair && r.frame_status === status || return nothing
+    written = (r.selected_residuals, r.selected_validity, r.valid_count, pair, history, known)
+    inputs = (image, flags, status, r.reference_image)
+    for (i, output) in pairs(written)
+        any(input -> _capture_arrays_overlap(output, input), inputs) && return nothing
+        indices isa FullRaster || !_capture_arrays_overlap(output, indices) || return nothing
+        any(j -> _capture_arrays_overlap(output, written[j]), 1:(i-1)) && return nothing
+    end
+    backend = KernelAbstractions.get_backend(image)
+    kernel = CapturedKernel(_chopped_residual!(backend, 256),
+        (r.selected_residuals, r.selected_validity, pair, history, known, image,
+            indices, flags, status, r.reference_image, r.valid_count), chop.kernel.extent)
+    skipped = CapturedChoppedImage(FusedSccPixelPreparation(), flags, chop.plan, chop.workspace)
+    return skipped, FusedSccResidual(r, _start_valid_count!(backend, 1), kernel)
+end
+
+preflight(::FusedSccResidual) = nothing
+reset!(adapter::FusedSccResidual) = adapter
+complete!(a::FusedSccResidual, status::Int32) = complete!(a.residual, status)
+
+function enqueue!(adapter::FusedSccResidual)
+    r = adapter.residual
+    n = Int32(length(r.selected_indices))
+    adapter.start!(r.valid_count, n; ndrange=1)
+    enqueue!(adapter.pixels)
+    r.finish!(r.valid_fraction, r.valid_count, r.frame_status, n, r.minimum_valid_count,
+        r.insufficient_failure, r.pair_status, r.incomplete_failure; ndrange=1)
+    return nothing
+end

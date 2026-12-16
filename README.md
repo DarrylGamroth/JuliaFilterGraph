@@ -124,6 +124,19 @@ workgroup votes, 128-bit operations and separate address spaces require the
 native tests. Use the same control, vector and progressive fixtures on CUDA
 with `julia --project=<gpu-environment> test/cuda/control_and_readout.jl`.
 
+For an unobserved UInt16 calibration feeding Shack–Hartmann image centroids,
+the serial CPU graph prefix calibrates only the requested windows. Large
+windows use the existing strided reduction to preserve its FP32 order.
+CUDA and AMDGPU captures calibrate each window pixel as it is read. All
+windows still report flux and validity, including inactive subapertures.
+
+Private selection, validity, chopped difference and full-mask SCC subtraction
+can also share one traversal. An invalid exposure identity rejects before
+history changes. An incomplete pair or too few valid residuals withholds
+publication while retaining the admitted exposure for the next pair.
+Taps and additional readers keep the values they observe. Graph port storage
+can remain reserved even when no intermediate pixels are written.
+
 The native GPU release checks exercise captured service feedback and strict chopped
 acquisition continuity on CUDA and AMDGPU, and progressive exposure continuity on
 CUDA. Use an environment with the three local packages, PipeWireAO,

@@ -16,7 +16,9 @@ using FilterGraphAlgorithms, FilterGraphs, FilterGraphPipeWire, PipeWireAO, Test
 import FilterGraphAlgorithms: process!, reset!
 import FilterGraphPipeWire: close_execution, prepare_service_graph
 
-include(joinpath(@__DIR__, "support", "scc_pixels.jl"))
+include(pkgdir(FilterGraphs, "test", "support", "scc_pixels.jl"))
+include(pkgdir(FilterGraphs, "test", "support", "lazy_pixels.jl"))
+check_lazy_pixels(CAPTURE_BACKEND === :cuda ? CUDA.device() : AMDGPU.device())
 
 const SERVICE_FEEDBACK_GRAPH = read(joinpath(@__DIR__, "..", "julia", "FilterGraphPipeWire",
     "test", "data", "captured-controller-feedback.conf"), String)

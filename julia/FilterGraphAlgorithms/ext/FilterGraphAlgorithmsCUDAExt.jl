@@ -34,6 +34,7 @@ include("gpu/algorithms/wavefront_sensor/pyramid_pupil_image.jl")
 include("FilterGraphAlgorithmsCUDAExt/algorithms/wavefront_sensor/pyramid_pupil_image.jl")
 include("gpu/algorithms/wavefront_sensor/pyramid_pupil_reconstruction.jl")
 include("gpu/algorithms/wavefront_sensor/pyramid_pupil_layout.jl")
+const _WindowStorage = CUDA.CuArray
 include("gpu/algorithms/wavefront_sensor/shack_hartmann_image.jl")
 include("FilterGraphAlgorithmsCUDAExt/algorithms/wavefront_sensor/shack_hartmann_image.jl")
 include("gpu/algorithms/wavefront_sensor/shack_hartmann_weighted_centroid.jl")

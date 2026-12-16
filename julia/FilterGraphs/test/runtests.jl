@@ -8,6 +8,7 @@ using TOML
 include("composition.jl")
 include("external_aliases.jl")
 include("cpu_loans.jl")
+include("pixel_prefix.jl")
 include("scc_llowfs.jl")
 include("cred2_fits_replay.jl")
 

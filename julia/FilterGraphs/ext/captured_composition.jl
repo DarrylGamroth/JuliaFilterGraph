@@ -88,7 +88,12 @@ function _prepare_composition_stage(context, graph, stage, input_names, inputs, 
     nodes = FG._reuse_captured_validation(nodes, stage.routes, stage_outputs, inputs, outputs;
         frame_status=status.value)
     if camera_metadata !== nothing
-        nodes = _fuse_captured_scc_pixels(nodes, stage.routes, stage.indices)
+        # Include cross-stage consumers and feedback as well as output taps.
+        outside = Tuple(route for i in eachindex(graph.input_routes) if !(i in stage.indices)
+            for route in graph.input_routes[i])
+        protected = (graph.output_routes..., outside...)
+        nodes = _fuse_captured_scc_pixels(nodes, stage.routes, stage.indices;
+            public_routes=protected)
         position = findfirst(==(camera_metadata.node), stage.indices)
         camera_metadata = CapturedCameraMetadata(nodes[position].adapter,
             camera_metadata.host_flags, camera_metadata.admit!, camera_metadata.source,

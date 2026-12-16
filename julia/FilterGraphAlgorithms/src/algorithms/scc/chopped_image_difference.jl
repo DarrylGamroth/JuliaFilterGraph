@@ -471,15 +471,7 @@ function _process_chopped_pair!(difference, output_validity, pair_status, worksp
         image,
         input_validity,
     )
-    workspace.candidate_ready = false
-    current_kind = trigger_high ? plan.trigger_high_kind :
-                   (
-                       plan.trigger_high_kind == ChoppedImageFringed ?
-                       ChoppedImageUnfringed : ChoppedImageFringed
-                   )
-
-    complete = adjacent && workspace.committed_primed &&
-               workspace.committed_kind != current_kind
+    current_kind, complete = _begin_chopped_pair!(workspace, plan, trigger_high, adjacent, image_sample)
     current_is_fringed = current_kind == ChoppedImageFringed
     if complete
         _stage_chopped_pair!(workspace, image, input_validity, current_is_fringed)
@@ -487,20 +479,6 @@ function _process_chopped_pair!(difference, output_validity, pair_status, worksp
         fill!(workspace.staged_difference, zero(eltype(image)))
         fill!(workspace.staged_validity, false)
         _stage_chopped_candidate!(workspace, image, input_validity, eachindex(workspace.staged_difference))
-    end
-    workspace.candidate_kind = current_kind
-    workspace.candidate_primed = true
-    workspace.candidate_identity = nothing
-    workspace.candidate_duration = UInt64(0)
-    if !isnothing(image_sample) && plan.require_acquisition_identity
-        workspace.candidate_identity = sample_acquisition_identity(image_sample)
-        workspace.candidate_duration = sample_exposure_duration_nanoseconds(image_sample)
-        if sample_chopped_image_kind(image_sample) == ChoppedImageMixed || image_sample.corrupted
-            workspace.candidate_primed = false
-            fill!(workspace.staged_difference, zero(eltype(image)))
-            fill!(workspace.staged_validity, false)
-            complete = false
-        end
     end
     _publish_chopped_pixels!(difference, output_validity, workspace)
     pair_status[1] = UInt8(
@@ -693,3 +671,58 @@ end
 required_sample_metadata(::PreparedAlgorithm{ChoppedDetectorDifferenceF32}, input_name::Symbol) =
     input_name === :image ?
     (:acquisition_identity, :exposure_duration_nanoseconds, :chopped_image_kind) : ()
+
+# Both materialized and private residual paths commit the same metadata
+# at the chopped-image node, before the residual acceptance decision.
+function _begin_chopped_pair!(workspace, plan, trigger_high, adjacent, image_sample)
+    workspace.candidate_ready = false
+    current_kind = trigger_high ? plan.trigger_high_kind :
+                   (
+                       plan.trigger_high_kind == ChoppedImageFringed ?
+                       ChoppedImageUnfringed : ChoppedImageFringed
+                   )
+
+    complete = adjacent && workspace.committed_primed &&
+               workspace.committed_kind != current_kind
+    workspace.candidate_kind = current_kind
+    workspace.candidate_primed = true
+    workspace.candidate_identity = nothing
+    workspace.candidate_duration = UInt64(0)
+    if !isnothing(image_sample) && plan.require_acquisition_identity
+        workspace.candidate_identity = sample_acquisition_identity(image_sample)
+        workspace.candidate_duration = sample_exposure_duration_nanoseconds(image_sample)
+        if sample_chopped_image_kind(image_sample) == ChoppedImageMixed || image_sample.corrupted
+            workspace.candidate_primed = false
+            complete = false
+        end
+    end
+    return current_kind, complete
+end
+
+function _chopped_residual!(outputs, pair_status, workspace, plan, selection, residual,
+        image, sample, count)
+    admission = _chopped_image_admission(plan, workspace, sample)
+    admission isa ChoppedImageDifferenceFailure && return admission
+    kind, complete = _begin_chopped_pair!(workspace, plan, admission.trigger_high,
+        admission.adjacent, sample)
+    values, validity, fraction = outputs
+    current_fringed = kind == ChoppedImageFringed
+    accepted = 0
+    for i in eachindex(selection.selected_rows)
+        current = image[selection.selected_rows[i], selection.selected_columns[i]]
+        workspace.candidate_image[i] = current
+        workspace.candidate_validity[i] = isfinite(current)
+        complete || continue
+        previous = workspace.committed_image[i]
+        delta = current_fringed ? current - previous : previous - current
+        value = delta - residual.reference_image[i]
+        valid = workspace.committed_validity[i] && isfinite(value)
+        validity[i] = valid
+        values[i] = valid ? value : 0f0
+        accepted += valid
+    end
+    pair_status[1] = UInt8(complete ? ChoppedImageComplete : ChoppedImagePriming)
+    count[] = accepted
+    workspace.candidate_ready = true
+    return nothing
+end

@@ -70,7 +70,7 @@ end
 One prepared Julia Filter Graph. It owns its Nodes, fixed routes, and internal
 buffers.
 """
-struct PreparedGraph{N,NF,B,A,M,I,IR,PR,OR,IF,PF,OF,OC,PM,DM,RT,RS}
+struct PreparedGraph{N,NF,B,A,M,I,IR,PR,OR,IF,PF,OF,OC,PM,DM,RT,RS,PP}
     nodes::N
     node_failure_types::NF
     node_outputs::B
@@ -88,7 +88,10 @@ struct PreparedGraph{N,NF,B,A,M,I,IR,PR,OR,IF,PF,OF,OC,PM,DM,RT,RS}
     default_input_metadata::DM
     result_types::RT
     rejection::RS
+    pixel_prefix::PP
 end
+
+include("pixel_prefix.jl")
 
 # Keep the checked routes and publication state when installing executor bindings.
 # The preparation constructor allocates rejection diagnostics for the new owner.
@@ -113,7 +116,7 @@ function _select_execution_outputs(graph::PreparedGraph, names::Tuple)
         graph.input_routes, graph.parameter_routes, values(NamedTuple{names}(routes)),
         graph.input_formats, graph.parameter_formats, formats, NamedTuple{names}(graph.output_conditional),
         NamedTuple{names}(graph.published_metadata), graph.default_input_metadata,
-        _graph_result_types(formats, graph.node_failure_types), graph.rejection)
+        _graph_result_types(formats, graph.node_failure_types), graph.rejection, graph.pixel_prefix)
 end
 
 @inline _metadata_source_input(::PreparedGraph, ::ExternalInput{Index}) where {Index} = Index
@@ -1486,6 +1489,7 @@ function _process_graph_candidate!(
             false,
             graph.rejection,
             first_node,
+            _pixel_processes(graph.pixel_prefix, graph, segment, inputs),
         )
     catch
         _clear_available!(graph.node_output_available)

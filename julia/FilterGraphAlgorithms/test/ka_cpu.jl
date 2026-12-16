@@ -12,6 +12,7 @@ import FilterGraphAlgorithms:
 # private test device grants no capability to the real KA.CPU backend. Tests
 # launch kernels on KA.CPU; they do not test native graph capture.
 struct TestDevice end
+const _WindowStorage = Array
 
 const GPU_SOURCE = joinpath(@__DIR__, "..", "ext", "gpu")
 include(joinpath(GPU_SOURCE, "linear_algebra", "arithmetic_bounds.jl"))

@@ -84,12 +84,14 @@ function PreparedGraph(
     nodes, failure_types, outputs, available, metadata, inflight, routes,
     parameters, output_routes, inputs, parameter_formats, output_formats,
     conditional, published, default_metadata, results,
+    rejection=_rejection_state(results, inputs),
 )
     return PreparedGraph(
         nodes, failure_types, outputs, available, metadata, inflight, routes,
         parameters, output_routes, inputs, parameter_formats, output_formats,
         conditional, published, default_metadata, results,
-        _rejection_state(results, inputs),
+        rejection,
+        _pixel_prefix(nodes, routes, output_routes),
     )
 end
 

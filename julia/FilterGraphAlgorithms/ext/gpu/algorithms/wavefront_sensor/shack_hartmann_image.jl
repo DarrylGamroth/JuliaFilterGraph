@@ -372,3 +372,22 @@ FilterGraphAlgorithms.preserves_inputs(::ShackHartmannImage) = true
 FilterGraphAlgorithms.finite_output(::ShackHartmannImage, ::Val{1}) = true
 FilterGraphAlgorithms.validation_bindings(c::ShackHartmannImage) =
     (; inputs=(c.image,), outputs=(c.slopes, c.flux, c.validity), status=c.frame_status)
+
+import FilterGraphAlgorithms: _WindowPixels
+function KernelAbstractions.Adapt.adapt_structure(to, p::_WindowPixels{<:_WindowStorage})
+    adapt = KernelAbstractions.Adapt.adapt
+    return _WindowPixels(adapt(to, p.raw), adapt(to, p.flat), adapt(to, p.background))
+end
+
+function _window_centroids(c::PixelCalibration, s::ShackHartmannImage)
+    c.output === s.image && c.frame_status === s.frame_status || return nothing
+    for output in (s.slopes, s.flux, s.validity), input in (c.input, c.flat, c.background)
+        _capture_arrays_overlap(output, input) && return nothing
+    end
+    image = c.neutral ? _WindowPixels(c.input, nothing, nothing) :
+        _WindowPixels(c.input, c.flat, c.background)
+    args = map(fieldnames(typeof(s))) do name
+        name === :image ? image : getfield(s, name)
+    end
+    return ShackHartmannImage(args...)
+end

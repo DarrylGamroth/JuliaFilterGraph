@@ -32,6 +32,7 @@ include("gpu/algorithms/wavefront_sensor/pyramid_pupil_image.jl")
 include("gpu/algorithms/wavefront_sensor/pyramid_pupil_reconstruction.jl")
 include("FilterGraphAlgorithmsAMDGPUExt/algorithms/wavefront_sensor/pyramid_pupil_image.jl")
 include("gpu/algorithms/wavefront_sensor/pyramid_pupil_layout.jl")
+const _WindowStorage = AMDGPU.ROCArray
 include("gpu/algorithms/wavefront_sensor/shack_hartmann_image.jl")
 include("gpu/algorithms/wavefront_sensor/shack_hartmann_weighted_centroid.jl")
 include("gpu/algorithms/wavefront_sensor/shack_hartmann_reconstruction.jl")
