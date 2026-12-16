@@ -17,6 +17,7 @@ import FilterGraphAlgorithms: process!, reset!
 import FilterGraphPipeWire: close_execution, prepare_service_graph
 
 include(pkgdir(FilterGraphs, "test", "support", "scc_pixels.jl"))
+CAPTURE_BACKEND === :amdgpu && include(joinpath(@__DIR__, "support", "amd_parallel_pupil.jl"))
 include(pkgdir(FilterGraphs, "test", "support", "lazy_pixels.jl"))
 check_lazy_pixels(CAPTURE_BACKEND === :cuda ? CUDA.device() : AMDGPU.device())
 

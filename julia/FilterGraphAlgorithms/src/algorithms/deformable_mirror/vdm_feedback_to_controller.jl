@@ -5,6 +5,27 @@ struct EmbeddingProjection
     rows::Vector{Int}
 end
 
+const _EmbeddedMap{T} = Transpose{T,_SelectedMap{T}}
+_cpu_projection_execution(::_EmbeddedMap) = DenseProjection()
+
+# Narrow storage and execution together to avoid boxing strided port views.
+# Dense storage may also carry a selector when a coefficient is negative zero.
+@inline function _apply_controller_map!(apply!, output, matrix, input, execution)
+    if matrix isa _IdentityMap
+        return apply!(output, matrix, input, execution::IdentityProjection)
+    elseif matrix isa _SelectedMap
+        return apply!(output, matrix, input, execution::SelectionProjection)
+    elseif matrix isa _EmbeddedMap
+        return apply!(output, matrix, input, execution::EmbeddingProjection)
+    end
+    return apply!(output, matrix, input, execution)
+end
+
+# Embedding classification already proved all zero and unit bits.
+function _controller_storage(matrix::Matrix{T}, execution::EmbeddingProjection) where {T}
+    return transpose(_SelectedMap{T}(execution.rows, size(matrix, 1)))
+end
+
 _cpu_feedback_mightalias(output, ::CpuProjectionExecution) = false
 _cpu_feedback_mightalias(output, execution::EmbeddingProjection) =
     Base.mightalias(output, execution.rows)
@@ -58,8 +79,8 @@ end
 
 Prepare the projection from active virtual-deformable-mirror (VDM) constraint
 feedback to concatenated controller coordinates. Rows select controller
-coordinates and columns select VDM coordinates. The projection is copied into
-dense Julia storage and must be nonempty and finite. CPU execution prepares
+coordinates and columns select VDM coordinates. The plan owns a finite, nonempty
+projection and may represent exact embeddings by their row indices. CPU execution prepares
 exact unit-coordinate embeddings with positive-zero padding as indexed copies;
 subnormal-flushing mode retains dense multiplication. GPU preparation uses the
 embedding with disjoint buffers and otherwise uses the dense/identity/selection
@@ -67,7 +88,7 @@ classifier.
 """
 struct VdmFeedbackToControllerPlan{T<:AbstractFloat} <:
        AbstractAlgorithmPlan
-    vdm_to_controller::Matrix{T}
+    vdm_to_controller::Union{_ControllerMap{T},_EmbeddedMap{T}}
     vdm_to_controller_execution::Union{CpuProjectionExecution,EmbeddingProjection}
 
     function VdmFeedbackToControllerPlan(
@@ -80,7 +101,8 @@ struct VdmFeedbackToControllerPlan{T<:AbstractFloat} <:
             ArgumentError("VDM-to-controller projection must be finite"),
         )
         projection = Matrix(vdm_to_controller)
-        return new{T}(projection, _cpu_feedback_projection_execution(projection))
+        execution = _cpu_feedback_projection_execution(projection)
+        return new{T}(_controller_storage(projection, execution), execution)
     end
 end
 
@@ -102,7 +124,13 @@ function _process_vdm_feedback_to_controller!(
         controller_constraint_feedback,
         vdm_constraint_feedback,
     )
-    projection = plan.vdm_to_controller
+    return _apply_controller_map!(_apply_vdm_feedback_to_controller!, controller_constraint_feedback,
+        plan.vdm_to_controller, vdm_constraint_feedback, plan.vdm_to_controller_execution)
+end
+
+function _apply_vdm_feedback_to_controller!(
+    controller_constraint_feedback, projection, vdm_constraint_feedback, execution,
+)
     length(controller_constraint_feedback) == size(projection, 1) || throw(
         DimensionMismatch(
             "controller constraint feedback has an incompatible extent",
@@ -118,7 +146,7 @@ function _process_vdm_feedback_to_controller!(
             ),
         )
     (Base.mightalias(controller_constraint_feedback, projection) ||
-     _cpu_feedback_mightalias(controller_constraint_feedback, plan.vdm_to_controller_execution)) && throw(
+     _cpu_feedback_mightalias(controller_constraint_feedback, execution)) && throw(
         ArgumentError(
             "controller constraint feedback must not alias the prepared projection",
         ),
@@ -131,7 +159,7 @@ function _process_vdm_feedback_to_controller!(
         controller_constraint_feedback,
         projection,
         vdm_constraint_feedback,
-        plan.vdm_to_controller_execution,
+        execution,
     )
     for value in controller_constraint_feedback
         isfinite(value) || return VdmFeedbackToControllerNonFiniteOutput

@@ -4,10 +4,11 @@
 Prepare the projection from concatenated controller-command coordinates to
 active virtual-deformable-mirror (VDM) coordinates. Rows select VDM
 coordinates and columns select controller coordinates. The projection is
-copied into dense Julia storage and must be nonempty and finite.
+owned by the plan and must be nonempty and finite. Exact unit rows can be
+stored as column indices.
 """
 struct ControllerToVdmPlan{T<:AbstractFloat} <: AbstractAlgorithmPlan
-    controller_to_vdm::Matrix{T}
+    controller_to_vdm::_ControllerMap{T}
     controller_to_vdm_execution::CpuProjectionExecution
 
     function ControllerToVdmPlan(
@@ -19,7 +20,8 @@ struct ControllerToVdmPlan{T<:AbstractFloat} <: AbstractAlgorithmPlan
             ArgumentError("controller-to-VDM projection must be finite"),
         )
         projection = Matrix(controller_to_vdm)
-        return new{T}(projection, _cpu_projection_execution(projection))
+        execution = _cpu_projection_execution(projection)
+        return new{T}(_controller_storage(projection, execution), execution)
     end
 end
 
@@ -38,7 +40,13 @@ function _process_controller_to_vdm!(
     controller_command::AbstractVector{T},
 ) where {T}
     Base.require_one_based_indexing(vdm_command, controller_command)
-    projection = plan.controller_to_vdm
+    return _apply_controller_map!(_apply_controller_to_vdm!, vdm_command,
+        plan.controller_to_vdm, controller_command, plan.controller_to_vdm_execution)
+end
+
+function _apply_controller_to_vdm!(
+    vdm_command, projection, controller_command, execution,
+)
     length(vdm_command) == size(projection, 1) ||
         throw(DimensionMismatch("VDM command has an incompatible extent"))
     length(controller_command) == size(projection, 2) ||
@@ -57,7 +65,7 @@ function _process_controller_to_vdm!(
         vdm_command,
         projection,
         controller_command,
-        plan.controller_to_vdm_execution,
+        execution,
     )
     for value in vdm_command
         isfinite(value) || return ControllerToVdmNonFiniteOutput

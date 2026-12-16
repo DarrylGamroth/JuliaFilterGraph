@@ -42,7 +42,7 @@ function _compact_pupil_input(calibration, pupil::PyramidPupilImage, cal_plan, p
     compact = PixelCalibration(
         calibration.calibrate!, image, CUDA.CuArray(cal_plan.flat[indices]),
         CUDA.CuArray(cal_plan.background[indices]), raw,
-        calibration.frame_status, calibration.bounds,
+        calibration.frame_status, calibration.bounds, calibration.neutral,
     )
     # Both captures share publication, validation and recurrence storage.
     # Only the calibrated input and the two address maps change.

@@ -42,6 +42,24 @@ struct SelectionProjection
     columns::Vector{Int}
 end
 
+const _SelectedMap{T} = _UnitRows{T,Vector{Int}}
+const _ControllerMap{T} = Union{_PhysicalMap{T},_SelectedMap{T}}
+_cpu_projection_execution(map::_SelectedMap) = SelectionProjection(map.rows)
+
+# Reuse the execution indices. Classification for arithmetic alone can accept
+# negative zero or flushed subnormals. Parameter readback must retain every bit.
+_controller_storage(matrix, execution) = matrix
+function _controller_storage(matrix::Matrix{T}, execution::Union{IdentityProjection,SelectionProjection}) where {T<:Union{Float32,Float64}}
+    rows = execution isa IdentityProjection ? Base.OneTo(size(matrix, 1)) : execution.columns
+    bits = reinterpret(T === Float32 ? UInt32 : UInt64, matrix)
+    unit = reinterpret(eltype(bits), one(T))
+    for j in axes(matrix, 2), i in axes(matrix, 1)
+        expected = rows[i] == j ? unit : zero(eltype(bits))
+        bits[i, j] == expected || return matrix
+    end
+    return _UnitRows{T,typeof(rows)}(rows, size(matrix, 2))
+end
+
 const CpuProjectionExecution =
     Union{DenseProjection,IdentityProjection,SelectionProjection}
 

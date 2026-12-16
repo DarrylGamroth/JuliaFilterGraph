@@ -25,4 +25,21 @@ end
         @test isnan(plane[23, 23])
     end
 end
+
+@testset "Completion snapshots share only exact coefficients" begin
+    completion = Float32[1 0; 0 1; 0.5 0.5]
+    inverse = Matrix{Float32}(I, 3, 3)
+    shape = VdmShapeOffsetPlan(completion, inverse, ones(Float32, 3))
+    plans = Any[shape, VdmToPdmPlan(completion, inverse)]
+    touched = BitVector([false, true])
+    FilterGraphs._share_completion_maps!(plans, touched)
+    @test all(touched)
+    @test plans[1].active_to_full === plans[2].active_to_full
+    @test plans[1].active_offset == shape.active_offset
+    completion[1, 2] = -0f0
+    plans[2] = VdmToPdmPlan(completion, inverse)
+    FilterGraphs._share_completion_maps!(plans, touched)
+    @test !signbit(plans[1].active_to_full[1, 2])
+    @test signbit(plans[2].active_to_full[1, 2])
+end
 end

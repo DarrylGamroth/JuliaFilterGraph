@@ -300,7 +300,8 @@ end
 
     # The new lookup also remains read-only when a caller supplies custom
     # workspace vectors projected over its bytes.
-    values() = @view reinterpret(Float32, zeros(Int, 1))[1:1]
+    # Match the staged vector's wrapper type while owning distinct storage.
+    values() = @view reinterpret(Float32, vec(deepcopy(prepared.plan.transposed_indices)))[1:1]
     staged = @view storage[1:12]
     workspace = FilterGraphAlgorithms._prepared_pyramid_pixel_workspace(
         Float32, values(), staged, values(), values(), zeros(Int32, 1), zeros(Int32, 1),
