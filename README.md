@@ -10,6 +10,11 @@ capture adapters. FilterGraphPipeWire exposes a prepared Graph as one PipeWire
 ndarray Node. Scientists supply ordinary Julia numerical code. The engine owns
 routing, buffers, execution, and transport boundaries.
 
+For device-resident CUDA input and output, see
+[PipeWire buffer selection](julia/FilterGraphPipeWire/README.md#device-only-rdma-execution).
+This optional path requires the matching PipeWireAO device-loan API.
+Ordinary CPU and GPU graphs can continue using host buffers.
+
 | Package | Responsibility |
 | --- | --- |
 | [FilterGraphAlgorithms](julia/FilterGraphAlgorithms) | Algorithm declarations, scientific implementations, Plans and Workspaces. |
