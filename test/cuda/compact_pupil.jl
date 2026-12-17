@@ -5,7 +5,7 @@ using CUDA, FilterGraphAlgorithms, FilterGraphs, Test
 const FG = FilterGraphs
 const SHAPE = (8, 11)
 
-function pupil_graph(mode; expose=false)
+function pupil_graph(mode; expose=false, strategy=FG.Auto)
     outputs = ["measure:reconstruction-pixels", "measure:mean-pupil-intensity"]
     expose && push!(outputs, "calibrate:calibrated")
     # The first two pupils overlap. The mask selects only half of each region.
@@ -26,13 +26,15 @@ function pupil_graph(mode; expose=false)
         inputs=["calibrate:raw"],
         outputs,
     )
-    return prepare_graph(description; algorithms=(PixelCalibrationU16F32, PyramidPupilImageF32))
+    return prepare_graph(description; strategy, algorithms=(PixelCalibrationU16F32, PyramidPupilImageF32))
 end
 
 buffers(graph) = map(format -> zeros(Float32, format.shape), graph.output_formats)
 
 function check_pupil_capture(mode)
-    full = prepare_captured_graph(pupil_graph(mode), CUDA.device())
+    full = prepare_captured_graph(pupil_graph(mode; strategy=FG.Materialized),
+        CUDA.device(); host_pixel_selection=true)
+    @test isnothing(full.executable.host_selection)
     compact = prepare_captured_graph(pupil_graph(mode), CUDA.device();
         host_pixel_selection=true, batched_readback=true)
     selection = compact.executable.host_selection

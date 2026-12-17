@@ -37,7 +37,7 @@ struct CapturedCompositionControl{N,A,H,F,B}
     closed::B
 end
 
-struct CapturedCompositionStage{C,E,N,H,D,O,S,B,M,P}
+struct CapturedCompositionStage{C,E,N,H,D,O,S,B,M,P,F}
     context::C
     executable::E
     nodes::N
@@ -49,7 +49,10 @@ struct CapturedCompositionStage{C,E,N,H,D,O,S,B,M,P}
     camera_metadata::M
     controls::P
     registered_inputs::Bool
+    fused_nodes::F
 end
+
+FG._fused_nodes(nodes, execution::CapturedCompositionStage) = execution.fused_nodes
 
 _prepare_shared_projection(context, nodes) = nodes
 
@@ -92,7 +95,8 @@ function _prepare_composition_stage(context, composition, stage, input_names,
     # Each stage starts with no finite-input facts from earlier camera or DM replays.
     nodes = FG._reuse_captured_validation(nodes, stage.routes, stage_outputs, inputs, outputs;
         frame_status=status.value)
-    if camera_metadata !== nothing
+    unfused_nodes = nodes
+    if graph.strategy == FG.Auto && camera_metadata !== nothing
         # Include cross-stage consumers and feedback as well as output taps.
         outside = Tuple(route for i in eachindex(graph.input_routes) if !(i in stage.indices)
             for route in graph.input_routes[i])
@@ -107,7 +111,7 @@ function _prepare_composition_stage(context, composition, stage, input_names,
     end
     # The shared stage publishes only after success and latches any rejection.
     # A camera stage may have to retain its previous correction after priming.
-    if stage === composition.shared_stage
+    if graph.strategy == FG.Auto && stage === composition.shared_stage
         nodes = _prepare_shared_projection(context, nodes)
     end
     FG._require_captured_methods(stage.nodes, device, nodes)
@@ -153,7 +157,8 @@ function _prepare_composition_stage(context, composition, stage, input_names,
         copied, staging)
     return CapturedCompositionStage(context, executable, nodes, host_inputs, device_inputs,
         (device=NamedTuple{names}(copied), destination=destinations), NamedTuple{names}(staging),
-        stage_outputs, camera_metadata, filter(!isnothing, controls), registered_inputs)
+        stage_outputs, camera_metadata, filter(!isnothing, controls), registered_inputs,
+        FG._fused_nodes(stage.nodes, unfused_nodes, nodes))
 end
 
 function _prepare_captured_composition(composition, device, extension, prepare_node;

@@ -266,12 +266,16 @@ include(joinpath(@__DIR__, "..", "julia", "FilterGraphs", "test", "composition_f
 using .CompositionFixture: composition_fixture
 
 function check_composition_closed(device)
-    @testset "command-only capture uses resident feedback" begin
+    @testset "command-only capture uses resident feedback" for
+            strategy in (FilterGraphs.Auto, FilterGraphs.Materialized)
         mktempdir() do directory
             descriptor = composition_fixture(directory; captured=true)
             source = FilterGraphs.prepare_composition(descriptor;
-                algorithms=FilterGraphAlgorithms.algorithms(), outputs=(:command,))
+                algorithms=FilterGraphAlgorithms.algorithms(), outputs=(:command,), strategy)
             composition = FilterGraphs.prepare_captured_graph(source, device)
+            plan = FilterGraphs.execution_plan(composition)
+            @test plan.strategy == strategy
+            strategy == FilterGraphs.Materialized && @test isempty(plan.fused_nodes)
             @test all(b -> isempty(b.stage.execution.output_staging), composition.branches)
             @test keys(composition.shared_stage.execution.output_staging) == (:command,)
             output = (command=zeros(Float32, 1),)

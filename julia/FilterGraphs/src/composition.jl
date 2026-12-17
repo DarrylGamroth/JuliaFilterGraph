@@ -114,8 +114,9 @@ function _composition_endpoint(spec, name, direction)
 end
 
 """
-    prepare_composition(path; algorithms, outputs=nothing)
-    prepare_composition(document::AbstractDict; directory, algorithms, outputs=nothing)
+    prepare_composition(path; algorithms, outputs=nothing, strategy=FilterGraphs.Auto)
+    prepare_composition(document::AbstractDict; directory, algorithms, outputs=nothing,
+                        strategy=FilterGraphs.Auto)
 
 Prepare a `filter.composition` SPA-JSON descriptor referencing ordinary graph files.
 For a parsed document, supply the descriptor's directory to resolve its paths.
@@ -132,13 +133,15 @@ formats, closed graph boundaries, and feedback schemas are checked before use.
 Only SCC incomplete-pair rejection is recoverable; any other rejection or
 exception latches failure until global reset.
 """
-function prepare_composition(path::AbstractString; algorithms::Tuple, outputs=nothing)
+function prepare_composition(path::AbstractString; algorithms::Tuple, outputs=nothing,
+        strategy::ExecutionStrategy=Auto)
     return prepare_composition(read_graph_document(path);
-        directory=dirname(abspath(path)), algorithms, outputs)
+        directory=dirname(abspath(path)), algorithms, outputs, strategy)
 end
 
 function prepare_composition(document::AbstractDict;
-        directory::AbstractString, algorithms::Tuple, outputs=nothing)
+        directory::AbstractString, algorithms::Tuple, outputs=nothing,
+        strategy::ExecutionStrategy=Auto)
     _reject_unknown_keys(document, ("node.name", "filter.composition"), "composition document")
     descriptor = get(document, "filter.composition", nothing)
     descriptor isa AbstractDict || throw(GraphConfigurationError("filter.composition must be an object"))
@@ -208,15 +211,16 @@ function prepare_composition(document::AbstractDict;
             return (view(private[i], 1:only(only(ports).shape)),)
         end
     end
-    graph = _prepare_graph(merged; algorithms, buffers)
+    allocate = strategy == Auto ? buffers : _node_output_buffers
+    graph = _prepare_graph(merged; algorithms, buffers=allocate, strategy)
     # Preparing each closed graph separately proves that the descriptor has not
     # hidden a missing camera, parameter, or feedback binding by flattening it.
     for (row, spec) in zip(rows, specs)
-        checked = _prepare_graph(spec; algorithms)
+        checked = _prepare_graph(spec; algorithms, strategy)
         Set(keys(checked.input_formats)) == Set(Symbol.((row["input"], row["feedback"]))) ||
             throw(GraphConfigurationError("each composition branch needs exactly input and feedback data Ports"))
     end
-    checked_shared = _prepare_graph(shared; algorithms)
+    checked_shared = _prepare_graph(shared; algorithms, strategy)
     Set(keys(checked_shared.input_formats)) == Set(shared_inputs) ||
         throw(GraphConfigurationError("shared graph data inputs must exactly match branch corrections"))
     any(values(checked_shared.output_conditional)) && throw(GraphConfigurationError(
@@ -301,6 +305,13 @@ function output_metadata_source_inputs(composition::PreparedComposition)
         input=getfield(keys(graph.input_formats),source)
         return something(findfirst(==(input),keys(composition.input_formats)),0)
     end
+end
+
+function execution_plan(composition::PreparedComposition)
+    cameras = map(branch -> branch.stage, composition.branches)
+    stages = (cameras..., composition.shared_stage)
+    fused = Tuple(name for stage in stages for name in _fused_nodes(stage.nodes, stage.execution))
+    return (strategy=composition.graph.strategy, fused_nodes=fused)
 end
 
 input_formats(composition::PreparedComposition) = composition.input_formats

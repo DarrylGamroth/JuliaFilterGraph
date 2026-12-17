@@ -220,15 +220,22 @@ end
             shape="shape:output")
         links = ((output="shape:output", input="physical:vdm-command"),
             (output="physical:requested-pdm-command", input="limit:requested"))
-        graph = FG.prepare_graph((; nodes, inputs, outputs, links);
-            algorithms=(VdmShapeOffsetF32, VdmToPdmF32, PdmCommandF32))
+        algorithms = (VdmShapeOffsetF32, VdmToPdmF32, PdmCommandF32)
+        description = (; nodes, inputs, outputs, links)
+        graph = FG.prepare_graph(description; algorithms)
         completion = Float32[1 0 0; 0 1 0; 0 0 1; 0.5 -2 0.5; -0.0 -1 -1]
         identity_map = zeros(Float32, 5, 5)
         for i in 1:5
             identity_map[i, i] = 1
         end
-        FG.replace_parameters!(graph, :completion => completion, :inverse => identity_map,
+        parameters = (:completion => completion, :inverse => identity_map,
             :active => completion, :project => identity_map, :offset => zeros(Float32, 5))
+        FG.replace_parameters!(graph, parameters...)
+        stored = FG.prepare_graph(description; algorithms, strategy=FG.Materialized)
+        FG.replace_parameters!(stored, parameters...)
+        baseline = prepare_captured_graph(stored, CUDA.device())
+        @test isnothing(baseline.executable.host_selection)
+        @test isempty(FG.execution_plan(baseline).fused_nodes)
         worker = prepare_captured_worker(graph, CUDA.device())
         result = (command=zeros(Float32, 5), feedback=zeros(Float32, 5), shape=zeros(Float32, 3))
         ready = (command=true, feedback=true, shape=true)
@@ -240,6 +247,9 @@ end
             end
             @test step(Float32[1, 0, 0]) == ready
             @test result.command == Float32[0.25, 0, 0, 0.25, 0]
+            reference = map(similar, result)
+            @test FG.process!(reference, baseline, (request=Float32[1, 0, 0],)) == ready
+            @test isequal(reference, result)
             @test step(Float32[1, 1, 0], false) === :discarded
             @test step(Float32[0, floatmax(Float32), 0]) === VdmToPdmNonFiniteOutput
             @test step(Float32[1, 0, Inf]) === VectorLinearCombinationNonFiniteInput

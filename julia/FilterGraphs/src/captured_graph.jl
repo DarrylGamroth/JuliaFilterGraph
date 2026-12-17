@@ -91,7 +91,7 @@ Construct this value with [`prepare_captured_graph`](@ref). Its device, stream,
 buffers, Algorithm adapters, native graph, and executable remain retained for
 the owner's lifetime.
 """
-mutable struct PreparedCapturedGraph{C,E,N,I,O,H,IF,OF,A,PM,DM,MS,RT,W,PF,NN,RS,MF,CM,CP}
+mutable struct PreparedCapturedGraph{C,E,N,I,O,H,IF,OF,A,PM,DM,MS,RT,W,PF,NN,RS,MF,CM,CP,EP}
     context::C
     executable::E
     nodes::N
@@ -115,7 +115,10 @@ mutable struct PreparedCapturedGraph{C,E,N,I,O,H,IF,OF,A,PM,DM,MS,RT,W,PF,NN,RS,
     required_sample_metadata::MF
     camera_metadata::CM
     closed_properties::CP
+    const execution_plan::EP
 end
+
+execution_plan(graph::PreparedCapturedGraph) = graph.execution_plan
 
 rejection_context(graph::PreparedCapturedGraph) =
     _rejection_context(graph.rejection, graph.node_names)
@@ -608,7 +611,10 @@ all selected outputs on the device. Use [`prepare_output_snapshot`](@ref) to
 read a selected output asynchronously after a successful frame.
 `output_formats`, availability, and metadata describe all selected outputs.
 
-Set `host_pixel_selection=true` to pack a leading `PixelSelectionF32`
+With `FilterGraphs.Materialized`, capture uses the regular input path even
+when host pixel selection is requested. It also skips alternate host replays.
+
+With the default strategy, set `host_pixel_selection=true` to pack a leading `PixelSelectionF32`
 Node's sparse output in retained pinned host storage on CUDA. The Node must
 be the sole consumer of its external image input. Full masks, ineligible
 graphs, other backends, and device-resident inputs use regular capture. Host
@@ -675,9 +681,11 @@ function _prepare_capture_owner(
                 frame_status.value,
             )
             unfused_nodes = nodes
-            nodes = _prepare_captured_fusion(
-                device, nodes, graph.input_routes, isempty(feedback) ? public_routes : (),
-            )
+            if graph.strategy == Auto
+                nodes = _prepare_captured_fusion(
+                    device, nodes, graph.input_routes, isempty(feedback) ? public_routes : (),
+                )
+            end
             _require_captured_methods(graph.nodes, device, nodes)
         catch
             _drain_captured_storage!(context,
@@ -701,9 +709,11 @@ function _prepare_capture_owner(
         function record(scheduled, compact, feedback_edges)
             captured = _prepare_captured_executable(context, frame_status, scheduled,
                 feedback_edges, graph.input_routes, device_inputs, node_outputs)
-            captured = _prepare_captured_host_selection(context, captured, graph,
-                host_pixel_selection ? compact : scheduled, frame_status, feedback_edges,
-                public_inputs, node_outputs, host_pixel_selection)
+            if graph.strategy == Auto
+                captured = _prepare_captured_host_selection(context, captured, graph,
+                    host_pixel_selection ? compact : scheduled, frame_status, feedback_edges,
+                    public_inputs, node_outputs, host_pixel_selection)
+            end
             captured = _prepare_captured_inputs(context, captured, public_inputs)
             return batched_readback ? _prepare_captured_readback(
                 context, captured, host_outputs, public_outputs) : captured
@@ -750,6 +760,7 @@ function _prepare_capture_owner(
             _select_captured_ports(required_input_sample_metadata(graph),ports.inputs),
             camera_metadata,
             closed_properties,
+            (strategy=graph.strategy, fused_nodes=_fused_nodes(graph.nodes, unfused_nodes, nodes)),
         )
         return paired ? (owner, phases) : owner
     end

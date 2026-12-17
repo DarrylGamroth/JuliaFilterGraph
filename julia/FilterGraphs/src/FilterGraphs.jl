@@ -15,6 +15,7 @@ import UUIDs
 import FilterGraphAlgorithms: commit!, discard!, process!, reset!
 
 include("configuration.jl")
+include("execution_strategy.jl")
 include("graph.jl")
 include("cpu_loans.jl")
 include("cpu_progressive_graph.jl")
@@ -41,6 +42,7 @@ include("controller_graph.jl")
 include("version.jl")
 export required_input_sample_metadata
 
+public ExecutionStrategy, Auto, Materialized, execution_plan
 public read_graph_document
 public PreparedComposition, prepare_composition, composition_observation
 
