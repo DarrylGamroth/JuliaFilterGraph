@@ -3066,6 +3066,7 @@ function _pipewire_graph_node(
     graph::PreparedGraph;
     ports,
     name::AbstractString="julia.filter-graph-island",
+    staged_rdma=nothing,
     remote::Union{Nothing,AbstractString}=nothing,
     connect::Bool=true,
     independent_inputs::Bool=false,
@@ -3088,6 +3089,7 @@ function _pipewire_graph_node(
         parameter_callback,
         name,
         remote,
+        staged_rdma,
         connect,
         independent_inputs,
         fifo_inputs,
@@ -3109,6 +3111,7 @@ Base.@nospecializeinfer function _pipewire_owned_graph_node(
     ports,
     @nospecialize(parameter_callback=nothing),
     name::AbstractString="julia.filter-graph-island",
+    staged_rdma=nothing,
     remote::Union{Nothing,AbstractString}=nothing,
     connect::Bool=true,
     independent_inputs::Bool=false,
@@ -3157,6 +3160,7 @@ Base.@nospecializeinfer function _pipewire_owned_graph_node(
         name,
         ports;
         remote,
+        (isnothing(staged_rdma) ? (;) : (; staged_rdma))...,
         on_prepare=prepare_callback,
         on_process=process_callback,
         on_parameter=parameter_callback,
@@ -3227,6 +3231,7 @@ function _pipewire_captured_graph_node(
     owner::PreparedCapturedGraphSlot,
     graph::PreparedCapturedGraph;
     name::AbstractString="julia.filter-graph-island",
+    staged_rdma=nothing,
     remote::Union{Nothing,AbstractString}=nothing,
     rate=nothing,
     connect::Bool=true,
@@ -3242,6 +3247,7 @@ function _pipewire_captured_graph_node(
             NamedTuple{keys(owner.first.output_bindings)}(graph.output_formats)),input_metadata,output_metadata),
         name,
         remote,
+        staged_rdma,
         connect,
         run_control,
         channel_units,
@@ -3283,6 +3289,7 @@ parameter; the Julia process continues to own the Node and its algorithm state.
 function PipeWireNode(
     graph::PreparedCapturedGraph;
     name::AbstractString="julia.filter-graph-island",
+    staged_rdma=nothing,
     remote::Union{Nothing,AbstractString}=nothing,
     rate=nothing,
     connect::Bool=true,
@@ -3300,6 +3307,7 @@ function PipeWireNode(
         graph;
         name,
         remote,
+        staged_rdma,
         rate,
         connect,
         run_control,
@@ -3613,6 +3621,7 @@ and arrays remain part of the prepared graph. The default exposes live ports.
 function PipeWireNode(
     graph::PreparedGraph;
     name::AbstractString="julia.filter-graph-island",
+    staged_rdma=nothing,
     remote::Union{Nothing,AbstractString}=nothing,
     rate=nothing,
     input_metadata::NamedTuple=NamedTuple(),
@@ -3662,6 +3671,7 @@ function PipeWireNode(
         ports,
         name,
         remote,
+        staged_rdma,
         connect,
         fifo_inputs,
         parameter_ports,

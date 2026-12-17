@@ -185,8 +185,8 @@ PipeWireAO.jl bindings and GPUDirect-enabled native host. Prepare named
 graph boundary formats and a device executor once. For example,
 
 ```julia
-plan = RDMAExecution((pixels=image_format,), (command=command_format,)) do input, output
-    replay_device!(graph, input.pixels, output.command)
+plan = RDMAExecution((pixels=image_format,), (command=command_format,)) do stream, input, output
+    replay_device!(graph, stream, input.pixels, output.command)
 end
 accepted = plan(pool, (pixels=image_buffer,), (command=command_buffer,);
     peer_complete=completion_observed)
@@ -197,7 +197,18 @@ device addresses under the negotiated formats, stage any state updates and
 return a Boolean publication decision. The buffers are exclusive dequeued
 `FilterBuffer` loans from the exported pool. Never wrap the addresses as CPU
 arrays. A false return suppresses publication. A completion error requires
-quarantine. Finish synchronizes the entire CUDA primary context.
+quarantine. Submit work on the borrowed CUDA stream or join it there before
+returning. Finish synchronizes that stream.
+
+For synchronous `PipeWireNode` execution, pass `staged_rdma=pool` to an
+ordinary prepared graph with fixed calibration and `parameter_ports=false`,
+or to a prepared captured graph. Prepare 2 to 64 repetitions of the ordered
+input and output capacities. Export the input slots to the producer before
+construction. The filter supplies rotating output DMA-BUFs. Require the
+peer to finish DMA before each queue or return. Close the node before the
+pool. This mode waits for device-to-host input staging and host-to-device
+output publication on the data loop, in addition to graph-internal copies.
+Use the direct executor above for a device-only path.
 
 Ordinary graph nodes keep their host callback interface. The coordinator must
 arrange peer registration, completion, metadata, deadlines and queueing.

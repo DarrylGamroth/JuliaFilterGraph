@@ -1,7 +1,8 @@
 module RDMATests
 
-using FilterGraphAlgorithms, FilterGraphPipeWire, PipeWireAO, Test, Libdl
+using FilterGraphs, FilterGraphAlgorithms, FilterGraphPipeWire, PipeWireAO, Test, Libdl
 const PW = PipeWireAO.LibPipeWire
+include(joinpath(@__DIR__, "data", "support", "native_callback.jl"))
 
 @testset "RDMA device-only handoff" begin
     # Require the CPU-only PipeWireAO test double before making any driver call.
@@ -21,7 +22,8 @@ const PW = PipeWireAO.LibPipeWire
             format = AlgorithmFormat(Float32, (2,), "test.vector/1")
             accept = Ref(false)
             calls = Ref(0)
-            plan = RDMAExecution((pixels=format,), (command=format,)) do src, dst
+            plan = RDMAExecution((pixels=format,), (command=format,)) do stream, src, dst
+                @test !iszero(stream)
                 calls[] += 1
                 @test src.pixels != dst.command
                 @test src.pixels % 4096 == 8
@@ -44,5 +46,35 @@ const PW = PipeWireAO.LibPipeWire
         dlclose(lib)
     end
     @test !isopen(pool)
+
+    graph = FilterGraphs.prepare_graph(joinpath(@__DIR__, "data", "pixel-calibration-row.conf");
+        algorithms=(PixelCalibrationRowU16F32,))
+    FilterGraphs.replace_parameters!(graph, :flat => fill(3f0, 4, 3), :background => fill(2f0, 4, 3))
+    staged = RDMAPool(fill(64, 4))
+    try
+        node = PipeWireNode(graph; rate=1000//1, parameter_ports=false, connect=false,
+            staged_rdma=staged)
+        try
+            @test_throws PipeWireError close(staged)
+            @test isopen(staged)
+            @test PipeWireAO._ndarray_filter_prepare(node.filter) == 0
+            raw = UInt16[3, 4, 5, 6, 7, 8]
+            calibrated = zeros(Float32, 6)
+            header = BufferHeader(UInt32(0), UInt32(0), Int64(1000), Int64(0), UInt64(1))
+            source = native_callback_buffer(raw; header)
+            target = native_callback_buffer(calibrated)
+            GC.@preserve raw calibrated source target begin
+                @test PipeWireAO._ndarray_filter_process(node.filter, pointer(source),
+                    UInt32(1), pointer(target), UInt32(1)) == 0
+            end
+            @test calibrated == 3f0 .* (Float32.(raw) .- 2f0)
+            @test PipeWireAO._ndarray_filter_deactivate(node.filter) == 0
+        finally
+            close(node)
+        end
+    finally
+        close(staged)
+    end
+    @test !isopen(staged)
 end
 end

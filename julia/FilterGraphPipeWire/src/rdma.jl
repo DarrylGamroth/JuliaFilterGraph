@@ -3,8 +3,8 @@
 
 Prepare an FD-only device execution from named tuples of negotiated graph
 formats. Call the result with a PipeWireAO RDMA pool and named input and output
-FilterBuffers after peer completion. The prepared callable receives device
-addresses under the same names and must return a publication decision. Bind
+FilterBuffers after peer completion. The prepared callable receives a
+borrowed CUDA stream handle followed by device addresses under the same names and must return a publication decision. Bind
 only device implementations that support these shapes, layouts and schemas.
 """
 struct RDMAExecution{I,O,F,S,A}
@@ -26,7 +26,7 @@ end
 function (plan::RDMAExecution{I,O})(pool, inputs::NamedTuple{I}, outputs::NamedTuple{O};
         peer_complete::Bool) where {I,O}
     return PipeWireAO.with_rdma_frame(pool, values(inputs), values(outputs),
-            plan.sizes, plan.alignments; peer_complete) do sources, targets
-        plan.execute(NamedTuple{I}(sources), NamedTuple{O}(targets))
+            plan.sizes, plan.alignments; peer_complete) do stream, sources, targets
+        plan.execute(stream, NamedTuple{I}(sources), NamedTuple{O}(targets))
     end
 end
