@@ -16,6 +16,7 @@ function _prepare_captured_bindings(
             graph.nodes, outputs, graph.input_routes, inputs, outputs, device,
             status.value, Int32(1), workgroups; roots,
         )
+        graph.strategy == Materialized && return nodes, outputs
         protected_inputs = map(name -> getproperty(inputs, name), keys(feedback))
         finalized = _prepare_captured_aliases(
             device, nodes, graph.input_routes, inputs, outputs, protected_inputs,

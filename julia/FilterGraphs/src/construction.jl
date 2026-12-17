@@ -176,7 +176,7 @@ function _validate_construction_boundaries(graph, boundaries)
 end
 
 """
-    prepare_graph(description::Union{NamedTuple,AbstractDict}; algorithms)
+    prepare_graph(description::Union{NamedTuple,AbstractDict}; algorithms, strategy=FilterGraphs.Auto)
 
 Prepare an ordinary CPU Graph from Julia records using the SPA-JSON field names:
 `nodes`, `links`, `inputs`, `outputs`, and optional `execution`. Each Node supplies
@@ -198,9 +198,10 @@ Processing, failure, publication, Property/Parameter updates, and accelerator
 qualification are those of the existing prepared Graph. Native construction
 itself does not establish capture support.
 """
-function prepare_graph(description::Union{NamedTuple,AbstractDict}; algorithms::Tuple)
+function prepare_graph(description::Union{NamedTuple,AbstractDict}; algorithms::Tuple,
+        strategy::ExecutionStrategy=Auto)
     boundaries = GraphSpec[]
     spec = _construction_graph(deepcopy(description), "", Base.IdSet{Any}(), 1, boundaries)
-    graph = _prepare_frame_graph(spec, algorithms)
+    graph = _prepare_frame_graph(spec, algorithms, strategy)
     return _validate_construction_boundaries(graph, boundaries)
 end

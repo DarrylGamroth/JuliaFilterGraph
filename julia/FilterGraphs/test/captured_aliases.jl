@@ -179,6 +179,7 @@ function lifetime_fixture(; fail_sync=false)
     inputs = (input = Float32[1, 2],)
     outputs = ((Float32[0, 0],), (Float32[0, 0],))
     graph = (
+        strategy = FilterGraphs.Auto,
         nodes = (LifetimeNode(), LifetimeNode()),
         input_routes = ((FilterGraphs.ExternalInput{1}(),),
                         (FilterGraphs.NodeOutput{1,1}(),)),

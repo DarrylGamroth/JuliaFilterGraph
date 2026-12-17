@@ -20,7 +20,7 @@ function window_graph(; neutral, tap=false, width=2)
         algorithms=(PixelCalibrationU16F32, ShackHartmannImageF32))
 end
 
-function residual_graph(; full=true, tap=false, partial=false)
+function residual_graph(; full=true, tap=false, partial=false, strategy=FilterGraphs.Auto)
     return mktemp() do path, io
         write(io, scc_pixel_graph_text(; full))
         flush(io)
@@ -39,7 +39,7 @@ function residual_graph(; full=true, tap=false, partial=false)
         graph["outputs"] = ["residual:selected-residuals", "residual:selected-validity",
             "residual:valid-fraction", "chop:pair-status"]
         tap && push!(graph["outputs"], "chop:difference")
-        return prepare_graph(graph; algorithms=(PixelSelectionF32, PixelValidityF32,
+        return prepare_graph(graph; strategy, algorithms=(PixelSelectionF32, PixelValidityF32,
             ChoppedImageDifferenceF32, SccPixelResidualF32))
     end
 end
@@ -68,16 +68,21 @@ function check_lazy_pixels(device=nothing)
         end
     end
     @testset "Chopped residual history, rejection and recovery" for
-            (full, tap, partial) in ((true,false,false), (false,false,false),
-                (true,true,false), (true,false,true))
-        graph = prepare(residual_graph(; full, tap, partial))
+            (full, tap, partial, strategy) in ((true, false, false, FilterGraphs.Auto),
+                (false, false, false, FilterGraphs.Auto), (true, true, false, FilterGraphs.Auto),
+                (true, false, true, FilterGraphs.Auto), (false, false, false, FilterGraphs.Materialized))
+        graph = prepare(residual_graph(; full, tap, partial, strategy))
+        fused = !tap && !partial && strategy == FilterGraphs.Auto
+        plan = FilterGraphs.execution_plan(graph)
+        @test plan.strategy == strategy
+        @test (:residual in plan.fused_nodes) == fused
         reference = FilterGraphs._select_execution_outputs(
             residual_graph(; full, tap=true, partial), keys(graph.output_formats))
         @test isnothing(reference.pixel_prefix)
         if isnothing(device)
-            @test isnothing(graph.pixel_prefix) == (tap || partial)
+            @test !isnothing(graph.pixel_prefix) == fused
         else
-            @test (nameof(typeof(graph.nodes[4].adapter)) == :FusedSccResidual) == !(tap || partial)
+            @test (nameof(typeof(graph.nodes[4].adapter)) == :FusedSccResidual) == fused
         end
         actual, expected = scc_pixel_buffers(graph), scc_pixel_buffers(reference)
         for (sequence, level) in ((1, 9f0), (2, 3f0), (2, 0f0), (3, NaN32), (4, 2f0),

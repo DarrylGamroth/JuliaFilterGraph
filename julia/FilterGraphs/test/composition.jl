@@ -104,12 +104,21 @@ end
         c = FG.prepare_composition(path; algorithms=FGA.algorithms(), outputs=(:command,))
         outputs = allocate_outputs(c)
         branch = first(c.branches)
+        stored = FG.prepare_composition(path; algorithms=FGA.algorithms(),
+            outputs=(:command,), strategy=FG.Materialized)
+        @test length(FG.execution_plan(c).fused_nodes) == 2
+        @test FG.execution_plan(stored) == (strategy=FG.Materialized, fused_nodes=())
+        packed = first(stored.branches)
+        @test !Base.mightalias(only(first(packed.stage.outputs)), packed.camera_buffer)
         scratch = branch.camera_buffer
         @test Base.mightalias(only(first(branch.stage.outputs)), scratch)
         image = Float32[NaN 1; 3 NaN]
         # A dense arrival leaves the staging area free for a column-major gather.
         @test FG.process!(outputs, c, (; var"a-image"=image)).command
         @test only(outputs.command) == 0.25f0
+        reference = allocate_outputs(stored)
+        @test FG.process!(reference, stored, (; var"a-image"=image)).command
+        @test isequal(outputs, reference)
         @test scratch[1:2] == [1, 3]
         # An arbitrary view is staged. Packing over it would destroy the image.
         FG.reset!(c)

@@ -29,6 +29,17 @@ In-memory applications may pass the graph dictionary to
 `prepare_graph(document; algorithms)`. The dictionary uses the same Node,
 Link and external Port fields as the parsed configuration file.
 
+Choose the storage strategy at preparation. `FilterGraphs.Auto` is the
+default and permits fusion and storage reuse for private intermediates.
+For an ordinary buffered reference on the same graph use
+`prepare_graph(document; algorithms, strategy=FilterGraphs.Materialized)`.
+The same keyword works with `prepare_composition`. Device capture inherits
+the choice, including when host pixel selection was requested. Both paths
+use the same numerical settings, public ports, rejection rules and feedback.
+Inspect `FilterGraphs.execution_plan(owner)` outside the frame loop for
+the strategy and the names selected by the primary fusion pass. Optional
+host input replays and buffer aliases are separate from that list.
+
 For a native captured graph with a device-resident consumer, call
 `process_device!(consume, captured, inputs[, input_metadata])`. After
 completion, a successful frame gives the consumer read-only access to the

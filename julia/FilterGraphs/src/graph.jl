@@ -89,7 +89,11 @@ struct PreparedGraph{N,NF,B,A,M,I,IR,PR,OR,IF,PF,OF,OC,PM,DM,RT,RS,PP}
     result_types::RT
     rejection::RS
     pixel_prefix::PP
+    strategy::ExecutionStrategy
 end
+
+execution_plan(graph::PreparedGraph) = (strategy=graph.strategy,
+    fused_nodes=_fused_nodes(graph.nodes, graph.pixel_prefix))
 
 include("pixel_prefix.jl")
 
@@ -101,7 +105,8 @@ include("pixel_prefix.jl")
         graph.node_output_metadata, graph.node_inflight, graph.input_routes,
         graph.parameter_routes, graph.output_routes, graph.input_formats,
         graph.parameter_formats, graph.output_formats, graph.output_conditional,
-        graph.published_metadata, graph.default_input_metadata, graph.result_types,
+        graph.published_metadata, graph.default_input_metadata, graph.result_types;
+        strategy=graph.strategy,
     )
 end
 
@@ -116,7 +121,8 @@ function _select_execution_outputs(graph::PreparedGraph, names::Tuple)
         graph.input_routes, graph.parameter_routes, values(NamedTuple{names}(routes)),
         graph.input_formats, graph.parameter_formats, formats, NamedTuple{names}(graph.output_conditional),
         NamedTuple{names}(graph.published_metadata), graph.default_input_metadata,
-        _graph_result_types(formats, graph.node_failure_types), graph.rejection, graph.pixel_prefix)
+        _graph_result_types(formats, graph.node_failure_types), graph.rejection, graph.pixel_prefix,
+        graph.strategy)
 end
 
 @inline _metadata_source_input(::PreparedGraph, ::ExternalInput{Index}) where {Index} = Index
@@ -733,26 +739,27 @@ function _default_input_metadata(formats::NamedTuple)
 end
 
 """
-    prepare_graph(path; algorithms)
+    prepare_graph(path; algorithms, strategy=FilterGraphs.Auto)
 
 Read a PipeWire filter-graph SPA-JSON file. Resolve its Node labels
 against the explicit Algorithm declaration tuple, validate and prepare the
 fixed DAG, allocate Graph-owned buffers, and precompile the dense checked call
 shape. No registry or configuration lookup remains in repeated processing.
 """
-prepare_graph(path::AbstractString; algorithms::Tuple) =
-    _prepare_frame_graph(_load_graph(path), algorithms)
+prepare_graph(path::AbstractString; algorithms::Tuple, strategy::ExecutionStrategy=Auto) =
+    _prepare_frame_graph(_load_graph(path), algorithms, strategy)
 
-function _prepare_frame_graph(spec::GraphSpec, algorithms)
+function _prepare_frame_graph(spec::GraphSpec, algorithms, strategy::ExecutionStrategy=Auto)
     iszero(spec.cpu_execution.row_workers) || throw(
         GraphConfigurationError(
             "filter.graph execution cpu row_workers requires prepare_cpu_progressive_graph",
         ),
     )
-    return _prepare_graph(spec; algorithms)
+    return _prepare_graph(spec; algorithms, strategy)
 end
 
-function _prepare_graph(spec::GraphSpec; algorithms::Tuple, buffers=_node_output_buffers)
+function _prepare_graph(spec::GraphSpec; algorithms::Tuple, buffers=_node_output_buffers,
+        strategy::ExecutionStrategy=Auto)
     _validate_algorithms(algorithms)
     node_indices = _node_indices(spec)
     order = _topological_order(spec, node_indices)
@@ -794,7 +801,8 @@ function _prepare_graph(spec::GraphSpec; algorithms::Tuple, buffers=_node_output
         output_conditional,
         _external_output_metadata(output_formats),
         _default_input_metadata(input_formats),
-        _graph_result_types(output_formats, node_failure_types),
+        _graph_result_types(output_formats, node_failure_types);
+        strategy,
     )
 
     input_type = _external_buffer_type(input_formats)

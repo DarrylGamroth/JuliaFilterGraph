@@ -18,7 +18,7 @@ Base.size(image::DetectorRows) = reverse(size(image.storage))
 Base.getindex(image::DetectorRows, i::Int, j::Int) = image.storage[j, i]
 FilterGraphAlgorithms.row_major_pixels(image::DetectorRows) = vec(image.storage)
 
-function centroid_graph(; tap)
+function centroid_graph(; tap, strategy=FilterGraphs.Auto)
     selection = (; image_size=(2, 3), mask=[true, true, false, true, true, false],
         input_schema="test.image/1", output_schema=CENTER_OF_GRAVITY_PIXELS_V1)
     measurement = (; pixel_count=4,
@@ -29,12 +29,17 @@ function centroid_graph(; tap)
         (name="select", label="pixel-selection-f32", config=selection),
         (name="cog", label="center-of-gravity-f32", config=measurement)],
         links=["select:selected-pixels" => "cog:pixels"], inputs=["select:image"],
-        outputs=outputs); algorithms=(PixelSelectionF32, CenterOfGravityF32))
+        outputs=outputs); strategy, algorithms=(PixelSelectionF32, CenterOfGravityF32))
 end
 
 @testset "Private centroid respects detector order, edits and output taps" begin
     graph = centroid_graph(; tap=false)
     tapped = centroid_graph(; tap=true)
+    stored = centroid_graph(; tap=false, strategy=FilterGraphs.Materialized)
+    @test FilterGraphs.execution_plan(graph).fused_nodes == (:select, :cog)
+    @test isempty(FilterGraphs.execution_plan(tapped).fused_nodes)
+    @test FilterGraphs.execution_plan(stored) == (strategy=FilterGraphs.Materialized, fused_nodes=())
+    packed = scc_pixel_buffers(stored)
     actual, reference = scc_pixel_buffers(graph), scc_pixel_buffers(tapped)
     image = DetectorRows(Float32[0 2; 1 1; NaN NaN])
     metadata = (image=SampleMetadata(1),)
@@ -43,11 +48,14 @@ end
     @test frame_allocations(actual, graph, (; image), metadata) == 0
     @test actual.var"centroid-offset" == [0.5f0, 0.75f0]
     for column in (2, 3, 1)
-        for g in (graph, tapped)
+        for g in (graph, tapped, stored)
             g.nodes[1].prepared.plan.selected_columns[2] = column
         end
         process!(actual, graph, (; image), metadata)
         process!(reference, tapped, (; image), metadata)
+        process!(packed, stored, (; image), metadata)
+        @test isequal(actual, packed)
+        @test isequal(only(stored.node_outputs[1]), reference.var"selected-pixels")
         @test isequal(actual, NamedTuple{keys(actual)}(reference))
         @test isequal(reference.var"selected-pixels"[2], image[1, column])
         @test only(actual.validity) == (column != 3)

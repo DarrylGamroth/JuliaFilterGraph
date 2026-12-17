@@ -84,14 +84,15 @@ function PreparedGraph(
     nodes, failure_types, outputs, available, metadata, inflight, routes,
     parameters, output_routes, inputs, parameter_formats, output_formats,
     conditional, published, default_metadata, results,
-    rejection=_rejection_state(results, inputs),
+    rejection=_rejection_state(results, inputs); strategy::ExecutionStrategy=Auto,
 )
     return PreparedGraph(
         nodes, failure_types, outputs, available, metadata, inflight, routes,
         parameters, output_routes, inputs, parameter_formats, output_formats,
         conditional, published, default_metadata, results,
         rejection,
-        _pixel_prefix(nodes, routes, output_routes),
+        strategy == Auto ? _pixel_prefix(nodes, routes, output_routes) : nothing,
+        strategy,
     )
 end
 
