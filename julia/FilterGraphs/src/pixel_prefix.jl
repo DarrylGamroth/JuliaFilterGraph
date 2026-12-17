@@ -12,6 +12,7 @@ function _pixel_prefix(nodes, routes, outputs)
             isdefined(FilterGraphAlgorithms, :_measure_calibrated_windows!)
         return Val(:windows)
     end
+    _private_centroid(nodes, routes, outputs, (1, 2)) && return Val(:centroid)
     length(nodes) >= 4 || return nothing
     valid = NodeOutput{2,1}()
     ports = (NodeOutput{3,1}(), NodeOutput{3,2}(), NodeOutput{3,3}())
@@ -29,6 +30,18 @@ function _pixel_prefix(nodes, routes, outputs)
     return nothing
 end
 
+# A composition branch uses global node indices. Check all routes, including
+# consumers outside the branch and external taps, before bypassing a port.
+function _private_centroid(nodes, routes, outputs, indices)
+    a, b = indices[1], indices[2]
+    port = NodeOutput{a,1}()
+    return nodes[a] isa PreparedNode{FilterGraphAlgorithms.PixelSelectionF32} &&
+        nodes[b] isa PreparedNode{FilterGraphAlgorithms.CenterOfGravityF32} &&
+        isdefined(FilterGraphAlgorithms, :_selected_centroid!) &&
+        routes[b] === (port,) && !(port in outputs) &&
+        all(i -> i == b || !(port in routes[i]), eachindex(routes))
+end
+
 _skip_pixels!(args...) = nothing
 _pixel_processes(::Nothing, graph, segment, inputs) = nothing
 
@@ -36,6 +49,21 @@ _pixel_processes(::Nothing, graph, segment, inputs) = nothing
     segment.nodes === graph.nodes && segment.outputs === graph.node_outputs || return nothing
     image = only(_route_inputs(first(graph.input_routes), inputs, graph.node_outputs))
     return _pixel_processes(prefix, graph.nodes, graph.node_outputs, image)
+end
+
+@inline function _pixel_processes(::Val{:centroid}, nodes::Tuple, outputs::Tuple,
+        image, staged=false)
+    if !staged && (isnothing(FilterGraphAlgorithms.row_major_pixels(image)) ||
+            Base.mightalias(only(first(outputs)), image))
+        return nothing
+    end
+    function measure!(offset, flux, valid, prepared, _, _metadata)
+        return FilterGraphAlgorithms._selected_centroid!(
+            offset, flux, valid, prepared.plan, first(nodes).prepared.plan, image,
+        )
+    end
+    rest = map(_ -> FilterGraphAlgorithms._process_admitted!, Base.tail(Base.tail(nodes)))
+    return (_skip_pixels!, measure!, rest...)
 end
 
 @inline function _pixel_processes(::Val{:windows}, nodes::Tuple, outputs::Tuple, raw)

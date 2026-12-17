@@ -116,7 +116,9 @@ upload a contiguous pinned camera directly before graph launch. The caller
 must keep its storage registered and unchanged until processing returns.
 Ordinary images retain the staging fallback. Set `parallel_cog=true` to enable a
 parallel reduction for large CoG windows. Validity remains guarded by ordered
-fallback. Centroids can round differently and require controller qualification.
+fallback. A change of reduction order can shift the calibrated zero and
+accumulate in feedback. Qualify the reference centroid, response matrix and
+command history for the chosen reduction before enabling it.
 """
 function FG.prepare_captured_graph(composition::FG.PreparedComposition, device::CUDA.CuDevice;
         parallel_cog::Bool=false, registered_inputs::Bool=false)

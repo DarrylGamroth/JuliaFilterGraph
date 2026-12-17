@@ -83,6 +83,14 @@ end
 end
 @inline Base.mightalias(left::Array, right::BorrowedStorageArray) = Base.mightalias(right, left)
 
+# A contiguous vector window occupies part of its parent's known byte
+# span. Check the whole parent so a loan can never overlap staging.
+const _VectorWindow = SubArray{T,1,Vector{T},Tuple{UnitRange{Int}},true} where {T}
+@inline Base.mightalias(left::BorrowedStorageArray, right::_VectorWindow) =
+    !isempty(right) && Base.mightalias(left, parent(right))
+@inline Base.mightalias(left::_VectorWindow, right::BorrowedStorageArray) =
+    Base.mightalias(right, left)
+
 # An arbitrary array need not expose host pointers or contiguous storage. In
 # that case retain the conservative answer instead of assuming disjointness.
 @inline Base.mightalias(left::BorrowedStorageArray, right::AbstractArray) =

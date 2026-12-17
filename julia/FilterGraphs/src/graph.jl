@@ -700,7 +700,7 @@ _allocate_port_buffer(format) = zeros(format.element_type, format.shape)
     return nothing
 end
 
-function _node_output_buffers(nodes::Tuple)
+function _node_output_buffers(nodes::Tuple, routes, outputs, formats)
     return map(node -> map(_allocate_port_buffer, node.output_formats), nodes)
 end
 
@@ -752,7 +752,7 @@ function _prepare_frame_graph(spec::GraphSpec, algorithms)
     return _prepare_graph(spec; algorithms)
 end
 
-function _prepare_graph(spec::GraphSpec; algorithms::Tuple)
+function _prepare_graph(spec::GraphSpec; algorithms::Tuple, buffers=_node_output_buffers)
     _validate_algorithms(algorithms)
     node_indices = _node_indices(spec)
     order = _topological_order(spec, node_indices)
@@ -781,7 +781,7 @@ function _prepare_graph(spec::GraphSpec; algorithms::Tuple)
     graph = PreparedGraph(
         nodes,
         node_failure_types,
-        _node_output_buffers(nodes),
+        buffers(nodes, input_routes, output_routes, input_formats),
         _node_output_availability(nodes),
         _node_output_metadata(nodes),
         _node_inflight(nodes),
