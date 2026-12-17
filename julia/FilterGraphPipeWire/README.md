@@ -177,3 +177,28 @@ Choose a positive timeout measured from filter ingress and reserve a margin
 for final publication and downstream work. The receiver must independently
 check acquisition age, command identity and the maximum hold duration. An
 ingress timeout alone cannot guarantee end-to-end delivery.
+
+## Device-only RDMA execution
+
+A dedicated PipeWire coordinator can use `RDMAExecution` with the matching
+PipeWireAO.jl bindings and GPUDirect-enabled native host. Prepare named
+graph boundary formats and a device executor once. For example,
+
+```julia
+plan = RDMAExecution((pixels=image_format,), (command=command_format,)) do input, output
+    replay_device!(graph, input.pixels, output.command)
+end
+accepted = plan(pool, (pixels=image_buffer,), (command=command_buffer,);
+    peer_complete=completion_observed)
+```
+
+Here `replay_device!` is the application's device entry point. It must accept
+device addresses under the negotiated formats, stage any state updates and
+return a Boolean publication decision. The buffers are exclusive dequeued
+`FilterBuffer` loans from the exported pool. Never wrap the addresses as CPU
+arrays. A false return suppresses publication. A completion error requires
+quarantine. Finish synchronizes the entire CUDA primary context.
+
+Ordinary graph nodes keep their host callback interface. The coordinator must
+arrange peer registration, completion, metadata, deadlines and queueing.
+Run `test/rdma.jl` with the CPU test provider to check named device handoff.
