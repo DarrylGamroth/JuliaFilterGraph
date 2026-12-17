@@ -45,6 +45,11 @@ jobs:
         env:
           TEST_PACKAGE: ${{ matrix.package }}
         run: |
+          # PoCL 7.2.3 can crash in SubCFGFormation when compiling the
+          # instrumented ML-LLOWFS kernel. Keep all KA.CPU tests enabled.
+          if [[ "$TEST_PACKAGE" == FilterGraphAlgorithms ]]; then
+            export POCL_WORK_GROUP_METHOD=loops
+          fi
           # Keep the ordinary run above for uninstrumented allocation checks.
           collect_coverage() {
             julia --startup-file=no --threads=3,0 --code-coverage="@${GITHUB_WORKSPACE}/julia" \
