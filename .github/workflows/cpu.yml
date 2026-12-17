@@ -59,6 +59,44 @@ jobs:
           if [[ "$TEST_PACKAGE" == FilterGraphPipeWire ]]; then
             collect_coverage test/diagnostic_publisher_live.jl
           fi
+      - name: Check out device-loan bindings
+        if: matrix.package == 'FilterGraphPipeWire'
+        uses: actions/checkout@v7
+        with:
+          repository: DarrylGamroth/PipeWireAO.jl
+          ref: b151ea4ff746de0b77bbb604f17a93c69087b827
+          path: bindings
+          persist-credentials: false
+      - name: Check out native device-loan implementation
+        if: matrix.package == 'FilterGraphPipeWire'
+        uses: actions/checkout@v7
+        with:
+          repository: DarrylGamroth/PipeWireAO
+          ref: 4b9ab5c85f3146bdafc8f9f10915f89321582cc2
+          path: native
+          persist-credentials: false
+      - name: Exercise RDMA bindings with the native CPU driver double
+        if: matrix.package == 'FilterGraphPipeWire'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build gettext
+          python3 -m pip install --target "$RUNNER_TEMP/headers" --only-binary=:all: --no-deps --require-hashes -r /dev/stdin <<'REQUIREMENTS'
+          nvidia-cuda-runtime==13.5.76 --hash=sha256:9b23c3a1cfd00e47ab730c5f74c5ae75521feb803bf4e65b7870e8b6bbff5f13
+          nvidia-cuda-crt==13.5.79 --hash=sha256:3f0bb34086652b99925eba59087b095fd10d5f9569c25bcb73e666ba4ebebb94
+          REQUIREMENTS
+          export CFLAGS="-I$RUNNER_TEMP/headers/nvidia/cu13/include"
+          cc -D_GNU_SOURCE $CFLAGS -fPIC -c native/src/tests/rdma-test-driver.c -o "$RUNNER_TEMP/driver.o"
+          ar rcs "$RUNNER_TEMP/libcuda.a" "$RUNNER_TEMP/driver.o"
+          LDFLAGS="-L$RUNNER_TEMP" meson setup build native -Dgpudirect=true -Dauto_features=disabled -Dflatpak=disabled -Dbuildtype=release
+          meson compile -C build pipewire-ao-0.3
+          project=julia/FilterGraphPipeWire/test
+          julia --startup-file=no --project="$project" -e '
+            using Pkg
+            Pkg.develop(path="bindings")
+            Pkg.add("PipeWireAO_jll")'
+          printf '[PipeWireAO_jll]\nlibpipewire_ao_path = "%s"\n' "$PWD/build/src/pipewire/libpipewire-ao-0.3.so.0" > "$project/LocalPreferences.toml"
+          julia --startup-file=no --threads=3,0 --code-coverage="@${GITHUB_WORKSPACE}/julia" \
+            --project="$project" "$project/device_loans.jl"
       - uses: julia-actions/julia-processcoverage@v1
         with:
           directories: julia/FilterGraphAlgorithms/src,julia/FilterGraphAlgorithms/ext,julia/FilterGraphs/src,julia/FilterGraphs/ext,julia/FilterGraphPipeWire/src,julia/FilterGraphPipeWire/ext

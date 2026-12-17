@@ -40,13 +40,7 @@ prepared_control_graph() = prepare_graph(
     algorithms=algorithms(),
 )
 
-function prepare_graph_text(text; algorithms)
-    return mktemp() do path, io
-        write(io, text)
-        flush(io)
-        return prepare_graph(path; algorithms)
-    end
-end
+include("data/support/prepare_graph_text.jl")
 
 @algorithm AdapterConditionalF32 begin
     label = "adapter-conditional-f32"
