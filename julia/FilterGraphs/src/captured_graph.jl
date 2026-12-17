@@ -863,7 +863,17 @@ struct _DeviceFrame{O}
     outputs::O
 end
 
+struct _DeviceInput
+    stream::UInt64
+    address::UInt64
+end
+
 _supports_device_frame(context) = false
+_with_device_loan(f, backend) = f()
+
+# Only a successful drain of this exact stream permits release. A later
+# private-stream drain must not release an outstanding external transfer.
+_drain_device_loan!(frame, owner) = _drain_captured_storage!(frame, Ref(owner), owner)
 _captured_host_outputs(graph, frame::_DeviceFrame) = frame
 _publish_captured_outputs!(::_DeviceFrame, graph) = nothing
 

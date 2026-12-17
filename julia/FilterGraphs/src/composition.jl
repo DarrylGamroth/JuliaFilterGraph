@@ -495,8 +495,26 @@ end
     return (true,sample.present ? FilterGraphAlgorithms.sample_reference_timestamp(sample.value) : nothing)
 end
 
+function _composition_outputs!(outputs, composition, available)
+    return _copy_external_outputs!(composition.public_routes, values(outputs),
+        composition.graph.node_outputs, available)
+end
+
+function _composition_outputs!(frame::_DeviceFrame, composition, available)
+    present = map(route -> _route_available(route, available), composition.public_routes)
+    for branch in composition.branches
+        _publish_device_stage!(branch.stage.execution, frame, present)
+    end
+    _publish_device_stage!(composition.shared_stage.execution, frame, present)
+    return present
+end
+
+function _publish_device_stage! end
+
 function _process_composition_admitted!(outputs,composition::PreparedComposition,arrivals,metadata,presence=nothing)
     composition.failed && throw(InvalidStateException("composition failed and requires reset",:failed))
+    _supports_device_frame(composition.shared_stage.execution) == (outputs isa _DeviceFrame) ||
+        throw(ArgumentError("composition capture and buffer transport disagree"))
     graph = composition.graph
     _clear_available!(graph.node_output_available)
     _clear_rejection!(graph.rejection)
@@ -523,7 +541,7 @@ function _process_composition_admitted!(outputs,composition::PreparedComposition
             _composition_feedback!(composition,composition.branches,1)
         end
         _copy_external_metadata!(graph.output_routes,values(graph.published_metadata),graph.node_output_metadata,graph.node_output_available)
-        available = _copy_external_outputs!(composition.public_routes,values(outputs),graph.node_outputs,graph.node_output_available)
+        available = _composition_outputs!(outputs, composition, graph.node_output_available)
         return NamedTuple{keys(composition.output_formats)}(available)
     catch
         composition.failed = true

@@ -213,6 +213,13 @@ function _abandon_gpu_readout!(owner)
     return nothing
 end
 
+_finish_readout!(backend, outputs) = _finish_gpu_readout!(backend)
+_finish_readout!(backend, outputs::_DeviceFrame) = _finish_gpu_readout!(backend, outputs)
+_publish_readout!(backend, outputs) =
+    _copy_captured_outputs!(values(outputs), values(backend.host_outputs))
+_publish_readout!(backend, outputs::_DeviceFrame) = _publish_device_readout!(backend, outputs)
+function _publish_device_readout! end
+
 function _process_gpu_readout!(outputs, owner, inputs, metadata,
         ::GraphResultTypes{A, F})::Union{A, F} where {A, F}
     sample = _rejection_input_metadata(first(metadata))
@@ -241,7 +248,7 @@ function _process_gpu_readout!(outputs, owner, inputs, metadata,
     end
     _submit_gpu_readout!(owner.backend, first(inputs), Int(block_sample.offset) + 1)
     sample.terminal || return owner.deferred
-    status = _finish_gpu_readout!(owner.backend)
+    status = _finish_readout!(owner.backend, outputs)
     discontinuity = owner.frame.current_discontinuity
     if !iszero(status) && (status >> 8) <= 2
         FilterGraphAlgorithms._abandon_detector_readout!(owner.frame)
@@ -254,7 +261,7 @@ function _process_gpu_readout!(outputs, owner, inputs, metadata,
         _rejection_inputs!(owner.rejection, metadata)
         return failure
     end
-    _copy_captured_outputs!(values(outputs), values(owner.backend.host_outputs))
+    _publish_readout!(owner.backend, outputs)
     terminal = FilterGraphAlgorithms.SampleMetadata(sample; offset = 0, terminal = true, discontinuity)
     _publish_captured_metadata!(values(owner.published_metadata), owner.backend.metadata_sources, (terminal,))
     return owner.availability

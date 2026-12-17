@@ -2653,7 +2653,8 @@ end
 @inline _process_checked_buffers!(owner, join, inputs, outputs, facts) =
     _process_graph_buffers!(owner, join, inputs, outputs)
 
-function _process_graph_callback!(owner, filter, inputs, outputs, property_owner=owner)
+function _process_graph_callback!(owner, filter, inputs, outputs, property_owner=owner;
+        device_stream=nothing)
     owner.active || throw(
         InvalidStateException("the Julia Graph Node is inactive", :inactive),
     )
@@ -2674,7 +2675,11 @@ function _process_graph_callback!(owner, filter, inputs, outputs, property_owner
         recovery_changed = _adopt_pending_recovery!(owner)
         properties_changed = _adopt_frame_properties!(owner, property_owner) || recovery_changed
         trace_index = _trace_graph_callback_begin!(trace, inputs)
-        result = _process_checked_buffers!(owner, owner.join, inputs, outputs, facts)
+        result = if isnothing(device_stream)
+            _process_checked_buffers!(owner, owner.join, inputs, outputs, facts)
+        else
+            _process_device_buffers!(owner, owner.join, inputs, outputs, facts, device_stream)
+        end
         result isa RetainedMetadataUnavailable && return nothing
         owner.process_count += UInt64(1)
         succeeded = true
@@ -2696,7 +2701,8 @@ function _process_graph_callback!(owner, filter, inputs, outputs, property_owner
         parameters_changed =
             _parameter_adoption_count(owner) != parameter_adoption_count
         try
-            _notify_graph_properties!(owner, filter, properties_changed || parameters_changed)
+            isnothing(filter) || _notify_graph_properties!(owner, filter,
+                properties_changed || parameters_changed)
         finally
             _end_callback_metrics!(metrics, metrics_index,
                 properties_changed, parameters_changed, succeeded)
@@ -2736,6 +2742,15 @@ function (callback::GraphProcessCallback)(
     outputs::NdArrayFilterBuffers{true},
 )
     return _process_graph_callback!(callback.owner, filter, inputs, outputs)
+end
+
+function (callback::GraphProcessCallback)(stream::UInt64,
+        inputs::NdArrayFilterBuffers{false}, outputs::NdArrayFilterBuffers{true})
+    iszero(stream) && throw(ArgumentError("missing device stream"))
+    owner = callback.owner
+    return FilterGraphs._with_device_loan(_device_backend(owner)) do
+        _process_graph_callback!(owner, nothing, inputs, outputs; device_stream=stream)
+    end
 end
 
 struct GraphParameterCallback{Owner}
@@ -3072,6 +3087,7 @@ function _pipewire_graph_node(
     ports,
     name::AbstractString="julia.filter-graph-island",
     staged_rdma=nothing,
+    device_rdma=nothing,
     remote::Union{Nothing,AbstractString}=nothing,
     connect::Bool=true,
     independent_inputs::Bool=false,
@@ -3094,7 +3110,7 @@ function _pipewire_graph_node(
         parameter_callback,
         name,
         remote,
-        staged_rdma,
+        staged_rdma, device_rdma,
         connect,
         independent_inputs,
         fifo_inputs,
@@ -3117,6 +3133,7 @@ Base.@nospecializeinfer function _pipewire_owned_graph_node(
     @nospecialize(parameter_callback=nothing),
     name::AbstractString="julia.filter-graph-island",
     staged_rdma=nothing,
+    device_rdma=nothing,
     remote::Union{Nothing,AbstractString}=nothing,
     connect::Bool=true,
     independent_inputs::Bool=false,
@@ -3165,6 +3182,7 @@ Base.@nospecializeinfer function _pipewire_owned_graph_node(
         name,
         ports;
         remote,
+        device_rdma,
         (isnothing(staged_rdma) ? (;) : (; staged_rdma))...,
         on_prepare=prepare_callback,
         on_process=process_callback,
@@ -3180,17 +3198,14 @@ Base.@nospecializeinfer function _pipewire_owned_graph_node(
     # thread. Compile their specializations before publishing the node.
     precompile(PipeWireAO._ndarray_filter_prepare, (typeof(filter),))
     native_buffer = Ptr{PipeWireAO.LibPipeWire.pw_ndarray_filter_buffer}
-    precompile(PipeWireAO._ndarray_filter_process,
-               (typeof(filter), native_buffer, UInt32, native_buffer, UInt32))
+    if isnothing(device_rdma)
+        precompile(PipeWireAO._ndarray_filter_process,
+            (typeof(filter), native_buffer, UInt32, native_buffer, UInt32))
+    end
     precompile(prepare_callback, (typeof(filter),))
-    precompile(
-        process_callback,
-        (
-            typeof(filter),
-            NdArrayFilterBuffers{false},
-            NdArrayFilterBuffers{true},
-        ),
-    )
+    source_type = isnothing(device_rdma) ? typeof(filter) : UInt64
+    precompile(process_callback,
+        (source_type, NdArrayFilterBuffers{false}, NdArrayFilterBuffers{true}))
     if !isnothing(parameter_callback)
         precompile(
             PipeWireAO._ndarray_filter_update_parameter,

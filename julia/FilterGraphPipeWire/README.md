@@ -226,3 +226,41 @@ Keep registrations alive through completion and close the node before the pool.
 
 Set `FILTERGRAPH_TEST_RDMA=1` only with the CPU test provider to include
 the captured device callback test in the package suite.
+
+### Progressive and independent device inputs
+
+Use the matching PipeWireAO native device callback implementation with FIFO
+and independent-input support. Prepare the pool and graph in the same CUDA
+primary context. Export producer slots before attaching the pool. Keep the
+pool alive until the node has closed. Use column-major payloads in negotiated
+port order. External Bool inputs require validation outside this interface
+and are rejected. Keep validity production and consumption in the graph.
+
+```julia
+# Choose one owner for a pool.
+node = PipeWireNode(readout_graph; device_rdma=pool, rate=rate)
+node = PipeWireNode(prepared_reconstructor; device, device_rdma=pool, rate=rate)
+captured = prepare_captured_graph(composition, device; device_io=true)
+node = PipeWireNode(captured; device_rdma=pool, rate=rate)
+```
+
+- A GPU readout graph copies each block device-to-device before returning
+  its loan. WFS processing and reconstruction may continue on private
+  streams. Only an accepted terminal block publishes outputs. Close the
+  readout graph after the node.
+- A prepared pyramid or Shack–Hartmann row or readout reconstructor uses
+  its own eager device workspace. Configure its parameters before binding.
+  Each block runs the existing algorithm admission and completion checks.
+  Offsets count rows for row reconstructors and blocks for readout reconstructors.
+- A device composition captures camera stages and the shared stage without
+  camera host uploads or command host readback. A missing camera contributes
+  no new correction. One shared update uses the retained corrections after
+  fresh inputs arrive. Device captures require device loans for processing.
+  Regular host captures and registered host inputs use separate preparation.
+
+These paths retain internal payloads on the device. Fixed addresses require
+device copies at graph boundaries. Status, metadata, supervision and changed
+controls still involve the host. Preparation may allocate host buffers.
+A failed transfer can occur after a controller commits. Stop processing and
+discard the affected owner on a device fault. If the borrowed stream cannot
+drain, restart the process before reuse.

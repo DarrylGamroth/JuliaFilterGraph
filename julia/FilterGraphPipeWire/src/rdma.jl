@@ -89,6 +89,25 @@ struct DeviceGraphProcess{O}
     owner::O
 end
 
+function _require_device_io(backend, formats, layout)
+    FilterGraphs._supports_device_frame(backend) ||
+        throw(ArgumentError("backend lacks device port execution"))
+    layout isa Union{Nothing,ColumnMajorLayout} ||
+        throw(ArgumentError("device loans require column-major layout"))
+    any(format -> format.element_type === Bool, formats) &&
+        throw(ArgumentError("unchecked external Bool inputs are unsupported"))
+end
+
+function _device_inputs(stream, bindings, buffers)
+    length(bindings) == length(buffers) || throw(DimensionMismatch("device input count"))
+    return NamedTuple{keys(bindings)}(ntuple(length(bindings)) do i
+        binding = bindings[i]
+        address = PipeWireAO.input_available(buffers[i]) ?
+            _device_address(buffers[i], binding.bytes, _device_alignment(binding)) : UInt64(0)
+        FilterGraphs._DeviceInput(stream, address)
+    end)
+end
+
 function _device_ports(bindings::NamedTuple, buffers)
     length(bindings) == length(buffers) || throw(DimensionMismatch("device port count"))
     return NamedTuple{keys(bindings)}(ntuple(length(bindings)) do i
@@ -108,7 +127,9 @@ function (callback::DeviceGraphProcess)(stream::UInt64, inputs, outputs)
     sources = _device_ports(owner.input_bindings, inputs)
     targets = _device_ports(owner.output_bindings, outputs)
     frame = FilterGraphs._DeviceFrame(stream, targets)
-    _submit_captured_frame!(owner, inputs, outputs, sources, frame, nothing)
+    FilterGraphs._with_device_loan(owner.graph.context) do
+        _submit_captured_frame!(owner, inputs, outputs, sources, frame, nothing)
+    end
     owner.process_count += UInt64(1)
     return nothing
 end
@@ -116,8 +137,7 @@ end
 function _device_graph_node(graph, pool; name, remote, rate, connect, run_control,
         require_reset_on_rejection, published_outputs, input_metadata, output_metadata,
         reference_clock)
-    FilterGraphs._supports_device_frame(graph.context) ||
-        throw(ArgumentError("captured backend lacks device port execution"))
+    _require_device_io(graph.context, graph.input_formats, nothing)
     FilterGraphs._throw_unavailable_captured_graph(graph)
     formats = NamedTuple{published_outputs}(graph.output_formats)
     inputs = _port_bindings(graph.input_formats)

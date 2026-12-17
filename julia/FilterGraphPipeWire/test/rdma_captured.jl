@@ -47,3 +47,18 @@ end
         dlclose(lib)
     end
 end
+
+@testset "A private stream completion cannot release an undrained loan" begin
+    owner = Ref(1)
+    loan = FilterGraphs._prepare_captured_context(PipeWireTestCapturedDevice())
+    private = FilterGraphs._prepare_captured_context(PipeWireTestCapturedDevice())
+    loan.fail_synchronize = true
+    @test !FilterGraphs._drain_device_loan!(loan, owner)
+    @test FilterGraphs._drain_captured_storage!(private, owner)
+    key = lock(FilterGraphs._captured_storage_quarantine_lock) do
+        only(k for (k, v) in FilterGraphs._captured_storage_quarantine if v.roots === owner)
+    end
+    @test key !== owner
+    loan.fail_synchronize = false
+    @test FilterGraphs._drain_captured_storage!(loan, key)
+end

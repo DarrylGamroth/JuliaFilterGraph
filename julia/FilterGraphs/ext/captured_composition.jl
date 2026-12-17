@@ -49,6 +49,7 @@ struct CapturedCompositionStage{C,E,N,H,D,O,S,B,M,P,F}
     camera_metadata::M
     controls::P
     registered_inputs::Bool
+    device_io::Bool
     fused_nodes::F
 end
 
@@ -57,7 +58,7 @@ FG._fused_nodes(nodes, execution::CapturedCompositionStage) = execution.fused_no
 _prepare_shared_projection(context, nodes) = nodes
 
 function _prepare_composition_stage(context, composition, stage, input_names,
-        inputs, outputs, device, extension, prepare_node; registered_inputs=false)
+        inputs, outputs, device, extension, prepare_node; registered_inputs=false, device_io=false)
     graph = composition.graph
     status = _prepare_captured_frame_status(context)
     camera_metadata = nothing
@@ -152,17 +153,18 @@ function _prepare_composition_stage(context, composition, stage, input_names,
     destinations = map(route -> FG._route_value(route, (), graph.node_outputs), routes)
     # A registered loan changes address with each frame. Finish its upload
     # before replay instead of recording a fixed source in the executable.
+    registered_inputs |= device_io && !isempty(device_inputs)
     executable = _capture_composition_stage(context, status, nodes, camera_metadata,
         registered_inputs ? () : device_inputs, registered_inputs ? () : host_inputs,
-        copied, staging)
+        device_io ? () : copied, device_io ? () : staging)
     return CapturedCompositionStage(context, executable, nodes, host_inputs, device_inputs,
         (device=NamedTuple{names}(copied), destination=destinations), NamedTuple{names}(staging),
-        stage_outputs, camera_metadata, filter(!isnothing, controls), registered_inputs,
+        stage_outputs, camera_metadata, filter(!isnothing, controls), registered_inputs, device_io,
         FG._fused_nodes(stage.nodes, unfused_nodes, nodes))
 end
 
 function _prepare_captured_composition(composition, device, extension, prepare_node;
-        registered_inputs=false)
+        registered_inputs=false, device_io=false)
     FG._captured_composition(composition) && throw(ArgumentError("composition is already captured"))
     extension !== nothing && isdefined(extension, :_composition_settings) ||
         throw(ArgumentError("composition requires matching FilterGraphAlgorithms device adapters"))
@@ -185,13 +187,13 @@ function _prepare_captured_composition(composition, device, extension, prepare_n
         end
         branches = map(source.branches) do branch
             execution = _prepare_composition_stage(context, source, branch.stage,
-                (branch.camera,), inputs, outputs, device, extension, prepare_node; registered_inputs)
+                (branch.camera,), inputs, outputs, device, extension, prepare_node; registered_inputs, device_io)
             return merge(branch, (stage=FG.CompositionStage(graph, branch.nodes, execution),
                 camera_buffer=only(execution.input_staging),
                 feedback_buffer=getproperty(inputs, branch.feedback)))
         end
         execution = _prepare_composition_stage(context, source, source.shared_stage,
-            (), inputs, outputs, device, extension, prepare_node)
+            (), inputs, outputs, device, extension, prepare_node; device_io)
         stage = FG.CompositionStage(graph, source.shared_nodes, execution)
         for buffers in outputs, buffer in buffers
             fill!(buffer, zero(eltype(buffer)))
@@ -257,7 +259,10 @@ function _run_composition_stage!(execution, rejection, image)
             status = _replay_composition_stage!(context, execution)
             result = FG._complete_captured_nodes!(execution.nodes, status, rejection)
             result === nothing || return result
-            FG._copy_captured_outputs!(execution.outputs.destination, values(execution.output_staging))
+            if !execution.device_io
+                FG._copy_captured_outputs!(execution.outputs.destination,
+                    values(execution.output_staging))
+            end
             return nothing
         catch
             FG._drain_captured_storage!(context, execution)
