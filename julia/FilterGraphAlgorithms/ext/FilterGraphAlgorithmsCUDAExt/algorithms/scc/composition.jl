@@ -1,3 +1,6 @@
+# CUDA records the one-word count initialization as a memset node.
+_initialize_valid_count!(start!, count::CUDA.CuArray{Int32}, n) = fill!(count, n)
+
 capture_support(::Type{ChoppedImageDifferenceF32}, ::CUDA.CuDevice) = SupportsCapture()
 function prepare_capture(::CompleteTransition, device::CUDA.CuDevice,
         prepared::PreparedAlgorithm{ChoppedImageDifferenceF32}, outputs::Tuple, inputs::Tuple, status, ::Int32, workgroups=nothing)

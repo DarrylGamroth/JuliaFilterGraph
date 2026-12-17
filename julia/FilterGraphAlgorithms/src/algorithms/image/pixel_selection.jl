@@ -1,15 +1,44 @@
+# A rectangular detector window needs no per-pixel indices until someone
+# edits its coordinates. Each axis materializes independently on first write.
+mutable struct _WindowCoordinates <: AbstractVector{Int}
+    const origin::Int
+    const width::Int
+    const count::Int
+    const row::Bool
+    values::Union{Nothing,Vector{Int}}
+end
+
+Base.size(axis::_WindowCoordinates) = (axis.count,)
+Base.IndexStyle(::Type{_WindowCoordinates}) = IndexLinear()
+
+@inline function Base.getindex(axis::_WindowCoordinates, i::Int)
+    @boundscheck checkbounds(axis, i)
+    values = axis.values
+    isnothing(values) || return values[i]
+    return axis.origin + (axis.row ? div(i - 1, axis.width) : rem(i - 1, axis.width))
+end
+
+function Base.setindex!(axis::_WindowCoordinates, value, i::Int)
+    checkbounds(axis, i)
+    v = convert(Int, value)
+    isnothing(axis.values) && (axis.values = collect(axis))
+    axis.values[i] = v
+    return axis
+end
+
 """
 Prepared selection of calibrated detector pixels in logical row-major order.
 
-The Plan copies the mask and prepares row and column coordinates once. It does
-not apply saturation, finite-value, or validity policy; those belong to the
-Algorithm that produced the input image.
+The plan copies the mask. For wide rectangular windows the editable coordinate
+vectors are implicit until first written. A first edit allocates storage for that
+axis and belongs outside the processing loop. Saturation, finite-value and
+validity policy belong to the algorithm that produced the input image.
 """
 struct PixelSelectionPlan <: AbstractAlgorithmPlan
     image_size::NTuple{2,Int}
     mask::Matrix{Bool}
-    selected_rows::Vector{Int}
-    selected_columns::Vector{Int}
+    selected_rows::Union{Vector{Int},_WindowCoordinates}
+    selected_columns::Union{Vector{Int},_WindowCoordinates}
     input_schema::String
     output_schema::String
     _row_major_runs::Union{Nothing,Vector{UnitRange{Int}}}
@@ -50,6 +79,22 @@ function PixelSelectionPlan(
     selected_count = count(mask)
     selected_count > 0 ||
         throw(ArgumentError("pixel-selection mask must select pixels"))
+    # The first and last set bits bound a rectangle only if the entire
+    # interior is selected and it accounts for every selected pixel.
+    top, left = Tuple(findfirst(mask))
+    bottom, right = Tuple(findlast(mask))
+    width = right - left + 1
+    if width >= 32 && (bottom - top + 1) * width == selected_count &&
+            all(view(mask, top:bottom, left:right))
+        row_axis = _WindowCoordinates(top, width, selected_count, true, nothing)
+        column_axis = _WindowCoordinates(left, width, selected_count, false, nothing)
+        start = (top - 1) * columns + left
+        runs = width == columns ? [start:(start + selected_count - 1)] :
+            [i:(i + width - 1) for i in start:columns:((bottom - 1) * columns + left)]
+        return PixelSelectionPlan(image_size, Matrix(mask), row_axis, column_axis,
+            String(input_schema), String(output_schema), runs, selected_count)
+    end
+
     selected_rows = Vector{Int}(undef, selected_count)
     selected_columns = Vector{Int}(undef, selected_count)
     # Use indexed reads when the mask has too many short runs to copy efficiently.
@@ -102,8 +147,29 @@ end
     return a <= b ? b - a < UInt(sizeof(left)) : a - b < UInt(sizeof(right))
 end
 
-# The exported coordinate vectors can be edited. Verify their contents before
-# using the prepared runs, including when the coordinates were read via getfield.
+# An edit invalidates the implicit geometry even through getfield or a view.
+# Check the complete bounds before using a window in the unchecked gather.
+function _implicit_window(rows, cols, shape, n)
+    rows.row && !cols.row && isnothing(rows.values) && isnothing(cols.values) || return false
+    rows.count == cols.count == n && n > 0 && rows.width == cols.width > 0 || return false
+    height, remainder = divrem(n, cols.width)
+    return iszero(remainder) && 1 <= rows.origin <= shape[1] - height + 1 &&
+        1 <= cols.origin <= shape[2] - cols.width + 1
+end
+
+@inline function _detector_coordinates(rows, cols, image)
+    if rows isa _WindowCoordinates && cols isa _WindowCoordinates &&
+            _implicit_window(rows, cols, size(image), length(rows))
+        height = div(rows.count, cols.width)
+        return Iterators.product(range(cols.origin; length=cols.width),
+            range(rows.origin; length=height))
+    end
+    length(rows) == length(cols) || throw(DimensionMismatch("selection coordinate extents"))
+    return zip(cols, rows)
+end
+
+# Irregular selections retain editable vectors. Verify their contents
+# before using the prepared runs, even after edits through getfield.
 function _pixel_selection_matches_runs(
     selected_rows, selected_columns, runs, columns, pixel_count,
 )
@@ -136,13 +202,29 @@ function _can_copy_pixel_selection_runs(output::Vector{Float32}, plan, image, ru
     n = length(output)
     (size(image) == plan.image_size && n == plan._selected_count &&
      length(plan.selected_rows) == length(plan.selected_columns) == n) || return false
-    GC.@preserve output plan begin
-        (_pixel_selection_overlaps(output, plan.selected_rows) ||
-         _pixel_selection_overlaps(output, plan.selected_columns) ||
-         _pixel_selection_overlaps(output, runs)) && return false
+    GC.@preserve output runs begin
+        _pixel_selection_overlaps(output, runs) && return false
+    end
+    rows, cols = plan.selected_rows, plan.selected_columns
+    if rows isa _WindowCoordinates && cols isa _WindowCoordinates
+        _implicit_window(rows, cols, size(image), n) || return false
+        stride = size(image, 2)
+        start = (rows.origin - 1) * stride + cols.origin
+        width = cols.width == stride ? n : cols.width
+        length(runs) == div(n, width) || return false
+        for run in runs
+            first(run) == start && length(run) == width || return false
+            start += stride
+        end
+        return true
+    end
+    rows isa Vector{Int} && cols isa Vector{Int} || return false
+    GC.@preserve output rows cols begin
+        (_pixel_selection_overlaps(output, rows) ||
+         _pixel_selection_overlaps(output, cols)) && return false
     end
     return _pixel_selection_matches_runs(
-        plan.selected_rows, plan.selected_columns, runs, size(image, 2), length(image),
+        rows, cols, runs, size(image, 2), length(image),
     )
 end
 
@@ -157,9 +239,37 @@ must keep its complete payload valid for the duration of processing.
 """
 row_major_pixels(image) = nothing
 
+# Rectangles with one run per row are common detector windows. Read a
+# strip of columns at a time to reuse cache lines between successive rows
+# while keeping each selected pixel at its original detector-order offset.
+function _gather_rectangle!(output, plan, image)
+    rows, cols = plan.selected_rows, plan.selected_columns
+    rows isa _WindowCoordinates && cols isa _WindowCoordinates || return false
+    _implicit_window(rows, cols, size(image), length(output)) || return false
+    width = cols.width
+    height = div(rows.count, width)
+    row, column = rows.origin - 1, cols.origin - 1
+    @inbounds for left in 1:32:width, i in 1:height
+        @simd for j in left:min(left + 31, width)
+            output[(i - 1) * width + j] = image[row + i, column + j]
+        end
+    end
+    return true
+end
+
 @inline function _gather_pixels!(output, plan, image, storage)
-    @inbounds for selected in eachindex(plan.selected_rows)
-        output[selected] = image[plan.selected_rows[selected], plan.selected_columns[selected]]
+    if output isa Vector{Float32} && IndexStyle(image) isa IndexLinear &&
+            _gather_rectangle!(output, plan, image)
+        return nothing
+    end
+    return _gather_coordinates!(output, image, plan.selected_rows, plan.selected_columns)
+end
+
+function _gather_coordinates!(output, image, rows, columns)
+    for i in eachindex(rows, columns, output)
+        row, column = @inbounds rows[i], columns[i]
+        value = image[row, column]
+        @inbounds output[i] = value
     end
     return nothing
 end

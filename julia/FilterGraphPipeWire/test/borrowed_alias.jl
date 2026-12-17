@@ -1,3 +1,19 @@
+@testset "Camera staging preserves layout and overlapping payloads" begin
+    storage = Float32[1, 2, 3, 4, 5, 6, 7]
+    GC.@preserve storage begin
+        source = FilterGraphPipeWire.BorrowedArray(pointer(storage, 2), (2, 3), Val(false))
+        rows = FilterGraphPipeWire.RowMajorBorrowedArray{Float32,2,false}(
+            pointer(storage, 2), (2, 3), 6)
+        image = zeros(Float32, 2, 3)
+        @test copyto!(image, source) === image
+        @test image == Float32[2 4 6; 3 5 7]
+        @test copyto!(image, rows) == Float32[2 3 4; 5 6 7]
+        @test_throws BoundsError copyto!(zeros(Float32, 5), source)
+        copyto!(storage, source)
+        @test storage == Float32[2, 3, 4, 5, 6, 7, 7]
+    end
+end
+
 @testset "Borrowed array byte-span alias detection" begin
     storage = zeros(UInt32, 8)
     separate = zeros(UInt32, 8)

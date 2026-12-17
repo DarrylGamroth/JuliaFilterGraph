@@ -91,3 +91,57 @@ end
         end
     end
 end
+
+struct _ParallelPupilMean{K}
+    kernel!::K
+end
+
+(mean::_ParallelPupilMean)(args...; ndrange) = mean.kernel!(args...; ndrange)
+
+_pupil_mean_divides_by_count(::_ParallelPupilMean) = true
+
+function _prepare_pupil_mean(device::AMDGPU.HIPDevice, backend, indices, ordered::Bool, parallel::Bool)
+    parallel || return _prepare_pupil_mean(device, backend, indices, ordered)
+    _require_capture_workgroup(device, PYRAMID_PUPIL_LANES;
+        shared_memory=PYRAMID_PUPIL_LANES * sizeof(Float64))
+    return _ParallelPupilMean(_parallel_pupil_mean!(backend, PYRAMID_PUPIL_LANES))
+end
+
+@kernel function _parallel_pupil_mean!(
+        mean_output, candidate_gain, frame_status, image, indices, mean_scale,
+        input_failure, mean_failure, gain_failure, gain_buffers=nothing,
+        minimum_mean=nothing, flux_failure=Int32(0),
+)
+    lane = Int(@index(Local, Linear))
+    sums = @localmem Float64 (PYRAMID_PUPIL_LANES,)
+    @uniform frame_valid = @inbounds iszero(frame_status[1])
+    count = length(indices)
+    limit = floatmax(Float32) * mean_scale * 0.5f0
+    total = 0.0
+    rescan = false
+    index = lane
+    while frame_valid && index <= count
+        value = @inbounds image[indices[index]]
+        total += Float64(value)
+        rescan |= !(abs(value) < limit)
+        index += PYRAMID_PUPIL_LANES
+    end
+    @inbounds sums[lane] = total
+    invalid = AMDGPU.sync_workgroup_or(Int32(rescan)) != 0
+    # Preserve the exact CPU lane pairs without assuming a wavefront width.
+    for stride in (128, 64, 32, 16, 8, 4, 2, 1)
+        if lane <= stride
+            @inbounds sums[lane] += sums[lane + stride]
+        end
+        @synchronize
+    end
+    if frame_valid && lane == 1
+        failure = Int32(0)
+        if invalid
+            _, failure = _serial_pupil_sum(image, indices, input_failure, mean_failure)
+        end
+        mean = Float32(sums[1] / Float64(count))
+        _publish_pupil_mean!(mean_output, candidate_gain, frame_status,
+            mean, failure, mean_failure, gain_failure, gain_buffers, minimum_mean, flux_failure)
+    end
+end

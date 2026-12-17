@@ -98,14 +98,25 @@ end
 _preflight_input_facts!(owner,inputs)=nothing
 function _preflight_input_facts!(owner::PreparedGraphOwner,inputs)
     owner.join===nothing && owner.feedback===nothing && return nothing
-    return _preflight_input_facts!(values(owner.input_records),inputs,1)
+    facts = _checked_input_facts(values(owner.input_records), inputs, 1)
+    return owner.join isa FilterGraphs.PreparedComposition ? facts : nothing
 end
-@inline _preflight_input_facts!(::Tuple{},inputs,index)=nothing
-@inline function _preflight_input_facts!(snapshots::Tuple,inputs,index)
+
+@inline function _preflight_input_facts!(snapshots::Tuple, inputs, index)
+    _checked_input_facts(snapshots, inputs, index)
+    return nothing
+end
+
+# Reuse the decoded facts within this callback only. Keep unchecked ports
+# lazy so an optional record cannot change the order of preflight failures.
+@inline _checked_input_facts(::Tuple{}, inputs, index) = ()
+@inline function _checked_input_facts(snapshots::Tuple, inputs, index)
+    sample = FilterGraphAlgorithms._NO_SAMPLE_METADATA
     if !isempty(first(snapshots).required_facts) && PipeWireAO.input_available(inputs[index])
-        _check_input_facts!((first(snapshots),),(_buffer_metadata(inputs[index]),))
+        sample = _buffer_metadata(inputs[index])
+        _check_input_facts!((first(snapshots),), (sample,))
     end
-    return _preflight_input_facts!(Base.tail(snapshots),inputs,index+1)
+    return (sample, _checked_input_facts(Base.tail(snapshots), inputs, index + 1)...)
 end
 
 _preflight_input_facts!(owner::PreparedCapturedGraphOwner,inputs)=

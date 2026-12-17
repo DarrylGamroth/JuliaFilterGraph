@@ -39,6 +39,42 @@ selection_admitted_allocation_bytes(output, prepared, image) = @allocated(
     )
 )
 
+@testset "rectangular selection follows edits and same-size mask replacements" begin
+    image = reshape(Float32.(1:9*83), 9, 83)
+    mask = falses(size(image))
+    mask[3:8, 7:75] .= true
+    prepared = prepare_algorithm(
+        PixelSelectionF32,
+        PixelSelectionF32Configuration(
+            image_size=size(image), mask=vec(permutedims(mask)),
+            input_schema="test.detector/1", output_schema="test.selected-pixels/1",
+        ),
+    )
+    output = zeros(Float32, count(mask))
+    expected = vec(permutedims(image[3:8, 7:75]))
+    process!(output, prepared, image)
+    @test output == expected
+    @test selection_allocation_bytes(output, prepared, image) == 0
+
+    # Mutate one axis through a view while the other retains its original values.
+    view(prepared.plan.selected_rows, 33:35)[2] = 1
+    expected[34] = image[1, 40]
+    process!(output, prepared, image)
+    @test output == expected
+    @test selection_allocation_bytes(output, prepared, image) == 0
+
+    # Keep the first and last selected coordinates and the selected count,
+    # moving one interior pixel outside the rectangle.
+    irregular = copy(mask)
+    irregular[4, 8] = false
+    irregular[1, 10] = true
+    for replacement in (irregular, mask)
+        replace_parameter!(prepared, :mask, replacement)
+        process!(output, prepared, image)
+        @test output == permutedims(image)[permutedims(replacement)]
+    end
+end
+
 @testset "pixel selection preserves the FGN row-major oracle" begin
     prepared = selection_prepared()
     fixture = FIXTURE

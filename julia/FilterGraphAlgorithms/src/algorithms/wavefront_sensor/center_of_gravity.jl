@@ -306,10 +306,11 @@ insufficient-flux region is invalid instead of contributing a centroid.
         x_moment = 0.0f0
         y_moment = 0.0f0
         measured_flux = 0.0f0
+        # With thresholding disabled every pixel contributes, including
+        # non-finite samples. Keep the detector order and separate roundings.
         @inbounds for pixel in eachindex(pixels, plan.x_coordinates, plan.y_coordinates)
             value = pixels[pixel]
-            selected = !plan.pixel_threshold_enabled || value >= plan.pixel_threshold
-            if !isfinite(value) || selected
+            if !plan.pixel_threshold_enabled || !isfinite(value) || value >= plan.pixel_threshold
                 x_moment += value * plan.x_coordinates[pixel]
                 y_moment += value * plan.y_coordinates[pixel]
                 measured_flux += value

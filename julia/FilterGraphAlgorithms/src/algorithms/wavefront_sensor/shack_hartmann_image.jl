@@ -622,3 +622,28 @@ units), summed subaperture flux (input-pixel units), and validity per lenslet.
         )
     end
 end
+
+# Use the same strided reduction as a published calibration plane. Folding
+# nonuniform calibration into its SIMD loop can change the moment sum tree.
+function _measure_calibrated_windows!(slopes, flux, validity, spots, plane, raw, calibration, metadata)
+    # CPU coefficients can change between frames. Read only the window pixels.
+    return _measure_windows!(slopes, flux, validity, spots, plane,
+        _WindowPixels(raw, calibration.flat, calibration.background), metadata)
+end
+
+function _measure_windows!(slopes, flux, validity, spots, plane, image, metadata)
+    regions = spots.plan.regions
+    if regions.region_size[1] < 16
+        return _process_admitted!(slopes, flux, validity, spots, image, metadata)
+    end
+    Base.mightalias(plane, image) && throw(ArgumentError("calibrated image aliases detector storage"))
+    rows, columns = regions.region_size
+    for (r, c) in regions.origins
+        for j in (c+1):(c+columns)
+            for i in (r+1):(r+rows)
+                plane[i, j] = image[i, j]
+            end
+        end
+    end
+    return _process_admitted!(slopes, flux, validity, spots, plane, metadata)
+end

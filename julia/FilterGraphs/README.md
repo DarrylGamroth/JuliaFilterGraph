@@ -313,6 +313,38 @@ owner's base rate supplies the camera port rate. The shared command port retains
 the owner's nominal rate; command publications follow accepted input events and
 do not define a new periodic clock or alter the camera exposure clock.
 
+By default, `prepare_composition` publishes all outputs except private feedback.
+Pass `outputs=(:command,)` to expose just the port named `command`, or select
+several public ports in the order the caller needs. Select ports before
+capture. A CPU branch that starts with pixel selection and has no other
+camera consumer reads a dense Float32 image or a borrowed PipeWire image
+directly. The branch owns the packed pixels and retains no camera pointer.
+By default a captured stage uses its fixed input buffer for replay.
+With CUDA, `prepare_captured_graph(composition, device; registered_inputs=true)`
+uploads contiguous registered camera buffers directly before replay. The owner
+must keep the entire input stable and registered until the call returns.
+The transfer finishes before graph launch, so a failed graph fence cannot
+extend the camera loan. This works with rotating buffers of any declared
+shape. Non-native layouts and ordinary host arrays keep the staging fallback.
+For PipeWireAO, configure `pipewireao.cuda-input-device` on the filter to
+register its input pools. Each stage reads back its status and selected outputs. Intermediate
+corrections and delayed feedback stay on the device. CUDA captures the pinned
+camera transfers and readbacks in the stage replay. Runtime property updates
+still take effect before that stage runs.
+
+If the application explicitly calls `GC.gc()` while replacing a CUDA
+composition, follow it with `CUDA.synchronize(; blocking=true)` on the setup
+thread before connecting the new node. Otherwise the first synchronization
+in the real-time callback may release resources from the previous graph
+and compile cleanup methods. Keep collection and graph teardown outside
+the frame loop.
+
+An idle GPU can also delay the first transfer or replay. Before enabling
+a deadline-sensitive loop, check a small round trip on the selected device
+using separate buffers. This wakes the device without advancing controller
+state. Repeat the check after a long idle interval. Synchronization alone
+can drain pending work without submitting any new work.
+
 `process!(outputs, composition, arrivals, metadata)` accepts a partial NamedTuple
 of camera arrivals with matching metadata keys. A missing camera contributes
 its retained correction, initially zero. Each arrived branch executes once in

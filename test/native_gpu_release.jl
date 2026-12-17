@@ -16,7 +16,10 @@ using FilterGraphAlgorithms, FilterGraphs, FilterGraphPipeWire, PipeWireAO, Test
 import FilterGraphAlgorithms: process!, reset!
 import FilterGraphPipeWire: close_execution, prepare_service_graph
 
-include(joinpath(@__DIR__, "support", "scc_pixels.jl"))
+include(pkgdir(FilterGraphs, "test", "support", "scc_pixels.jl"))
+CAPTURE_BACKEND === :amdgpu && include(joinpath(@__DIR__, "support", "amd_parallel_pupil.jl"))
+include(pkgdir(FilterGraphs, "test", "support", "lazy_pixels.jl"))
+check_lazy_pixels(CAPTURE_BACKEND === :cuda ? CUDA.device() : AMDGPU.device())
 
 const SERVICE_FEEDBACK_GRAPH = read(joinpath(@__DIR__, "..", "julia", "FilterGraphPipeWire",
     "test", "data", "captured-controller-feedback.conf"), String)
@@ -263,6 +266,63 @@ include(joinpath(@__DIR__, "..", "julia", "FilterGraphs", "test", "composition_f
 using .CompositionFixture: composition_fixture
 
 function check_composition_closed(device)
+    @testset "command-only capture uses resident feedback" begin
+        mktempdir() do directory
+            descriptor = composition_fixture(directory; captured=true)
+            source = FilterGraphs.prepare_composition(descriptor;
+                algorithms=FilterGraphAlgorithms.algorithms(), outputs=(:command,))
+            composition = FilterGraphs.prepare_captured_graph(source, device)
+            @test all(b -> isempty(b.stage.execution.output_staging), composition.branches)
+            @test keys(composition.shared_stage.execution.output_staging) == (:command,)
+            output = (command=zeros(Float32, 1),)
+            function publish(value, sequence)
+                inputs = (; var"a-image"=Float32[value])
+                metadata = (; var"a-image"=SampleMetadata(sequence; terminal=true,
+                    acquisition_identity=SampleAcquisitionIdentity(ntuple(_ -> 0x11, 16), 1, sequence)))
+                return FilterGraphs.process!(output, composition, inputs, metadata).command
+            end
+            @test publish(0.75f0, 1)
+            @test only(output.command) == 0.5f0
+            @test !publish(0.25f0, 1)
+            @test publish(-0.375f0, 2)
+            # Subtract half the preceding 0.25 clipping residual exactly once.
+            @test only(output.command) == 0.25f0
+            @test_throws InvalidStateException publish(NaN32, 3)
+            @test only(output.command) == 0.25f0
+            @test_throws InvalidStateException publish(0.125f0, 4)
+            FilterGraphs.reset!(composition)
+            @test publish(0.125f0, 1)
+            @test only(output.command) == 0.125f0
+        end
+    end
+    if CAPTURE_BACKEND === :cuda
+        @testset "registered camera rotation, staging fallback and rejection" begin
+            mktempdir() do directory
+                path = composition_fixture(directory; captured=true)
+                source = FilterGraphs.prepare_composition(path;
+                    algorithms=FilterGraphAlgorithms.algorithms(), outputs=(:command,))
+                graph = FilterGraphs.prepare_captured_graph(source, device; registered_inputs=true)
+                scratch = first(graph.branches).camera_buffer
+                output = (command=zeros(Float32, 1),)
+                publish!(x) = FilterGraphs.process!(output, graph, (; var"a-image"=x)).command
+                a, b = Float32[0.75], Float32[-0.375]
+                CUDA.pin(a)
+                CUDA.pin(b)
+                fill!(scratch, 71f0)
+                @test publish!(a)
+                @test only(output.command) == 0.5f0
+                fill!(a, NaN32)
+                @test publish!(b)
+                @test only(output.command) == 0.25f0
+                @test only(scratch) == 71f0
+                @test_throws InvalidStateException publish!(a)
+                @test only(output.command) == 0.25f0
+                FilterGraphs.reset!(graph)
+                @test publish!(view(Float32[1, 0.125], 2:2))
+                @test only(scratch) == only(output.command) == 0.125f0
+            end
+        end
+    end
     @testset "captured composition updates its closed integrator" begin
         mktempdir() do directory
             descriptor = composition_fixture(directory; captured=true)

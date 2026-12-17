@@ -75,14 +75,20 @@ end
     selected_count,
     minimum_valid_count,
     insufficient_failure,
+    pair_status=nothing,
+    incomplete_failure=Int32(0),
 )
     index = @index(Global, Linear)
     if index == 1 && @inbounds(iszero(frame_status[1]))
-        @inbounds count = valid_count[1]
-        @inbounds valid_fraction[1] =
-            eltype(valid_fraction)(count) / eltype(valid_fraction)(selected_count)
-        if count < minimum_valid_count
-            @inbounds frame_status[1] = insufficient_failure
+        if pair_status !== nothing && @inbounds(pair_status[1] == UInt8(ChoppedImagePriming))
+            @inbounds frame_status[1] = incomplete_failure
+        else
+            @inbounds count = valid_count[1]
+            @inbounds valid_fraction[1] =
+                eltype(valid_fraction)(count) / eltype(valid_fraction)(selected_count)
+            if count < minimum_valid_count
+                @inbounds frame_status[1] = insufficient_failure
+            end
         end
     end
 end
@@ -170,7 +176,9 @@ function _prepare_capture(
         ArgumentError("SCC minimum valid-pixel count must fit Int32 for capture"),
     )
     reference_image = _capture_array(device, plan.reference_image)
-    selected_indices = _capture_array(device, Int32.(plan.selected_indices))
+    selected_indices = plan.selected_indices == eachindex(plan.reference_image) ?
+        Base.OneTo(Int32(length(plan.reference_image))) :
+        _capture_array(device, Int32.(plan.selected_indices))
     valid_count = _capture_zeros(device, Int32, 1)
     backend = KernelAbstractions.get_backend(selected_residuals)
     return SccPixelResidual(

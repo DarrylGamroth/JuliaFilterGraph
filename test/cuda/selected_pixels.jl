@@ -1,7 +1,7 @@
 using CUDA, FilterGraphAlgorithms, FilterGraphs, KernelAbstractions, Test
 import FilterGraphAlgorithms: process!, reset!
 
-include(joinpath(@__DIR__, "..", "support", "scc_pixels.jl"))
+include(pkgdir(FilterGraphs, "test", "support", "scc_pixels.jl"))
 
 function scc_pixel_graph(; full=false, downstream=false)
     return mktemp() do path, io

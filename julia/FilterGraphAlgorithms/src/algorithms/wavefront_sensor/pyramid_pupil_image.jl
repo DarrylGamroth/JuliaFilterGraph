@@ -1,3 +1,17 @@
+# A single scientific mask applies at four origins. Keep the same array
+# interface for indexed and run-based reads in both storage layouts.
+struct _PupilIndices <: AbstractMatrix{Int}
+    positions::Vector{Int}
+    origins::NTuple{PYRAMID_PUPIL_COUNT,Int}
+end
+
+Base.dataids(indices::_PupilIndices) = Base.dataids(indices.positions)
+Base.size(indices::_PupilIndices) = (length(indices.positions), length(indices.origins))
+@inline function Base.getindex(indices::_PupilIndices, selected::Int, pupil::Int)
+    @boundscheck checkbounds(indices, selected, pupil)
+    @inbounds return indices.positions[selected] + indices.origins[pupil]
+end
+
 """
     PyramidPixelImagePlan(image_size, pupil_size, pupil_origins, pupil_mask;
         ordered_sum=false, parallel_sum=false, minimum_mean_pupil_intensity=nothing)
@@ -28,8 +42,8 @@ struct PyramidPixelImagePlan <: AbstractAlgorithmPlan
         Vector{Int},
         Nothing,
     }
-    selected_indices::Matrix{Int}
-    transposed_indices::Matrix{Int}
+    selected_indices::_PupilIndices
+    transposed_indices::_PupilIndices
     transposed_run_starts::Vector{Int}
     ordered_sum::Bool
     parallel_sum::Bool
@@ -86,7 +100,7 @@ end
 
 # Each pupil has the same selected-offset pattern; only its image base changes.
 # The final sentinel makes each run's length a subtraction at execution time.
-function _pyramid_image_transposed_run_starts(indices::Matrix{Int})
+function _pyramid_image_transposed_run_starts(indices::_PupilIndices)
     selected_count = size(indices, 1)
     starts = Int[1]
     for selected in 2:selected_count
@@ -102,21 +116,23 @@ end
 # addresses the dense parent without per-selected-pixel coordinate division.
 function _pyramid_image_selected_indices(regions, normalization)
     offsets = normalization.selected_pixel_offsets
-    indices = Matrix{Int}(undef, length(offsets), PYRAMID_PUPIL_COUNT)
-    transposed_indices = similar(indices)
-    linear = LinearIndices(regions.image_size)
-    transposed_linear = LinearIndices(reverse(regions.image_size))
-    columns = regions.region_size[2]
-    for pupil in eachindex(regions.origins)
-        first_row, first_column = regions.origins[pupil]
-        for selected in eachindex(offsets)
-            row, column = divrem(offsets[selected], columns)
-            indices[selected, pupil] = linear[first_row + row + 1, first_column + column + 1]
-            transposed_indices[selected, pupil] =
-                transposed_linear[first_column + column + 1, first_row + row + 1]
-        end
+    positions = similar(offsets)
+    transposed = similar(offsets)
+    rows, columns = regions.image_size
+    for i in eachindex(offsets)
+        row, column = divrem(offsets[i], regions.region_size[2])
+        positions[i] = 1 + row + rows * column
+        transposed[i] = 1 + column + columns * row
     end
-    return indices, transposed_indices
+    origins = ntuple(PYRAMID_PUPIL_COUNT) do pupil
+        row, column = regions.origins[pupil]
+        row + rows * column
+    end
+    transposed_origins = ntuple(PYRAMID_PUPIL_COUNT) do pupil
+        row, column = regions.origins[pupil]
+        column + columns * row
+    end
+    return _PupilIndices(positions, origins), _PupilIndices(transposed, transposed_origins)
 end
 
 @inline _pyramid_image_storage(plan::PyramidPixelImagePlan, image::AbstractMatrix{Float32}) =

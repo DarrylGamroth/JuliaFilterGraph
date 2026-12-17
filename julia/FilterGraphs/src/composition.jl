@@ -1,12 +1,14 @@
-struct CompositionStage{N,O,R,A,M,I,X,E}
-    nodes::N
-    outputs::O
-    routes::R
-    available::A
-    metadata::M
-    inflight::I
-    indices::X
-    execution::E
+# Keep a stable reference when walking tuples of branches. A captured stage
+# can contain a large executable and many typed buffers. Its bindings are fixed.
+mutable struct CompositionStage{N,O,R,A,M,I,X,E}
+    const nodes::N
+    const outputs::O
+    const routes::R
+    const available::A
+    const metadata::M
+    const inflight::I
+    const indices::X
+    const execution::E
 end
 
 Base.@nospecializeinfer function _composition_select(@nospecialize(values::Tuple), indices)
@@ -112,11 +114,16 @@ function _composition_endpoint(spec, name, direction)
 end
 
 """
-    prepare_composition(path; algorithms)
-    prepare_composition(document::AbstractDict; directory, algorithms)
+    prepare_composition(path; algorithms, outputs=nothing)
+    prepare_composition(document::AbstractDict; directory, algorithms, outputs=nothing)
 
 Prepare a `filter.composition` SPA-JSON descriptor referencing ordinary graph files.
 For a parsed document, supply the descriptor's directory to resolve its paths.
+
+By default all public outputs are exposed. Pass a nonempty tuple of distinct
+public output names, e.g. `outputs=(:command,)`, to select the published ports
+in order. Selection also limits captured host readback. All stages still run
+with the same feedback, admission and rejection rules.
 
 `branches` is a nonempty bounded list of objects with `name`, `graph`, `input`,
 `correction`, `feedback`, `shared-input`, and `shared-feedback`. `shared` names
@@ -125,11 +132,13 @@ formats, closed graph boundaries, and feedback schemas are checked before use.
 Only SCC incomplete-pair rejection is recoverable; any other rejection or
 exception latches failure until global reset.
 """
-function prepare_composition(path::AbstractString; algorithms::Tuple)
-    return prepare_composition(read_graph_document(path); directory=dirname(abspath(path)), algorithms)
+function prepare_composition(path::AbstractString; algorithms::Tuple, outputs=nothing)
+    return prepare_composition(read_graph_document(path);
+        directory=dirname(abspath(path)), algorithms, outputs)
 end
 
-function prepare_composition(document::AbstractDict; directory::AbstractString, algorithms::Tuple)
+function prepare_composition(document::AbstractDict;
+        directory::AbstractString, algorithms::Tuple, outputs=nothing)
     _reject_unknown_keys(document, ("node.name", "filter.composition"), "composition document")
     descriptor = get(document, "filter.composition", nothing)
     descriptor isa AbstractDict || throw(GraphConfigurationError("filter.composition must be an object"))
@@ -224,6 +233,12 @@ function prepare_composition(document::AbstractDict; directory::AbstractString, 
     private_outputs = Symbol.(getindex.(rows, "shared-feedback"))
     length(unique(private_outputs)) == length(rows) || throw(GraphConfigurationError("feedback outputs must be distinct"))
     public_outputs = filter(name -> !(name in private_outputs), keys(graph.output_formats))
+    if outputs !== nothing
+        outputs isa Tuple{Vararg{Symbol}} && !isempty(outputs) && allunique(outputs) &&
+            all(name -> name in public_outputs, outputs) || throw(GraphConfigurationError(
+                "composition outputs must be a nonempty tuple of distinct public port names"))
+        public_outputs = outputs
+    end
     public_routes = Tuple(graph.output_routes[findfirst(==(name),keys(graph.output_formats))] for name in public_outputs)
     return PreparedComposition(graph, branches, indices(shared),
         _prepare_cpu_shared_stage(graph,indices(shared),input_storage),public_routes,
@@ -289,17 +304,17 @@ composition_observation(composition::PreparedComposition) = (
     contributors=NamedTuple{Tuple(branch.name for branch in composition.branches)}(Tuple(composition.contributors)),
     failed=composition.failed)
 
-function _composition_stage!(composition, stage::CompositionStage, metadata)
-    rejected = _composition_stage!(composition, stage, metadata, stage.execution)
+function _composition_stage!(composition, stage::CompositionStage, metadata, inputs=composition.inputs)
+    rejected = _composition_stage!(composition, stage, metadata, inputs, stage.execution)
     rejected && _rejection_inputs!(composition.graph.rejection, metadata)
     return rejected
 end
 
-function _composition_stage!(composition, stage::CompositionStage, metadata,
+function _composition_stage!(composition, stage::CompositionStage, metadata, inputs,
         processes::Union{Nothing,Tuple})
     graph = composition.graph
     result,deferred = _process_nodes!(stage.nodes,stage.outputs,stage.routes,stage.available,
-        stage.metadata,stage.inflight,composition.inputs,metadata,graph.node_outputs,
+        stage.metadata,stage.inflight,inputs,metadata,graph.node_outputs,
         graph.node_output_available,graph.node_output_metadata,false,graph.rejection,1,processes)
     if result !== nothing
         graph.rejection.node = stage.indices[graph.rejection.node]
@@ -331,6 +346,30 @@ _composition_camera(::ExternalInput{I},graph) where {I} = getfield(keys(graph.in
 _composition_arrived(arrivals,::Nothing,camera) = haskey(arrivals,camera)
 _composition_arrived(arrivals,presence::NamedTuple,camera) = getproperty(presence,camera)
 
+# CPU selection is synchronous and owns its packed output. Route a dense
+# camera image or a checked PipeWire loan through this call only. The public
+# API still stages arbitrary array implementations. A captured stage
+# chooses its transfer path in the active device context.
+_camera_pointer(image) = nothing
+_camera_pointer(image::Array) = pointer(image)
+
+# Call the stage inside each path so a tuple containing a borrowed image
+# never has to be boxed together with the owned input representation.
+@inline function _with_camera_inputs(f, inputs, branch, image, presence,
+        source::ExternalInput{I}) where {I}
+    stage = branch.stage
+    stage.execution === nothing || return f(image)
+    if (image isa Matrix{Float32} || presence !== nothing) &&
+            first(stage.nodes) isa PreparedNode{FilterGraphAlgorithms.PixelSelectionF32} &&
+            first(stage.routes) === (source,) &&
+            !Base.mightalias(only(first(stage.outputs)), image) &&
+            all(routes -> !(source in routes), Base.tail(stage.routes))
+        return f(Base.setindex(values(inputs), image, I))
+    end
+    copyto!(branch.camera_buffer, image)
+    return f(inputs)
+end
+
 _composition_branches!(composition,::Tuple{},arrivals,metadata,presence,index) = nothing
 function _composition_branches!(composition,branches::Tuple,arrivals,metadata,presence,index)
     branch = first(branches)
@@ -341,10 +380,13 @@ function _composition_branches!(composition,branches::Tuple,arrivals,metadata,pr
         current = sample.present ? sample.value : nothing
         if !(sample.present && sample.value.corrupted) && _composition_new_input(composition.last_inputs[index],current)
             composition.last_inputs[index] = current
-            copyto!(branch.camera_buffer,getproperty(arrivals,camera))
-            _store_metadata!(getproperty(composition.metadata,camera),sample)
-            admitted = map(_admitted_metadata,composition.metadata)
-            if _composition_stage!(composition,branch.stage,admitted)
+            rejected = _with_camera_inputs(composition.inputs, branch,
+                    getproperty(arrivals, camera), presence, branch.camera_source) do inputs
+                _store_metadata!(getproperty(composition.metadata, camera), sample)
+                admitted = map(_admitted_metadata, composition.metadata)
+                return _composition_stage!(composition, branch.stage, admitted, inputs)
+            end
+            if rejected
                 reason = graph.rejection.reason
                 _composition_prime(reason) || throw(InvalidStateException("composition branch rejected: $reason",:rejected))
                 branch.controller_index < graph.rejection.node &&
@@ -380,7 +422,10 @@ function _composition_feedback!(composition,branches::Tuple,index)
     graph = composition.graph
     _route_available(branch.returned_route,graph.node_output_available) ||
         throw(InvalidStateException("composition shared graph omitted feedback",:unavailable))
-    copyto!(branch.feedback_buffer,_route_value(branch.returned_route,(),graph.node_outputs))
+    # A captured branch reads the shared stage's device buffer directly.
+    if !_captured_composition(composition)
+        copyto!(branch.feedback_buffer, _route_value(branch.returned_route, (), graph.node_outputs))
+    end
     if composition.accepted[index]
         composition.contributors[index] = _metadata_value(_route_metadata_slot(branch.route,graph.node_output_metadata))
     else

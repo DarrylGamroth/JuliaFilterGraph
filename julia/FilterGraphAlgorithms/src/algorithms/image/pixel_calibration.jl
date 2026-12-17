@@ -24,6 +24,27 @@ struct PixelCalibrationPlan
     end
 end
 
+# An internal image for centroid windows. Preserve the calibrated Float32
+# port rounding even when the plane has no other readers.
+struct _WindowPixels{A,F,B} <: AbstractMatrix{Float32}
+    raw::A
+    flat::F
+    background::B
+end
+
+Base.size(p::_WindowPixels) = size(p.raw)
+Base.dataids(p::_WindowPixels) = (Base.dataids(p.raw)..., Base.dataids(p.flat)...,
+    Base.dataids(p.background)...)
+Base.dataids(p::_WindowPixels{A,Nothing,Nothing}) where {A} = Base.dataids(p.raw)
+@inline function Base.getindex(p::_WindowPixels, r::Int, c::Int)
+    @boundscheck checkbounds(p, r, c)
+    @inbounds return _calibrated_pixel(p.raw[r, c], p.flat[r, c], p.background[r, c])
+end
+@inline function Base.getindex(p::_WindowPixels{A,Nothing,Nothing}, r::Int, c::Int) where {A}
+    @boundscheck checkbounds(p, r, c)
+    @inbounds return Float32(p.raw[r, c])
+end
+
 @inline function _calibrated_pixel(
     raw::UInt16,
     flat::Float32,

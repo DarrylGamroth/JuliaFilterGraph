@@ -125,6 +125,7 @@ Base.@nospecializeinfer function _prepare_parameter_transaction(
             last(updates[index]),
         )
     end
+    _share_completion_maps!(candidate_plans, touched)
     plans = Tuple(candidate_plans)
     active_plan_type = typeof(map(node -> node.prepared.plan, graph.nodes))
     typeof(plans) === active_plan_type || error(
@@ -190,4 +191,29 @@ function replace_parameters!(
         "with the same preparation function. Switch at a serialized boundary and close " *
         "the old owner where applicable. Do not mutate the owner's retained Graph.",
     ))
+end
+
+# Plans own read-only snapshots. Compare final candidates, including untouched
+# nodes, so replacing either port later can detach without mutating a live plan.
+function _share_completion_maps!(plans, touched)
+    for (i, shape) in pairs(plans)
+        shape isa FilterGraphAlgorithms.VdmShapeOffsetPlan{Float32} || continue
+        source = shape.active_to_full
+        source isa Matrix || continue
+        for (j, physical) in pairs(plans)
+            touched[i] || touched[j] || continue
+            physical isa FilterGraphAlgorithms.VdmToPdmPlan{Float32} || continue
+            target = physical.active_to_full
+            target isa Matrix && size(target) == size(source) || continue
+            source === target && break
+            reinterpret(UInt32, source) == reinterpret(UInt32, target) || continue
+            plans[i] = FilterGraphAlgorithms.VdmShapeOffsetPlan(
+                target, shape.pdm_to_vdm, shape.shape_projection, shape.controlled_actuators,
+                shape.shape_offset, shape.active_offset,
+            )
+            touched[i] = true
+            break
+        end
+    end
+    return nothing
 end

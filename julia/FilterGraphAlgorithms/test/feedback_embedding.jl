@@ -21,6 +21,8 @@ end
         @test nameof(typeof(plan.vdm_to_controller_execution)) == :EmbeddingProjection
         # The generic projection classifier remains independent of feedback embeddings.
         @test FGA._cpu_projection_execution(matrix) isa FGA.DenseProjection
+        @test parent(plan.vdm_to_controller).rows === plan.vdm_to_controller_execution.rows
+        dense = copy(matrix)
         fill!(matrix, T(7))
         @test plan.vdm_to_controller == embedding(T, [4, 2], 5)
         output, expected = zeros(T, 5), zeros(T, 5)
@@ -31,7 +33,7 @@ end
                 for input in (T[0.2, -0.3], zeros(T, 2), fill(-zero(T), 2),
                     T[nextfloat(zero(T)), -nextfloat(zero(T))],
                     T[floatmax(T), -floatmax(T)])
-                    mul!(expected, plan.vdm_to_controller, input)
+                    mul!(expected, dense, input)
                     fill!(output, T(NaN))
                     @test FGA._process_vdm_feedback_to_controller!(output, plan, input) === nothing
                     @test reinterpret(UInt8, output) == reinterpret(UInt8, expected)
@@ -68,6 +70,19 @@ end
     aliased_output = view(reinterpret(Float32, rows), 1:3)
     @test_throws ArgumentError FGA._process_vdm_feedback_to_controller!(aliased_output, plan, Float32[1, 2])
     @test rows == original
+end
+
+@testset "controller selection retains parameter bits" begin
+    values = Float32[0 1 0; 1 0 0]
+    plan = ControllerToVdmPlan(values)
+    @test plan.controller_to_vdm.rows === plan.controller_to_vdm_execution.columns
+    @test Matrix(plan.controller_to_vdm) == values
+    for extra in (-0f0, nextfloat(0f0))
+        values[1, 3] = extra
+        dense = ControllerToVdmPlan(values)
+        @test dense.controller_to_vdm isa Matrix
+        @test dense.controller_to_vdm[1, 3] === extra
+    end
 end
 
 @testset "embedding classification is exact in either subnormal mode" begin

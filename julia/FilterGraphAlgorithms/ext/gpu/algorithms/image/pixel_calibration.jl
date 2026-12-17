@@ -32,6 +32,7 @@ struct PixelCalibration{Calibrate,O,F,B,I,S,Bounds}
     input::I
     frame_status::S
     bounds::Bounds
+    neutral::Bool
 end
 
 _capture_pixel_bounds(device, plan) = nothing
@@ -66,6 +67,9 @@ function _prepare_capture(
     _require_capture_array("captured frame status", frame_status, device)
     node_index > 0 || throw(ArgumentError("captured node index must be positive"))
 
+    # Check the current coefficients once, alongside the captured snapshot.
+    neutral = all(isone, prepared.plan.flat) &&
+        all(x -> reinterpret(UInt32, x) == 0, prepared.plan.background)
     flat = _capture_array(device, prepared.plan.flat)
     background = _capture_array(device, prepared.plan.background)
     backend = KernelAbstractions.get_backend(output)
@@ -79,7 +83,7 @@ function _prepare_capture(
         background,
         input,
         frame_status,
-        _capture_pixel_bounds(device, prepared.plan),
+        _capture_pixel_bounds(device, prepared.plan), neutral,
     )
 end
 

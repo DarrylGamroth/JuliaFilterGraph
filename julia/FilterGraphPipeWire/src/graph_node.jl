@@ -2645,6 +2645,9 @@ end
 @inline _preflight_callback_outputs!(owner::PreparedGraphOwner, inputs, outputs) =
     _preflight_output_slots!(values(owner.output_records), _callback_output_sources(owner, owner.join), inputs, outputs, 1)
 
+@inline _process_checked_buffers!(owner, join, inputs, outputs, facts) =
+    _process_graph_buffers!(owner, join, inputs, outputs)
+
 function _process_graph_callback!(owner, filter, inputs, outputs, property_owner=owner)
     owner.active || throw(
         InvalidStateException("the Julia Graph Node is inactive", :inactive),
@@ -2661,12 +2664,12 @@ function _process_graph_callback!(owner, filter, inputs, outputs, property_owner
     try
         length(inputs)==length(_public_input_bindings(owner)) && length(outputs)==length(owner.output_records) ||
             throw(DimensionMismatch("PipeWire callback buffer count differs from the declared ports"))
-        _preflight_input_facts!(owner,inputs)
+        facts = _preflight_input_facts!(owner, inputs)
         _preflight_callback_outputs!(owner, inputs, outputs)
         recovery_changed = _adopt_pending_recovery!(owner)
         properties_changed = _adopt_frame_properties!(owner, property_owner) || recovery_changed
         trace_index = _trace_graph_callback_begin!(trace, inputs)
-        result = _process_graph_buffers!(owner, owner.join, inputs, outputs)
+        result = _process_checked_buffers!(owner, owner.join, inputs, outputs, facts)
         result isa RetainedMetadataUnavailable && return nothing
         owner.process_count += UInt64(1)
         succeeded = true

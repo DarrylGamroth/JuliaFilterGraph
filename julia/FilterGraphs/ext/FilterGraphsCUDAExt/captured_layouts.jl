@@ -11,6 +11,10 @@ end
 function FilterGraphs._prepare_captured_fusion(device::CUDA.CuDevice, nodes, routes, public_routes)
     nodes = _fuse_captured_scc_pixels(nodes, routes; public_routes)
     nodes = _prepare_pupil_fusion(nodes, routes, public_routes)
+    return _fuse_mirror_projection(nodes)
+end
+
+function _fuse_mirror_projection(nodes)
     ext = Base.get_extension(FilterGraphAlgorithms, :FilterGraphAlgorithmsCUDAExt)
     isnothing(ext) && return nodes
     return map(nodes) do node
