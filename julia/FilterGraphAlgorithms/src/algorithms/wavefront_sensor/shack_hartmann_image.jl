@@ -626,10 +626,7 @@ end
 # Use the same strided reduction as a published calibration plane. Folding
 # nonuniform calibration into its SIMD loop can change the moment sum tree.
 function _measure_calibrated_windows!(slopes, flux, validity, spots, plane, raw, calibration, metadata)
-    if calibration.neutral
-        return _measure_windows!(slopes, flux, validity, spots, plane,
-            _WindowPixels(raw, nothing, nothing), metadata)
-    end
+    # CPU coefficients can change between frames. Read only the window pixels.
     return _measure_windows!(slopes, flux, validity, spots, plane,
         _WindowPixels(raw, calibration.flat, calibration.background), metadata)
 end

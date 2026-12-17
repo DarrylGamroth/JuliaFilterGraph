@@ -42,4 +42,33 @@ end
     @test !signbit(plans[1].active_to_full[1, 2])
     @test signbit(plans[2].active_to_full[1, 2])
 end
+
+@testset "Private pixel stages follow edits to prepared arrays" begin
+    graph = window_graph(; neutral=true)
+    raw = fill(UInt16(4), graph.input_formats.raw.shape)
+    outputs = scc_pixel_buffers(graph)
+    calibration = graph.nodes[1].prepared.plan
+    calibration.flat[1, 1] = 2f0
+    calibration.background[1, 1] = 1f0
+    process!(outputs, graph, (; raw))
+    @test first(outputs.flux) == 18f0
+
+    graph = residual_graph()
+    reference = FilterGraphs._select_execution_outputs(
+        residual_graph(; tap=true), keys(graph.output_formats),
+    )
+    actual, expected = scc_pixel_buffers(graph), scc_pixel_buffers(reference)
+    for (sequence, level) in enumerate((9f0, 3f0, 6f0))
+        kind = isodd(sequence) ? ChoppedImageFringed : ChoppedImageUnfringed
+        metadata = (image=scc_pixel_sample(sequence, kind),)
+        image = fill(level, 2, 5)
+        for g in (graph, reference)
+            indices = g.nodes[4].prepared.plan.selected_indices
+            indices[end] = sequence == 2 ? 1 : length(indices)
+        end
+        status = process!(expected, reference, (; image), metadata)
+        @test process!(actual, graph, (; image), metadata) == status
+        @test isequal(actual, expected)
+    end
+end
 end

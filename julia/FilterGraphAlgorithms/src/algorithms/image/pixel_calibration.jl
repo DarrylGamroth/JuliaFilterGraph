@@ -8,7 +8,6 @@ shape, and must contain only finite `Float32` values.
 struct PixelCalibrationPlan
     flat::Matrix{Float32}
     background::Matrix{Float32}
-    neutral::Bool
 
     function PixelCalibrationPlan(
         flat::AbstractMatrix{Float32},
@@ -21,8 +20,7 @@ struct PixelCalibrationPlan
         all(isfinite, flat) || throw(ArgumentError("flat calibration must be finite"))
         all(isfinite, background) ||
             throw(ArgumentError("background calibration must be finite"))
-        neutral = all(isone, flat) && all(x -> reinterpret(UInt32, x) == 0, background)
-        return new(Matrix(flat), Matrix(background), neutral)
+        return new(Matrix(flat), Matrix(background))
     end
 end
 

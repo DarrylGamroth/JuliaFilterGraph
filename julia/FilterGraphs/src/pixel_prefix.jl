@@ -48,6 +48,10 @@ end
 end
 
 @inline function _pixel_processes(count::Base.RefValue{Int}, nodes::Tuple, outputs::Tuple, image)
+    # A full mask does not imply identity after an edit to the index vector.
+    # Both paths commit to the same chopped-image workspace.
+    residual = nodes[4].prepared.plan
+    residual.selected_indices == eachindex(residual.reference_image) || return nothing
     function chop!(_, _, pair, prepared, _, _, metadata, _)
         return FilterGraphAlgorithms._chopped_residual!(outputs[4], pair, prepared.workspace,
             prepared.plan, nodes[1].prepared.plan, nodes[4].prepared.plan, image,
