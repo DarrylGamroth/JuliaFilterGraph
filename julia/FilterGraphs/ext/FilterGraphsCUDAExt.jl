@@ -62,6 +62,7 @@ mutable struct CUDACapturedContext
     previous_context::Union{Nothing,CUDA.CuContext}
     previous_stream::CUDA.CuStream
     active::Bool
+    loan_fault::Bool
 end
 
 @kernel function _clear_captured_frame_status!(status)
@@ -112,7 +113,7 @@ function _prepare_captured_context(device::CUDA.CuDevice)
             ),
             nothing,
             CUDA.stream(),
-            false,
+            false, false,
         )
     end
 end
@@ -192,6 +193,7 @@ end
 @inline function _activate_captured_context(
     context::CUDACapturedContext,
 )
+    context.loan_fault && error("incomplete device loan, discard this capture")
     context.active && error("captured CUDA context is already active")
     CUDA.CUDACore.isvalid(context.runtime_context) || throw(
         ArgumentError("the prepared CUDA context is no longer valid"),

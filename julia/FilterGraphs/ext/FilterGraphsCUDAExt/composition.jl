@@ -111,6 +111,8 @@ extensions can prepare four executables for the paired and fringed bits.
 This trades three extra captures at preparation for one fewer host transfer
 per replay. They share the same camera history and output buffers.
 
+Set `device_io=true` for PipeWire device loans. This capture omits camera and
+command host transfers and cannot be used with host arrays.
 Set `registered_inputs=true` to
 upload a contiguous pinned camera directly before graph launch. The caller
 must keep its storage registered and unchanged until processing returns.
@@ -121,9 +123,27 @@ accumulate in feedback. Qualify the reference centroid, response matrix and
 command history for the chosen reduction before enabling it.
 """
 function FG.prepare_captured_graph(composition::FG.PreparedComposition, device::CUDA.CuDevice;
-        parallel_cog::Bool=false, registered_inputs::Bool=false)
+        parallel_cog::Bool=false, registered_inputs::Bool=false, device_io::Bool=false)
     prepare_node = parallel_cog ? _prepare_composition_node : FG._prepare_captured_node
     extension = Base.get_extension(FGA, :FilterGraphAlgorithmsCUDAExt)
     return _prepare_captured_composition(composition, device, extension, prepare_node;
-        registered_inputs)
+        registered_inputs, device_io)
+end
+
+FG._supports_device_frame(stage::CapturedCompositionStage) = stage.device_io
+FG._with_device_loan(f, stage::CapturedCompositionStage) =
+    FG._with_device_loan(f, stage.context)
+
+function _upload_camera!(context::CUDACapturedContext, device::CUDA.CuArray,
+        staging, image::FG._DeviceInput)
+    _loan_copy!(context, device, image.stream, pointer(device),
+        _device_pointer(image.address), sizeof(device))
+end
+
+function FG._publish_device_stage!(stage::CapturedCompositionStage, frame, present)
+    isempty(stage.outputs.device) && return nothing
+    FG._with_captured_context(stage.context) do
+        _loan_outputs!(stage.context, stage, frame, stage.outputs.device, present)
+    end
+    return nothing
 end

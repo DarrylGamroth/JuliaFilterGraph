@@ -856,6 +856,27 @@ _transfer_captured_outputs!(context, ::Nothing, device_outputs) = nothing
     return nothing
 end
 
+# External device addresses are only admitted by a device-aware transport.
+# Preserve the ordinary preflight, rejection, metadata and fault transitions.
+struct _DeviceFrame{O}
+    stream::UInt64
+    outputs::O
+end
+
+struct _DeviceInput
+    stream::UInt64
+    address::UInt64
+end
+
+_supports_device_frame(context) = false
+_with_device_loan(f, backend) = f()
+
+# Only a successful drain of this exact stream permits release. A later
+# private-stream drain must not release an outstanding external transfer.
+_drain_device_loan!(frame, owner) = _drain_captured_storage!(frame, Ref(owner), owner)
+_captured_host_outputs(graph, frame::_DeviceFrame) = frame
+_publish_captured_outputs!(::_DeviceFrame, graph) = nothing
+
 struct _CapturedDeviceConsumer{F}
     consume::F
 end
@@ -1027,6 +1048,8 @@ the last accepted `closed` settings. A reset failure leaves the owner faulted
 and preserves the first recorded fault.
 """
 function reset!(graph::PreparedCapturedGraph)
+    isnothing(_captured_drain_failure(graph.executable)) ||
+        throw(ArgumentError("cannot reset a capture with an undrained borrowed stream"))
     graph.state === CapturedGraphRunning && throw(CapturedGraphBusy())
     graph.snapshot_available = false
     fault = graph.fault

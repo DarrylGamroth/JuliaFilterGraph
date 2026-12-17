@@ -1802,7 +1802,7 @@ function _finish_captured_frame!(
     availability::NamedTuple,
 )
     try
-        _copy_captured_staging!(
+        isnothing(output_arrays) || _copy_captured_staging!(
             values(output_arrays),
             values(owner.staged_outputs),
         )
@@ -2212,6 +2212,11 @@ function _process_graph_buffers!(
     staged_inputs = FilterGraphs._stage_callback_inputs!(
         _copy_captured_staging!, owner.graph.executable, owner.staged_inputs, input_arrays,
     )
+    return _submit_captured_frame!(owner, inputs, outputs, staged_inputs, owner.staged_outputs,
+        output_arrays)
+end
+
+function _submit_captured_frame!(owner, inputs, outputs, staged_inputs, destinations, output_arrays)
     input_metadata = _input_metadata(owner.input_bindings, inputs)
     _retain_input_metadata!(values(owner.input_records),inputs,values(input_metadata),1)
     output_metadata = FilterGraphs._captured_output_metadata_admitted(
@@ -2222,7 +2227,7 @@ function _process_graph_buffers!(
         owner.output_metadata_source_inputs,values(NamedTuple{keys(owner.output_bindings)}(output_metadata)))
     _reserve_captured_output_metadata!(values(owner.output_records), outputs, 1)
     result = FilterGraphs._process_captured_admitted!(
-        owner.staged_outputs,
+        destinations,
         owner.graph,
         staged_inputs,
         input_metadata,
@@ -2648,7 +2653,8 @@ end
 @inline _process_checked_buffers!(owner, join, inputs, outputs, facts) =
     _process_graph_buffers!(owner, join, inputs, outputs)
 
-function _process_graph_callback!(owner, filter, inputs, outputs, property_owner=owner)
+function _process_graph_callback!(owner, filter, inputs, outputs, property_owner=owner;
+        device_stream=nothing)
     owner.active || throw(
         InvalidStateException("the Julia Graph Node is inactive", :inactive),
     )
@@ -2669,7 +2675,11 @@ function _process_graph_callback!(owner, filter, inputs, outputs, property_owner
         recovery_changed = _adopt_pending_recovery!(owner)
         properties_changed = _adopt_frame_properties!(owner, property_owner) || recovery_changed
         trace_index = _trace_graph_callback_begin!(trace, inputs)
-        result = _process_checked_buffers!(owner, owner.join, inputs, outputs, facts)
+        result = if isnothing(device_stream)
+            _process_checked_buffers!(owner, owner.join, inputs, outputs, facts)
+        else
+            _process_device_buffers!(owner, owner.join, inputs, outputs, facts, device_stream)
+        end
         result isa RetainedMetadataUnavailable && return nothing
         owner.process_count += UInt64(1)
         succeeded = true
@@ -2691,7 +2701,8 @@ function _process_graph_callback!(owner, filter, inputs, outputs, property_owner
         parameters_changed =
             _parameter_adoption_count(owner) != parameter_adoption_count
         try
-            _notify_graph_properties!(owner, filter, properties_changed || parameters_changed)
+            isnothing(filter) || _notify_graph_properties!(owner, filter,
+                properties_changed || parameters_changed)
         finally
             _end_callback_metrics!(metrics, metrics_index,
                 properties_changed, parameters_changed, succeeded)
@@ -2731,6 +2742,15 @@ function (callback::GraphProcessCallback)(
     outputs::NdArrayFilterBuffers{true},
 )
     return _process_graph_callback!(callback.owner, filter, inputs, outputs)
+end
+
+function (callback::GraphProcessCallback)(stream::UInt64,
+        inputs::NdArrayFilterBuffers{false}, outputs::NdArrayFilterBuffers{true})
+    iszero(stream) && throw(ArgumentError("missing device stream"))
+    owner = callback.owner
+    return FilterGraphs._with_device_loan(_device_backend(owner)) do
+        _process_graph_callback!(owner, nothing, inputs, outputs; device_stream=stream)
+    end
 end
 
 struct GraphParameterCallback{Owner}
@@ -3066,6 +3086,8 @@ function _pipewire_graph_node(
     graph::PreparedGraph;
     ports,
     name::AbstractString="julia.filter-graph-island",
+    staged_rdma=nothing,
+    device_rdma=nothing,
     remote::Union{Nothing,AbstractString}=nothing,
     connect::Bool=true,
     independent_inputs::Bool=false,
@@ -3088,6 +3110,7 @@ function _pipewire_graph_node(
         parameter_callback,
         name,
         remote,
+        staged_rdma, device_rdma,
         connect,
         independent_inputs,
         fifo_inputs,
@@ -3109,6 +3132,8 @@ Base.@nospecializeinfer function _pipewire_owned_graph_node(
     ports,
     @nospecialize(parameter_callback=nothing),
     name::AbstractString="julia.filter-graph-island",
+    staged_rdma=nothing,
+    device_rdma=nothing,
     remote::Union{Nothing,AbstractString}=nothing,
     connect::Bool=true,
     independent_inputs::Bool=false,
@@ -3157,6 +3182,8 @@ Base.@nospecializeinfer function _pipewire_owned_graph_node(
         name,
         ports;
         remote,
+        (isnothing(device_rdma) ? (;) : (; device_rdma))...,
+        (isnothing(staged_rdma) ? (;) : (; staged_rdma))...,
         on_prepare=prepare_callback,
         on_process=process_callback,
         on_parameter=parameter_callback,
@@ -3171,17 +3198,14 @@ Base.@nospecializeinfer function _pipewire_owned_graph_node(
     # thread. Compile their specializations before publishing the node.
     precompile(PipeWireAO._ndarray_filter_prepare, (typeof(filter),))
     native_buffer = Ptr{PipeWireAO.LibPipeWire.pw_ndarray_filter_buffer}
-    precompile(PipeWireAO._ndarray_filter_process,
-               (typeof(filter), native_buffer, UInt32, native_buffer, UInt32))
+    if isnothing(device_rdma)
+        precompile(PipeWireAO._ndarray_filter_process,
+            (typeof(filter), native_buffer, UInt32, native_buffer, UInt32))
+    end
     precompile(prepare_callback, (typeof(filter),))
-    precompile(
-        process_callback,
-        (
-            typeof(filter),
-            NdArrayFilterBuffers{false},
-            NdArrayFilterBuffers{true},
-        ),
-    )
+    source_type = isnothing(device_rdma) ? typeof(filter) : UInt64
+    precompile(process_callback,
+        (source_type, NdArrayFilterBuffers{false}, NdArrayFilterBuffers{true}))
     if !isnothing(parameter_callback)
         precompile(
             PipeWireAO._ndarray_filter_update_parameter,
@@ -3227,6 +3251,7 @@ function _pipewire_captured_graph_node(
     owner::PreparedCapturedGraphSlot,
     graph::PreparedCapturedGraph;
     name::AbstractString="julia.filter-graph-island",
+    staged_rdma=nothing,
     remote::Union{Nothing,AbstractString}=nothing,
     rate=nothing,
     connect::Bool=true,
@@ -3242,6 +3267,7 @@ function _pipewire_captured_graph_node(
             NamedTuple{keys(owner.first.output_bindings)}(graph.output_formats)),input_metadata,output_metadata),
         name,
         remote,
+        staged_rdma,
         connect,
         run_control,
         channel_units,
@@ -3283,6 +3309,8 @@ parameter; the Julia process continues to own the Node and its algorithm state.
 function PipeWireNode(
     graph::PreparedCapturedGraph;
     name::AbstractString="julia.filter-graph-island",
+    staged_rdma=nothing,
+    device_rdma=nothing,
     remote::Union{Nothing,AbstractString}=nothing,
     rate=nothing,
     connect::Bool=true,
@@ -3295,11 +3323,19 @@ function PipeWireNode(
     output_metadata::NamedTuple=NamedTuple(),
     reference_clock::PipeWireAO.MetadataClock=PipeWireAO.METADATA_CLOCK_REALTIME,
 )
+    if !isnothing(device_rdma)
+        isnothing(staged_rdma) && isempty(diagnostics) && isempty(channel_units) ||
+            throw(ArgumentError("device RDMA requires exclusive device outputs"))
+        return _device_graph_node(graph, device_rdma; name, remote, rate, connect,
+            run_control, require_reset_on_rejection, published_outputs,
+            input_metadata, output_metadata, reference_clock)
+    end
     return _pipewire_captured_graph_node(
         PreparedCapturedGraphSlot(PreparedCapturedGraphOwner(graph; require_reset_on_rejection, published_outputs, diagnostics)),
         graph;
         name,
         remote,
+        staged_rdma,
         rate,
         connect,
         run_control,
@@ -3613,6 +3649,7 @@ and arrays remain part of the prepared graph. The default exposes live ports.
 function PipeWireNode(
     graph::PreparedGraph;
     name::AbstractString="julia.filter-graph-island",
+    staged_rdma=nothing,
     remote::Union{Nothing,AbstractString}=nothing,
     rate=nothing,
     input_metadata::NamedTuple=NamedTuple(),
@@ -3662,6 +3699,7 @@ function PipeWireNode(
         ports,
         name,
         remote,
+        staged_rdma,
         connect,
         fifo_inputs,
         parameter_ports,

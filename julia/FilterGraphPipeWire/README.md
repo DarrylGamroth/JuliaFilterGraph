@@ -177,3 +177,90 @@ Choose a positive timeout measured from filter ingress and reserve a margin
 for final publication and downstream work. The receiver must independently
 check acquisition age, command identity and the maximum hold duration. An
 ingress timeout alone cannot guarantee end-to-end delivery.
+
+## Device-only RDMA execution
+
+A dedicated PipeWire coordinator can use `RDMAExecution` with the matching
+PipeWireAO.jl bindings and GPUDirect-enabled native host. Prepare named
+graph boundary formats and a device executor once. For example,
+
+```julia
+plan = RDMAExecution((pixels=image_format,), (command=command_format,)) do stream, input, output
+    replay_device!(graph, stream, input.pixels, output.command)
+end
+accepted = plan(pool, (pixels=image_buffer,), (command=command_buffer,);
+    peer_complete=completion_observed)
+```
+
+Here `replay_device!` is the application's device entry point. It must accept
+device addresses under the negotiated formats, stage any state updates and
+return a Boolean publication decision. The buffers are exclusive dequeued
+`FilterBuffer` loans from the exported pool. Never wrap the addresses as CPU
+arrays. A false return suppresses publication. A completion error requires
+quarantine. Submit work on the borrowed CUDA stream or join it there before
+returning. Finish synchronizes that stream.
+
+For synchronous `PipeWireNode` execution, pass `staged_rdma=pool` to an
+ordinary prepared graph with fixed calibration and `parameter_ports=false`,
+or to a prepared captured graph. Prepare 2 to 64 repetitions of the ordered
+input and output capacities. Export the input slots to the producer before
+construction. The filter supplies rotating output DMA-BUFs. Require the
+peer to finish DMA before each queue or return. Close the node before the
+pool. This mode waits for device-to-host input staging and host-to-device
+output publication on the data loop, in addition to graph-internal copies.
+Use the direct executor above for a device-only path.
+
+Ordinary graph nodes keep their host callback interface. The coordinator must
+arrange peer registration, completion, metadata, deadlines and queueing.
+Run `test/rdma.jl` with the CPU test provider to check named device handoff.
+
+Use `PipeWireNode(captured; device_rdma=pool, rate=(1000, 1))` for synchronous
+CUDA capture replay in the pool context. Prepare with `readback=()` when
+host outputs are unnecessary. Each input is copied device-to-device to its
+fixed capture address. A four-byte status read determines rejection before
+copying each published output device-to-device. Metadata remains host-visible.
+The pool stream must finish before returning the loans. For a single-source
+custom executor, use `PipeWireNode(plan; pool, rate=(1000, 1))` with an
+`RDMAExecution` that submits directly against the borrowed addresses.
+Keep registrations alive through completion and close the node before the pool.
+
+Set `FILTERGRAPH_TEST_RDMA=1` only with the CPU test provider to include
+the captured device callback test in the package suite.
+
+### Progressive and independent device inputs
+
+Use the matching PipeWireAO native device callback implementation with FIFO
+and independent-input support. Prepare the pool and graph in the same CUDA
+primary context. Export producer slots before attaching the pool. Keep the
+pool alive until the node has closed. Use column-major payloads in negotiated
+port order. External Bool inputs require validation outside this interface
+and are rejected. Keep validity production and consumption in the graph.
+
+```julia
+# Choose one owner for a pool.
+node = PipeWireNode(readout_graph; device_rdma=pool, rate=rate)
+node = PipeWireNode(prepared_reconstructor; device, device_rdma=pool, rate=rate)
+captured = prepare_captured_graph(composition, device; device_io=true)
+node = PipeWireNode(captured; device_rdma=pool, rate=rate)
+```
+
+- A GPU readout graph copies each block device-to-device before returning
+  its loan. WFS processing and reconstruction may continue on private
+  streams. Only an accepted terminal block publishes outputs. Close the
+  readout graph after the node.
+- A prepared pyramid or Shack–Hartmann row or readout reconstructor uses
+  its own eager device workspace. Configure its parameters before binding.
+  Each block runs the existing algorithm admission and completion checks.
+  Offsets count rows for row reconstructors and blocks for readout reconstructors.
+- A device composition captures camera stages and the shared stage without
+  camera host uploads or command host readback. A missing camera contributes
+  no new correction. One shared update uses the retained corrections after
+  fresh inputs arrive. Device captures require device loans for processing.
+  Regular host captures and registered host inputs use separate preparation.
+
+These paths retain internal payloads on the device. Fixed addresses require
+device copies at graph boundaries. Status, metadata, supervision and changed
+controls still involve the host. Preparation may allocate host buffers.
+A failed transfer can occur after a controller commits. Stop processing and
+discard the affected owner on a device fault. If the borrowed stream cannot
+drain, restart the process before reuse.

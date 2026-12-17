@@ -163,16 +163,29 @@ function FilterGraphs._prepare_gpu_readout_backend(graph, device::CUDA.CuDevice,
     end
 end
 
+FilterGraphs._supports_device_frame(::CUDAReadoutGraph) = true
+FilterGraphs._with_device_loan(f, owner::CUDAReadoutGraph) =
+    FilterGraphs._with_device_loan(f, owner.context)
+
+function _stage_readout_block!(owner, block, ordinal)
+    copyto!(owner.host_blocks[ordinal], block)
+    GC.@preserve owner begin
+        CUDA.unsafe_copyto!(owner.device_pointers[ordinal], pointer(owner.host_blocks[ordinal]),
+            length(block); stream = owner.input_stream, async = true)
+    end
+end
+
+function _stage_readout_block!(owner, block::FilterGraphs._DeviceInput, ordinal)
+    dest = owner.device_blocks[ordinal]
+    _loan_copy!(owner.context, owner, block.stream, owner.device_pointers[ordinal],
+        _device_pointer(block.address), sizeof(dest))
+end
+
 function FilterGraphs._submit_gpu_readout!(owner::CUDAReadoutGraph, block, ordinal)
     try
-        copyto!(owner.host_blocks[ordinal], block)
         FilterGraphs._with_captured_context(owner.context) do
             owner.pending = true
-            GC.@preserve owner begin
-                CUDA.unsafe_copyto!(
-                    owner.device_pointers[ordinal], pointer(owner.host_blocks[ordinal]),
-                    length(block); stream = owner.input_stream, async = true)
-            end
+            _stage_readout_block!(owner, block, ordinal)
             CUDA.CUDACore.cuEventRecord(owner.input_events[ordinal], owner.input_stream)
             CUDA.wait(owner.input_events[ordinal], owner.wfs_stream)
             CUDA.launch(owner.wfs_executables[ordinal], owner.wfs_stream)
@@ -189,12 +202,26 @@ function FilterGraphs._submit_gpu_readout!(owner::CUDAReadoutGraph, block, ordin
     return nothing
 end
 
-function FilterGraphs._finish_gpu_readout!(owner::CUDAReadoutGraph)
+function FilterGraphs._publish_device_readout!(owner::CUDAReadoutGraph, frame)
+    try
+        FilterGraphs._with_captured_context(owner.context) do
+            _loan_outputs!(owner.context, owner, frame, owner.device_outputs)
+        end
+    catch
+        owner.faulted = true
+        rethrow()
+    end
+end
+
+function FilterGraphs._finish_gpu_readout!(owner::CUDAReadoutGraph, frame = nothing)
     try
         return FilterGraphs._with_captured_context(owner.context) do
             CUDA.launch(owner.suffix_executable, owner.context.stream)
             FilterGraphs._enqueue_captured_frame_status_copy!(owner.context, owner.frame_status)
-            FilterGraphs._transfer_captured_outputs!(owner.context, owner.host_outputs, owner.device_outputs)
+            if isnothing(frame)
+                FilterGraphs._transfer_captured_outputs!(owner.context, owner.host_outputs,
+                    owner.device_outputs)
+            end
             CUDA.synchronize(owner.context.stream; blocking = true)
             owner.pending = false
             owner.terminal_waits += UInt64(1)
@@ -264,4 +291,26 @@ function FilterGraphs._gpu_readout_counters(owner::CUDAReadoutGraph)
         terminal_waits = owner.terminal_waits,
         captured_suffix_nodes = length(owner.nodes)
     )
+end
+
+function FilterGraphs._device_reconstructor_storage(device::CUDA.CuDevice, prepared,
+        input, outputs)
+    context = _prepare_captured_context(device)
+    return FilterGraphs._with_captured_context(context) do
+        algorithm = FilterGraphs.FilterGraphAlgorithms.prepare_algorithm(prepared, device)
+        source = _allocate_captured_buffer(context, input)
+        buffers = FilterGraphs._captured_external_buffers(context, outputs)
+        _synchronize_captured_graph!(context)
+        return context, algorithm, source, buffers
+    end
+end
+
+function FilterGraphs._load_device_block!(context::CUDACapturedContext, owner, block)
+    _loan_copy!(context, owner, block.stream, pointer(owner.input),
+        _device_pointer(block.address), sizeof(owner.input))
+end
+
+function FilterGraphs._store_device_command!(context::CUDACapturedContext, owner, frame)
+    _synchronize_captured_graph!(context)
+    _loan_outputs!(context, owner, frame, owner.outputs)
 end

@@ -344,3 +344,121 @@ function _prepare_mirror_column(context, captured, graph, nodes, status, feedbac
     return CUDACapturedExecutable(captured.graph, captured.executable, captured.frame_status,
         captured.host_inputs, captured.feedback, selection)
 end
+
+FilterGraphs._supports_device_frame(::CUDACapturedContext) = true
+
+function FilterGraphs._with_device_loan(f, context::CUDACapturedContext)
+    # The native caller pushed the pool context. Julia task-local state can
+    # refer to another device, so check before any context-activating CUDA call
+    # and restore the native top of stack even when a replay fails.
+    driver = CUDA.CUDACore
+    current = Ref{driver.CUcontext}()
+    driver.unchecked_cuCtxGetCurrent(current) == driver.CUDA_SUCCESS ||
+        error("cannot read the native CUDA context")
+    current[] == Base.unsafe_convert(driver.CUcontext, context.runtime_context) ||
+        throw(ArgumentError("RDMA pool and capture use different CUDA contexts"))
+    try
+        return f()
+    finally
+        driver.unchecked_cuCtxSetCurrent(current[]) == driver.CUDA_SUCCESS ||
+            error("cannot restore the native CUDA context")
+    end
+end
+
+function _loan_stream(context, handle)
+    iszero(handle) && throw(ArgumentError("missing RDMA stream"))
+    driver = CUDA.CUDACore
+    stream = driver.CUstream(handle)
+    actual = Ref{driver.CUcontext}()
+    driver.cuStreamGetCtx(stream, actual)
+    actual[] == Base.unsafe_convert(driver.CUcontext, context.runtime_context) ||
+        throw(ArgumentError("RDMA pool and captured graph use different CUDA contexts"))
+    return stream
+end
+
+function _drain_loan!(context, frame, owner)
+    # A later private-stream drain must never release the borrowed stream's
+    # quarantine. An indeterminate transfer also forbids resetting this owner.
+    if !FilterGraphs._drain_device_loan!(frame, owner)
+        context.loan_fault = true
+    end
+    return nothing
+end
+
+# Join all published ports once before the next stage can overwrite them.
+function _loan_transfer!(enqueue, context, owner, handle)
+    stream = _loan_stream(context, handle)
+    GC.@preserve owner try
+        enqueue(stream)
+        CUDA.CUDACore.cuStreamSynchronize(stream)
+    catch
+        _drain_loan!(context, FilterGraphs._DeviceFrame(handle, ()), owner)
+        rethrow()
+    end
+    return nothing
+end
+
+function _loan_copy!(context, owner, handle, dest, src, bytes)
+    _loan_transfer!(context, owner, handle) do stream
+        CUDA.CUDACore.cuMemcpyDtoDAsync_v2(dest, src, bytes, stream)
+    end
+end
+
+function _loan_outputs!(context, owner, frame, buffers, present=nothing)
+    _loan_transfer!(context, owner, frame.stream) do stream
+        for (name, src) in pairs(buffers)
+            if !isnothing(present)
+                index = findfirst(==(name), keys(frame.outputs))
+                present[index] || continue
+            end
+            CUDA.CUDACore.cuMemcpyDtoDAsync_v2(_device_pointer(frame.outputs[name]),
+                pointer(src), sizeof(src), stream)
+        end
+    end
+end
+
+_device_pointer(address::UInt64) = reinterpret(CUDA.CuPtr{Cvoid}, address)
+
+# Replay the original capture with its fixed addresses. The borrowed stream
+# keeps boundary copies ordered without creating an owning CuStream wrapper.
+function FilterGraphs._execute_captured_frame!(
+        graph::FilterGraphs.PreparedCapturedGraph{<:CUDACapturedContext}, inputs,
+        frame::FilterGraphs._DeviceFrame)
+    driver = CUDA.CUDACore
+    stream = _loan_stream(graph.context, frame.stream)
+    # Camera metadata is uploaded by the normal admission path on the owner stream.
+    isnothing(graph.camera_metadata) || _synchronize_captured_graph!(graph.context)
+    captured = graph.executable
+    status = captured.frame_status
+    GC.@preserve graph begin
+        try
+            for name in keys(graph.device_inputs)
+                dest = graph.device_inputs[name]
+                driver.cuMemcpyDtoDAsync_v2(pointer(dest), reinterpret(CUDA.CuPtr{Cvoid}, inputs[name]),
+                    sizeof(dest), stream)
+            end
+            driver.cuGraphLaunch(captured.executable, stream)
+            driver.cuMemcpyDtoHAsync_v2(pointer(status.host), pointer(status.value),
+                sizeof(Int32), stream)
+            driver.cuStreamSynchronize(stream)
+            failure = FilterGraphs._complete_captured_nodes!(graph.nodes, status.host[1], graph.rejection)
+            isnothing(failure) || return failure
+            for name in keys(frame.outputs)
+                src = graph.device_outputs[name]
+                driver.cuMemcpyDtoDAsync_v2(reinterpret(CUDA.CuPtr{Cvoid}, frame.outputs[name]),
+                    pointer(src), sizeof(src), stream)
+            end
+            # Finish all reads of graph-owned outputs before releasing the owner.
+            driver.cuStreamSynchronize(stream)
+        catch
+            # The owner stream cannot drain the pool's borrowed stream.
+            _drain_loan!(graph.context, frame, graph)
+            rethrow()
+        end
+    end
+    return nothing
+end
+
+function FilterGraphs._synchronize_captured_graph!(frame::FilterGraphs._DeviceFrame)
+    CUDA.CUDACore.cuStreamSynchronize(CUDA.CUDACore.CUstream(frame.stream))
+end

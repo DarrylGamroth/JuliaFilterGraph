@@ -66,17 +66,22 @@ end
 
 function _process_checked_buffers!(owner::PreparedGraphOwner,
         composition::FilterGraphs.PreparedComposition, inputs::NdArrayFilterBuffers{false},
-        outputs::NdArrayFilterBuffers{true}, facts::Tuple)
+        outputs::NdArrayFilterBuffers{true}, facts::Tuple, stream=nothing)
     bindings = owner.feedback
     length(inputs) == length(bindings.public_input_bindings) || throw(DimensionMismatch("composition camera count"))
     length(outputs) == length(bindings.public_output_bindings) || throw(DimensionMismatch("composition output count"))
     names = keys(bindings.public_input_bindings)
     presence = NamedTuple{names}(_composition_input_presence(values(bindings.public_input_bindings),inputs,1))
     any(values(presence)) || throw(InvalidStateException("composition callback has no input arrival",:unavailable))
-    arrays = NamedTuple{names}(_composition_borrow_inputs(values(bindings.public_input_bindings),
-        values(bindings.fallback_inputs),inputs,1))
+    arrays = if isnothing(stream)
+        NamedTuple{names}(_composition_borrow_inputs(values(bindings.public_input_bindings),
+            values(bindings.fallback_inputs), inputs, 1))
+    else
+        _device_inputs(stream, bindings.public_input_bindings, inputs)
+    end
     metadata = NamedTuple{names}(_composition_metadata(facts, inputs, 1))
-    destinations = _borrow_buffers(bindings.public_output_bindings,outputs)
+    destinations = isnothing(stream) ? _borrow_buffers(bindings.public_output_bindings, outputs) :
+        FilterGraphs._DeviceFrame(stream, _device_ports(bindings.public_output_bindings, outputs))
     _adopt_pending_parameters!(owner)
     _begin_composition_recovery_frame!(owner, presence)
     sequence = composition.sequence
@@ -118,13 +123,19 @@ The callback borrows output storage until it returns.
 """
 function PipeWireNode(composition::FilterGraphs.PreparedComposition;
     name::AbstractString="julia.filter-graph-island", remote=nothing, rate=nothing, connect::Bool=true, run_control::Bool=false,
-    boundary_layout=nothing, fifo_inputs::Bool=false,
+    boundary_layout=nothing, fifo_inputs::Bool=false, device_rdma=nothing,
     parameter_ports::Bool=!FilterGraphs._captured_composition(composition), feedback=nothing,
     channel_units=NamedTuple(), property_observer=nothing,
     property_info=PipeWireAO.SPA.PropInfo[], property_getter=nothing,
     recovery=nothing, ingress::NamedTuple=NamedTuple(), frame_observer=nothing,
     input_metadata::NamedTuple=NamedTuple(),output_metadata::NamedTuple=NamedTuple(),
     reference_clock::PipeWireAO.MetadataClock=PipeWireAO.METADATA_CLOCK_REALTIME)
+    if !isnothing(device_rdma)
+        _require_device_io(composition.shared_stage.execution, composition.input_formats,
+            boundary_layout)
+    elseif FilterGraphs._supports_device_frame(composition.shared_stage.execution)
+        throw(ArgumentError("device composition requires an RDMA pool"))
+    end
     feedback === nothing || throw(ArgumentError("composition owns its private feedback"))
     if FilterGraphs._captured_composition(composition)
         parameter_ports && throw(ArgumentError("Captured composition parameters must be set before capture"))
@@ -137,7 +148,7 @@ function PipeWireNode(composition::FilterGraphs.PreparedComposition;
     owner = PreparedGraphOwner(graph, composition, boundary_layout; frame_observer)
     ports = _metadata_ports(_composition_ports(composition,rate;boundary_layout,parameter_ports),input_metadata,output_metadata)
     return _pipewire_graph_node(owner, graph; ports, name, remote, connect,
-        independent_inputs=true, fifo_inputs, parameter_ports, run_control, channel_units,
+        independent_inputs=true, fifo_inputs, device_rdma, parameter_ports, run_control, channel_units,
         property_observer, property_info, property_getter,recovery,reference_clock)
 end
 
@@ -211,4 +222,11 @@ function _prepare_cpu_graph!(owner::PreparedGraphOwner, composition::FilterGraph
         owner.active = false
     end
     return composition
+end
+
+_device_backend(owner::PreparedGraphOwner) = owner.join.shared_stage.execution
+
+function _process_device_buffers!(owner::PreparedGraphOwner,
+        composition::FilterGraphs.PreparedComposition, inputs, outputs, facts, stream)
+    return _process_checked_buffers!(owner, composition, inputs, outputs, facts, stream)
 end

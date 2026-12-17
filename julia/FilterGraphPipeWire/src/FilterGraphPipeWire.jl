@@ -535,6 +535,8 @@ include("source_channels.jl")
 include("frame_observer.jl")
 include("metadata_records.jl")
 include("graph_node.jl")
+include("rdma.jl")
+export RDMAExecution
 include("captured_worker_node.jl")
 include("scheduled_inputs.jl")
 include("gpu_readout_node.jl")

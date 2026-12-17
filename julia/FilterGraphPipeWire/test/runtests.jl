@@ -40,13 +40,7 @@ prepared_control_graph() = prepare_graph(
     algorithms=algorithms(),
 )
 
-function prepare_graph_text(text; algorithms)
-    return mktemp() do path, io
-        write(io, text)
-        flush(io)
-        return prepare_graph(path; algorithms)
-    end
-end
+include("data/support/prepare_graph_text.jl")
 
 @algorithm AdapterConditionalF32 begin
     label = "adapter-conditional-f32"
@@ -1998,6 +1992,12 @@ include("recovery_feedback.jl")
 include("composition_recovery.jl")
 include("physical_offset_reference.jl")
 include("captured_graph.jl")
+if get(ENV, "FILTERGRAPH_TEST_RDMA", "0") == "1"
+    include("rdma_captured.jl")
+    include("rdma_readout.jl")
+    include("rdma_reconstructor.jl")
+    include("rdma_composition.jl")
+end
 Sys.islinux() && include("captured_worker.jl")
 include("captured_properties.jl")
 include("diagnostic_callbacks.jl")

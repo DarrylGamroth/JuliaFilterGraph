@@ -49,3 +49,21 @@ source = "julia/FilterGraphs/test/composition_fixture.jl"
 path = "support/composition_fixture.jl"
 sha256 = "1875bc25eadc9685908105d9e21c3cd988f28d9dab556be7e7d99f75fb76998d"
 generated_header_lines = 2
+
+[[snapshot]]
+source = "examples/pyramid/readout.conf"
+path = "examples/pyramid/readout.conf"
+sha256 = "9a11dd6a43069de9089d4518c9534aac40c2176b1190b891eb942e3490ee0255"
+generated_header_lines = 2
+
+[[snapshot]]
+source = "examples/shack-hartmann/readout.conf"
+path = "examples/shack-hartmann/readout.conf"
+sha256 = "1af5b3ecfb6b2708b97acf03fb24c3fb70a9d87db70e6ca82ce444428d40e737"
+generated_header_lines = 2
+
+[[snapshot]]
+source = "julia/FilterGraphAlgorithms/test/gpu/progressive_fixtures.jl"
+path = "support/progressive_fixtures.jl"
+sha256 = "1c70d478c9c93368001f959505755e73cb7a6fefd4146a6b99a3ec665e61db6a"
+generated_header_lines = 2
