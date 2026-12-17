@@ -68,8 +68,9 @@ Run a prepared single-source device executor over borrowed device addresses.
 All outputs inherit the input metadata. Return false to retain all outputs.
 Keep the pool alive until the node closes and the peer deregisters.
 """
-function PipeWireNode(plan::RDMAExecution; pool::PipeWireAO.RDMAPool, name::AbstractString="julia.device-graph",
+function PipeWireNode(plan::RDMAExecution; pool, name::AbstractString="julia.device-graph",
         rate=nothing, remote=nothing, connect::Bool=true)
+    pool isa PipeWireAO.RDMAPool || throw(ArgumentError("device nodes require an RDMA pool"))
     length(plan.inputs) == 1 || throw(ArgumentError("device nodes require one metadata source"))
     ports = _graph_ports(plan.inputs, NamedTuple(), plan.outputs, rate)
     filter = NdArrayFilter(name, ports; remote, on_process=plan, device_rdma=pool)

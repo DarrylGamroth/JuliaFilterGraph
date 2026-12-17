@@ -3182,7 +3182,7 @@ Base.@nospecializeinfer function _pipewire_owned_graph_node(
         name,
         ports;
         remote,
-        device_rdma,
+        (isnothing(device_rdma) ? (;) : (; device_rdma))...,
         (isnothing(staged_rdma) ? (;) : (; staged_rdma))...,
         on_prepare=prepare_callback,
         on_process=process_callback,
