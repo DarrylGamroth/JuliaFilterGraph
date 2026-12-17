@@ -213,3 +213,16 @@ Use the direct executor above for a device-only path.
 Ordinary graph nodes keep their host callback interface. The coordinator must
 arrange peer registration, completion, metadata, deadlines and queueing.
 Run `test/rdma.jl` with the CPU test provider to check named device handoff.
+
+Use `PipeWireNode(captured; device_rdma=pool, rate=(1000, 1))` for synchronous
+CUDA capture replay in the pool context. Prepare with `readback=()` when
+host outputs are unnecessary. Each input is copied device-to-device to its
+fixed capture address. A four-byte status read determines rejection before
+copying each published output device-to-device. Metadata remains host-visible.
+The pool stream must finish before returning the loans. For a single-source
+custom executor, use `PipeWireNode(plan; pool, rate=(1000, 1))` with an
+`RDMAExecution` that submits directly against the borrowed addresses.
+Keep registrations alive through completion and close the node before the pool.
+
+Set `FILTERGRAPH_TEST_RDMA=1` only with the CPU test provider to include
+the captured device callback test in the package suite.

@@ -39,6 +39,47 @@ include(joinpath(@__DIR__, "data", "support", "native_callback.jl"))
             accept[] = true
             @test plan(pool, inputs, outputs; peer_complete=true)
             @test chunks[2].size == 8
+
+            # Use a real pool stream from the CPU provider to exercise the
+            # device callback and delayed copy without a hardware context.
+            direct = RDMAPool(fill(64, 4))
+            accepted = Ref(false)
+            executor = RDMAExecution((pixels=format,), (command=format,)) do stream, src, dst
+                accepted[] || return false
+                PipeWireAO.unsafe_rdma_copy!(stream, dst.command, src.pixels, 8)
+                return true
+            end
+            node = PipeWireNode(executor; pool=direct, rate=1000//1, connect=false)
+            try
+                @test_throws PipeWireError close(direct)
+                raw = Float32[-0.5, 1.25]
+                response = zeros(Float32, 2)
+                header = BufferHeader(UInt32(0), UInt32(0), Int64(1000), Int64(0), UInt64(1))
+                source = native_callback_buffer(raw; header)
+                target = native_callback_buffer(response)
+                filter = node.filter
+                GC.@preserve filter raw response source target begin
+                    for publish in (false, true)
+                        chunks[2] = PW.spa_chunk(4, 0, 4, 0)
+                        accepted[] = publish
+                        result = with_rdma_frame(pool, values(inputs), values(outputs),
+                                (8, 8), (4, 4); peer_complete=true) do stream, _, _
+                            status = PipeWireAO._device_process(
+                                Ptr{typeof(filter)}(pointer_from_objref(filter)), stream,
+                                pointer(source), UInt32(1), pointer(target), UInt32(1))
+                            @test status == 0
+                            @test all(iszero, response)
+                            return iszero(native_callback_flags(target))
+                        end
+                        @test result == publish
+                    end
+                    @test response == raw
+                    @test native_callback_header(target) == header
+                end
+            finally
+                close(node)
+                close(direct)
+            end
         end
     finally
         foreach(fd -> close(Base.fdio(fd, true)), fds)

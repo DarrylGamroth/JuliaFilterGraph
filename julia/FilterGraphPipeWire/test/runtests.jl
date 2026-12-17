@@ -1998,6 +1998,9 @@ include("recovery_feedback.jl")
 include("composition_recovery.jl")
 include("physical_offset_reference.jl")
 include("captured_graph.jl")
+if get(ENV, "FILTERGRAPH_TEST_RDMA", "0") == "1"
+    include("rdma_captured.jl")
+end
 Sys.islinux() && include("captured_worker.jl")
 include("captured_properties.jl")
 include("diagnostic_callbacks.jl")

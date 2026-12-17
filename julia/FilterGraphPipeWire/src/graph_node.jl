@@ -1802,7 +1802,7 @@ function _finish_captured_frame!(
     availability::NamedTuple,
 )
     try
-        _copy_captured_staging!(
+        isnothing(output_arrays) || _copy_captured_staging!(
             values(output_arrays),
             values(owner.staged_outputs),
         )
@@ -2212,6 +2212,11 @@ function _process_graph_buffers!(
     staged_inputs = FilterGraphs._stage_callback_inputs!(
         _copy_captured_staging!, owner.graph.executable, owner.staged_inputs, input_arrays,
     )
+    return _submit_captured_frame!(owner, inputs, outputs, staged_inputs, owner.staged_outputs,
+        output_arrays)
+end
+
+function _submit_captured_frame!(owner, inputs, outputs, staged_inputs, destinations, output_arrays)
     input_metadata = _input_metadata(owner.input_bindings, inputs)
     _retain_input_metadata!(values(owner.input_records),inputs,values(input_metadata),1)
     output_metadata = FilterGraphs._captured_output_metadata_admitted(
@@ -2222,7 +2227,7 @@ function _process_graph_buffers!(
         owner.output_metadata_source_inputs,values(NamedTuple{keys(owner.output_bindings)}(output_metadata)))
     _reserve_captured_output_metadata!(values(owner.output_records), outputs, 1)
     result = FilterGraphs._process_captured_admitted!(
-        owner.staged_outputs,
+        destinations,
         owner.graph,
         staged_inputs,
         input_metadata,
@@ -3290,6 +3295,7 @@ function PipeWireNode(
     graph::PreparedCapturedGraph;
     name::AbstractString="julia.filter-graph-island",
     staged_rdma=nothing,
+    device_rdma=nothing,
     remote::Union{Nothing,AbstractString}=nothing,
     rate=nothing,
     connect::Bool=true,
@@ -3302,6 +3308,13 @@ function PipeWireNode(
     output_metadata::NamedTuple=NamedTuple(),
     reference_clock::PipeWireAO.MetadataClock=PipeWireAO.METADATA_CLOCK_REALTIME,
 )
+    if !isnothing(device_rdma)
+        isnothing(staged_rdma) && isempty(diagnostics) && isempty(channel_units) ||
+            throw(ArgumentError("device RDMA requires exclusive device outputs"))
+        return _device_graph_node(graph, device_rdma; name, remote, rate, connect,
+            run_control, require_reset_on_rejection, published_outputs,
+            input_metadata, output_metadata, reference_clock)
+    end
     return _pipewire_captured_graph_node(
         PreparedCapturedGraphSlot(PreparedCapturedGraphOwner(graph; require_reset_on_rejection, published_outputs, diagnostics)),
         graph;
