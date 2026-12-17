@@ -116,3 +116,18 @@ end
     @test !FilterGraphPipeWire._recovery_feedback_route_matches(controller_route, 1)
     @test FilterGraphPipeWire._recovery_feedback_route_matches(controller_route, 2)
 end
+
+@testset "Wide feedback projection preserves the recovery reference origin" begin
+    projection = prepare_algorithm(DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            input_count=3, output_count=2, initial_reconstructor=nothing,
+            input_schema=NATIVE_PDM_CONSTRAINT_FEEDBACK_V1,
+            output_schema=CONTROLLER_CONSTRAINT_FEEDBACK_V1,
+            reconstructor_schema="test.recovery.linear-map/1",
+        ))
+    replace_parameter!(projection, :reconstructor, Float32[1 0 -1; 0 1 -1])
+    for origin in UInt8[0, 1, 2, 3]
+        @test FilterGraphPipeWire._recovery_reference_transform(
+            projection.plan, origin, false) === origin
+    end
+end

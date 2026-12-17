@@ -130,6 +130,8 @@ _recovery_reference_transform(::Union{
     # These calibrations can bind an ordinary dense matrix. The same FP32
     # plan may retain an exact diagonal, uniform scale or pixel selection.
     FilterGraphAlgorithms.DenseReconstructorPlan{T,>:Matrix{T}} where T,
+    # Widening the dot product preserves the linear map and stores no state.
+    FilterGraphAlgorithms.DenseReconstructorPlan{Float32,FilterGraphAlgorithms._WideVectorProjection},
 }, origin, selected) = origin
 _recovery_reference_transform(::Union{
     FilterGraphAlgorithms.VectorOffsetPlan,
