@@ -107,13 +107,13 @@ function run_gpi2_vector_capture_tests(device, to_device, device_zeros, synchron
 
     @testset "single-block vector publication and staged boundary" begin
         scale = nextfloat(1.0f0)
-        for n in (1, 3, 256, 257)
+        for n in (1, 256, 257, 512, 513)
             prepared = prepare_algorithm(VectorLinearCombinationF32,
                 VectorLinearCombinationF32Configuration(extent=n, left_scale=scale,
                     right_scale=-scale, schema="test.vector/1"))
             case = fixture(prepared, (n,), (n, n))
             has_native_block = isdefined(parentmodule(typeof(case.captured)), :_VectorCombinationBlock)
-            @test isempty(candidate_storage(case.captured.execution)) == (has_native_block && n <= 256)
+            @test isempty(candidate_storage(case.captured.execution)) == (has_native_block && n <= 512)
 
             left = fill(scale, n)
             right = copy(left)

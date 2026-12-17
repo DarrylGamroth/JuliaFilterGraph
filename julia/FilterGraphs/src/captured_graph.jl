@@ -545,7 +545,8 @@ function _capture_warm_and_record(context, frame_status, nodes::Tuple, feedback=
             end
         end
     catch
-        _drain_captured_storage!(context, (context, frame_status, nodes, feedback))
+        # A custom enqueue function may own pinned transfer buffers.
+        _drain_captured_storage!(context, (context, frame_status, nodes, feedback, enqueue_frame!))
         rethrow()
     end
 end

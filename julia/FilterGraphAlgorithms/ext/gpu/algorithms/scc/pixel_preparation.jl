@@ -71,6 +71,8 @@ end
     end
 end
 
+_initialize_valid_count!(start!, count, n) = start!(count, n; ndrange=1)
+
 struct FusedSccResidual{R,S,K}
     residual::R
     start!::S
@@ -106,9 +108,31 @@ complete!(a::FusedSccResidual, status::Int32) = complete!(a.residual, status)
 function enqueue!(adapter::FusedSccResidual)
     r = adapter.residual
     n = Int32(length(r.selected_indices))
-    adapter.start!(r.valid_count, n; ndrange=1)
+    _initialize_valid_count!(adapter.start!, r.valid_count, n)
     enqueue!(adapter.pixels)
     r.finish!(r.valid_fraction, r.valid_count, r.frame_status, n, r.minimum_valid_count,
         r.insufficient_failure, r.pair_status, r.incomplete_failure; ndrange=1)
     return nothing
+end
+
+# When the graph owner records separate chopped transitions, embed the
+# admitted bits in the kernel arguments. Keep the same history and status.
+function _chopped_kernel(kernel::CapturedKernel, source, flags)
+    count(arg -> arg === source, kernel.arguments) == 1 ||
+        throw(ArgumentError("chopped kernel does not have a unique flag input"))
+    arguments = map(arg -> arg === source ? flags : arg, kernel.arguments)
+    return CapturedKernel(kernel.kernel, arguments, kernel.extent)
+end
+
+_chopped_variant(adapter, source, flags) = adapter
+
+function _chopped_variant(adapter::CapturedChoppedImage, source, flags)
+    adapter.kernel isa FusedSccPixelPreparation && return adapter
+    kernel = _chopped_kernel(adapter.kernel, source, flags)
+    return CapturedChoppedImage(kernel, source, adapter.plan, adapter.workspace)
+end
+
+function _chopped_variant(adapter::FusedSccResidual, source, flags)
+    pixels = _chopped_kernel(adapter.pixels, source, flags)
+    return FusedSccResidual(adapter.residual, adapter.start!, pixels)
 end

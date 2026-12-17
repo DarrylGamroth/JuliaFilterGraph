@@ -48,9 +48,14 @@ struct CapturedCompositionStage{C,E,N,H,D,O,S,B,M,P}
     buffers::B
     camera_metadata::M
     controls::P
+    registered_inputs::Bool
 end
 
-function _prepare_composition_stage(context, graph, stage, input_names, inputs, outputs, device, extension, prepare_node)
+_prepare_shared_projection(context, nodes) = nodes
+
+function _prepare_composition_stage(context, composition, stage, input_names,
+        inputs, outputs, device, extension, prepare_node; registered_inputs=false)
+    graph = composition.graph
     status = _prepare_captured_frame_status(context)
     camera_metadata = nothing
     nodes = map(stage.indices) do index
@@ -91,13 +96,19 @@ function _prepare_composition_stage(context, graph, stage, input_names, inputs, 
         # Include cross-stage consumers and feedback as well as output taps.
         outside = Tuple(route for i in eachindex(graph.input_routes) if !(i in stage.indices)
             for route in graph.input_routes[i])
-        protected = (graph.output_routes..., outside...)
+        feedback = map(branch -> branch.returned_route, composition.branches)
+        protected = (composition.public_routes..., feedback..., outside...)
         nodes = _fuse_captured_scc_pixels(nodes, stage.routes, stage.indices;
             public_routes=protected)
         position = findfirst(==(camera_metadata.node), stage.indices)
         camera_metadata = CapturedCameraMetadata(nodes[position].adapter,
             camera_metadata.host_flags, camera_metadata.admit!, camera_metadata.source,
             camera_metadata.node)
+    end
+    # The shared stage publishes only after success and latches any rejection.
+    # A camera stage may have to retain its previous correction after priming.
+    if stage === composition.shared_stage
+        nodes = _prepare_shared_projection(context, nodes)
     end
     FG._require_captured_methods(stage.nodes, device, nodes)
     controls = map(stage.nodes, nodes) do node, captured
@@ -120,26 +131,33 @@ function _prepare_composition_stage(context, graph, stage, input_names, inputs, 
             throw(FG.GraphConfigurationError("Captured composition has no runtime property adapter for Node '$(node.name)'"))
         return nothing
     end
-    executable = FG._capture_warm_and_record(context, status, nodes)
     device_inputs = map(name -> getproperty(inputs, name), input_names)
     host_inputs = map(device_inputs) do buffer
         _allocate_captured_host_buffer(context, (element_type=eltype(buffer), shape=size(buffer)))
     end
-    indices = Tuple(i for i in eachindex(graph.output_routes) if
-        FG._composition_shared_output(graph.output_routes[i], stage.indices))
-    names = map(i -> keys(graph.output_formats)[i], indices)
-    routes = map(i -> graph.output_routes[i], indices)
+    # Only published ports need host storage. Cross-stage edges and the
+    # feedback delay are already bound to the original device buffers.
+    indices = Tuple(i for i in eachindex(composition.public_routes) if
+        FG._composition_shared_output(composition.public_routes[i], stage.indices))
+    names = map(i -> keys(composition.output_formats)[i], indices)
+    routes = map(i -> composition.public_routes[i], indices)
     copied = map(route -> FG._route_value(route, (), outputs), routes)
     staging = map(copied) do buffer
         _allocate_captured_host_buffer(context, (element_type=eltype(buffer), shape=size(buffer)))
     end
     destinations = map(route -> FG._route_value(route, (), graph.node_outputs), routes)
+    # A registered loan changes address with each frame. Finish its upload
+    # before replay instead of recording a fixed source in the executable.
+    executable = _capture_composition_stage(context, status, nodes, camera_metadata,
+        registered_inputs ? () : device_inputs, registered_inputs ? () : host_inputs,
+        copied, staging)
     return CapturedCompositionStage(context, executable, nodes, host_inputs, device_inputs,
         (device=NamedTuple{names}(copied), destination=destinations), NamedTuple{names}(staging),
-        stage_outputs, camera_metadata, filter(!isnothing, controls))
+        stage_outputs, camera_metadata, filter(!isnothing, controls), registered_inputs)
 end
 
-function _prepare_captured_composition(composition, device, extension, prepare_node)
+function _prepare_captured_composition(composition, device, extension, prepare_node;
+        registered_inputs=false)
     FG._captured_composition(composition) && throw(ArgumentError("composition is already captured"))
     extension !== nothing && isdefined(extension, :_composition_settings) ||
         throw(ArgumentError("composition requires matching FilterGraphAlgorithms device adapters"))
@@ -161,12 +179,13 @@ function _prepare_captured_composition(composition, device, extension, prepare_n
                 FG._route_value(branch.returned_route, (), outputs),)))
         end
         branches = map(source.branches) do branch
-            execution = _prepare_composition_stage(context, graph, branch.stage,
-                (branch.camera,), inputs, outputs, device, extension, prepare_node)
+            execution = _prepare_composition_stage(context, source, branch.stage,
+                (branch.camera,), inputs, outputs, device, extension, prepare_node; registered_inputs)
             return merge(branch, (stage=FG.CompositionStage(graph, branch.nodes, execution),
-                camera_buffer=only(execution.input_staging)))
+                camera_buffer=only(execution.input_staging),
+                feedback_buffer=getproperty(inputs, branch.feedback)))
         end
-        execution = _prepare_composition_stage(context, graph, source.shared_stage,
+        execution = _prepare_composition_stage(context, source, source.shared_stage,
             (), inputs, outputs, device, extension, prepare_node)
         stage = FG.CompositionStage(graph, source.shared_nodes, execution)
         for buffers in outputs, buffer in buffers
@@ -205,16 +224,32 @@ function _copy_camera_metadata!(context, camera::CapturedCameraMetadata)
     return nothing
 end
 
-function _run_composition_stage!(execution, rejection)
+# Backends without host-transfer capture enqueue transfers around the replay.
+function _capture_composition_stage(context, status, nodes, camera, inputs, host_inputs,
+        outputs, host_outputs)
+    return FG._capture_warm_and_record(context, status, nodes)
+end
+
+function _replay_composition_stage!(context, execution)
+    _copy_camera_metadata!(context, execution.camera_metadata)
+    FG._copy_to_captured_inputs!(context, execution.inputs, execution.input_staging)
+    return FG._launch_and_complete_captured_frame!(context, execution.executable,
+        execution.output_staging, execution.outputs.device)
+end
+
+function _upload_camera! end
+
+function _run_composition_stage!(execution, rejection, image)
     context = execution.context
     previous = _activate_captured_context(context)
     try
-        GC.@preserve execution try
+        GC.@preserve execution image try
             _copy_composition_controls!(context, execution.controls)
-            _copy_camera_metadata!(context, execution.camera_metadata)
-            FG._copy_to_captured_inputs!(context, execution.inputs, execution.input_staging)
-            status = FG._launch_and_complete_captured_frame!(context, execution.executable,
-                execution.output_staging, execution.outputs.device)
+            if execution.registered_inputs
+                _upload_camera!(context, only(execution.inputs),
+                    only(execution.input_staging), image)
+            end
+            status = _replay_composition_stage!(context, execution)
             result = FG._complete_captured_nodes!(execution.nodes, status, rejection)
             result === nothing || return result
             FG._copy_captured_outputs!(execution.outputs.destination, values(execution.output_staging))
@@ -256,7 +291,11 @@ function _publish_stage_metadata!(nodes, routes, availability, slots, metadata, 
         Base.tail(slots), metadata, all_metadata)
 end
 
-function FG._composition_stage!(composition, stage::FG.CompositionStage, metadata, execution::CapturedCompositionStage)
+function FG._composition_stage!(composition, stage::FG.CompositionStage, metadata,
+        image, execution::CapturedCompositionStage)
+    if !execution.registered_inputs && !isempty(execution.input_staging)
+        copyto!(only(execution.input_staging), image)
+    end
     graph = composition.graph
     result = FG._preflight_captured_nodes(execution.nodes, graph.rejection)
     if result !== nothing
@@ -265,7 +304,7 @@ function FG._composition_stage!(composition, stage::FG.CompositionStage, metadat
     end
     result = _admit_camera_metadata!(execution.camera_metadata, metadata, graph.rejection)
     result === nothing || return true
-    result = _run_composition_stage!(execution, graph.rejection)
+    result = _run_composition_stage!(execution, graph.rejection, image)
     if result !== nothing
         graph.rejection.node = stage.indices[graph.rejection.node]
         return true

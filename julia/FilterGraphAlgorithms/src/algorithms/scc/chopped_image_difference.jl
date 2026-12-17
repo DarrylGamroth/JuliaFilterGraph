@@ -705,11 +705,29 @@ function _chopped_residual!(outputs, pair_status, workspace, plan, selection, re
     admission isa ChoppedImageDifferenceFailure && return admission
     kind, complete = _begin_chopped_pair!(workspace, plan, admission.trigger_high,
         admission.adjacent, sample)
-    values, validity, fraction = outputs
-    current_fringed = kind == ChoppedImageFringed
+    count[] = _chopped_pixels!(outputs, workspace, residual, image,
+        selection.selected_rows, selection.selected_columns, complete,
+        kind == ChoppedImageFringed)
+    pair_status[1] = UInt8(complete ? ChoppedImageComplete : ChoppedImagePriming)
+    workspace.candidate_ready = true
+    return nothing
+end
+
+# Specialize on the coordinate iterator once per frame. Rectangles advance
+# the column first, preserving detector order without division per pixel.
+function _chopped_pixels!(outputs, workspace, residual, image, rows, cols,
+        complete, current_fringed)
+    coordinates = _detector_coordinates(rows, cols, image)
+    return _accumulate_chopped_pixels!(outputs, workspace, residual, image, coordinates,
+        complete, current_fringed)
+end
+
+function _accumulate_chopped_pixels!(outputs, workspace, residual, image, coordinates,
+        complete, current_fringed)
+    values, validity, _ = outputs
     accepted = 0
-    for i in eachindex(selection.selected_rows)
-        current = image[selection.selected_rows[i], selection.selected_columns[i]]
+    for (i, (column, row)) in enumerate(coordinates)
+        current = image[row, column]
         workspace.candidate_image[i] = current
         workspace.candidate_validity[i] = isfinite(current)
         complete || continue
@@ -721,8 +739,5 @@ function _chopped_residual!(outputs, pair_status, workspace, plan, selection, re
         values[i] = valid ? value : 0f0
         accepted += valid
     end
-    pair_status[1] = UInt8(complete ? ChoppedImageComplete : ChoppedImagePriming)
-    count[] = accepted
-    workspace.candidate_ready = true
-    return nothing
+    return accepted
 end

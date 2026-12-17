@@ -159,6 +159,21 @@ function check_primed_chopped_adapter(device, upload, synchronize)
     @test isnothing(process!(expected..., cpu, second..., (image=sample, input_validity=nothing)))
     @test map(Array, outputs) == expected
     @test expected[1] == Float32[4, 0]
+
+    # Alternate paired directions and re-prime with repeated classifications.
+    # Keep the original device flags unchanged throughout all four replays.
+    for (sequence, high) in enumerate((false, true, true, false))
+        sample = SampleMetadata(sequence + 2; trigger_high=high)
+        current = Float32[sequence, 2 * sequence]
+        copyto!(inputs[1], current)
+        flags = extension._admit_chopped_capture!(adapter, sample)
+        enqueue!(extension._chopped_variant(adapter, adapter.flags, flags))
+        synchronize()
+        @test isnothing(complete!(adapter, only(Array(status))))
+        @test isnothing(process!(expected..., cpu, current, second[2],
+            (image=sample, input_validity=nothing)))
+        @test map(Array, outputs) == expected
+    end
 end
 
 function check_catalog_chopped(device, upload, FilterGraphs)

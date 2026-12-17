@@ -185,6 +185,13 @@ function FilterGraphAlgorithms.row_major_pixels(image::RowMajorBorrowedArray{T,2
     return BorrowedArray{T,1,false}(image.data, (length(image),), length(image))
 end
 
+# The column-major payload is contiguous and owned by the callback. Use
+# the checked bulk copy for dense staging, including pinned camera buffers.
+# Row-major bindings still require their logical index mapping.
+function Base.copyto!(destination::Array{T}, source::BorrowedArray{T}) where {T}
+    GC.@preserve destination copyto!(destination, UnsafeArray(source.data, (length(source),)))
+end
+
 function Base.copyto!(destination::Vector{T}, offset::Integer, source::BorrowedArray{T,1},
         start::Integer, count::Integer) where {T}
     iszero(count) && return destination

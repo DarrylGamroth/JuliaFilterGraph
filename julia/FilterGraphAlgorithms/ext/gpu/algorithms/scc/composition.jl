@@ -73,6 +73,12 @@ preflight(::CapturedCenterOfGravity) = nothing
 complete!(::CapturedCenterOfGravity, ::Int32) = nothing
 reset!(adapter::CapturedCenterOfGravity) = adapter
 
+# Both centroid algorithms replace invalid coordinates with zero. The raw
+# measured flux may be nonfinite, so this proof applies only to the offset.
+FilterGraphAlgorithms.preserves_inputs(::CapturedCenterOfGravity) = true
+FilterGraphAlgorithms.finite_output(c::CapturedCenterOfGravity, ::Val{1}) =
+    _supports_validation_reuse(KernelAbstractions.get_backend(c.settings))
+
 _cog_settings(plan) = (plan.reference_x, plan.reference_y, plan.flux_threshold,
     Float32(plan.pixel_threshold_enabled), plan.pixel_threshold)
 _composition_settings(adapter::CapturedCenterOfGravity, plan) = _cog_settings(plan)
@@ -281,7 +287,14 @@ struct GatedIntegrator{K,V,S,B}
     state::V
     settings::S
     closed_buffer::B
+    finite_initial_output::Bool
 end
+
+# A held correction is the initial output, a reset zero or a fully checked
+# previous demand. No proof is needed for the separately published state.
+FilterGraphAlgorithms.preserves_inputs(::GatedIntegrator) = true
+FilterGraphAlgorithms.finite_output(c::GatedIntegrator, ::Val{1}) =
+    c.finite_initial_output && _supports_validation_reuse(KernelAbstractions.get_backend(c.settings))
 
 _integrator_settings(plan) = (plan.gain, plan.pole, plan.anti_windup_gain)
 _composition_settings(adapter::GatedIntegrator, plan) = _integrator_settings(plan)
@@ -317,5 +330,5 @@ function _prepare_composition_integrator(device, prepared, outputs, inputs, stat
     kernel = CapturedKernel(_gated_integrator!(KernelAbstractions.get_backend(first(outputs)), 1),
         (outputs..., inputs[1], inputs[2], length(inputs) == 3 ? inputs[3] : nothing,
             state..., scratch..., settings, closed_buffer, status, failures), 1)
-    return GatedIntegrator(kernel, state, settings, closed_buffer)
+    return GatedIntegrator(kernel, state, settings, closed_buffer, all(isfinite, ws.committed_output))
 end

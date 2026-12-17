@@ -33,6 +33,32 @@ chopped_metadata(sequence::Integer, trigger_high::Union{Nothing,Bool}) = (
     input_validity=nothing,
 )
 
+@testset "Fused residual follows detector order in offset and irregular windows" begin
+    image = reshape(Float32.(1:4*37), 4, 37)
+    window = falses(size(image))
+    window[2:3, 3:35] .= true
+    irregular = copy(window)
+    irregular[2, 7] = false
+    irregular[1, 10] = true
+    n = count(window)
+    reference = SccPixelResidualPlan(ones(Float32, n), trues(n), 1f0)
+    outputs = (zeros(Float32, n), fill(false, n), zeros(Float32, 1))
+    pair, valid_count = zeros(UInt8, 1), Ref(0)
+    for mask in (window, irregular)
+        selection = PixelSelectionPlan(size(image), mask, "image", "pixels")
+        chop = chopped_prepared(n)
+        for (i, frame) in enumerate((image, zeros(Float32, size(image))))
+            sample = SampleMetadata(i; trigger_high=isodd(i))
+            @test isnothing(FilterGraphAlgorithms._chopped_residual!(outputs, pair,
+                chop.workspace, chop.plan, selection, reference, frame, sample, valid_count))
+            commit!(chop.workspace)
+        end
+        @test only(pair) == UInt8(ChoppedImageComplete)
+        @test valid_count[] == n
+        @test outputs[1] == permutedims(image)[permutedims(mask)] .- 1f0
+    end
+end
+
 function chopped_checked_allocation_bytes(outputs, prepared, inputs, metadata)
     return @allocated process!(outputs..., prepared, inputs..., metadata)
 end

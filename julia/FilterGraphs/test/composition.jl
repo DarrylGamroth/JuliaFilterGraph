@@ -38,6 +38,65 @@ function step!(outputs,c,name,value,sequence; generation=1,domain=UInt8(name == 
     return FG.process!(outputs,c,NamedTuple{(camera,)}(([Float32(value)],)),NamedTuple{(camera,)}((metadata,)))
 end
 
+@testset "CPU camera selection borrows only for the admitted call" begin
+    mktempdir() do directory
+        path = composition_fixture(directory; captured=true)
+        write(joinpath(directory, "a.conf"), """
+        filter.graph = {
+          nodes = [
+            {name = pixels type = ndarray label = pixel-selection-f32
+             config = {image_size = [1 1] mask = [true]
+               input_schema = test.camera-f32/1 output_schema = "$(FGA.CONTROLLER_RESIDUAL_ERROR_V1)"}}
+            {name = a-integrator type = ndarray label = closed-loop-integrator-f32
+             config = {state_length = 1} props = {gain = 1.0 pole = 1.0 anti-windup-gain = 1.0}}]
+          inputs = [{name = a-image endpoint = pixels:image}
+                    {name = a-feedback endpoint = a-integrator:constraint-feedback}]
+          links = [{output = pixels:selected-pixels input = a-integrator:residual-error}]
+          outputs = [{name = a-correction endpoint = a-integrator:correction}]
+        }
+        """)
+        c = FG.prepare_composition(path; algorithms=FGA.algorithms(), outputs=(:command,))
+        outputs = allocate_outputs(c)
+        scratch = first(c.branches).camera_buffer
+        fill!(scratch, 71f0)
+        image = fill(0.25f0, 1, 1)
+        @test FG.process!(outputs, c, (; var"a-image"=image)).command
+        @test only(outputs.command) == 0.25f0
+        fill!(image, NaN32)
+        @test step!(outputs, c, :b, 0.125f0, 1).command
+        @test only(outputs.command) == 0.375f0
+        @test all(==(71f0), scratch)
+
+        # A full mask lets a caller reshape the selected pixels as the next
+        # frame. Stage this overlap before the selector writes its output.
+        pixels = only(first(first(c.branches).stage.outputs))
+        overlap = reshape(pixels, size(image))
+        @test FG.process!(outputs, c, (; var"a-image"=overlap)).command
+        @test only(scratch) == 0.25f0
+    end
+end
+
+@testset "composition output selection preserves routes and metadata" begin
+    mktempdir() do directory
+        path = composition_fixture(directory; captured=true)
+        algorithms = FGA.algorithms()
+        ports = (:command, Symbol("a-correction"))
+        c = FG.prepare_composition(path; algorithms, outputs=ports)
+        outputs = allocate_outputs(c)
+        @test keys(outputs) == ports
+        @test FG.output_metadata_source_inputs(c) == (0, 1)
+        @test step!(outputs, c, :a, 0.75, 1) == NamedTuple{ports}((true, true))
+        @test only(outputs.command) == 0.5f0
+        @test only(outputs.var"a-correction") == 0.75f0
+        @test keys(FG.output_metadata(c)) == ports
+        @test step!(outputs, c, :b, 0, 1) == NamedTuple{ports}((true, false))
+        for selected in ((), (:command, :command), (:unknown,), (Symbol("a-returned"),))
+            @test_throws FG.GraphConfigurationError FG.prepare_composition(path;
+                algorithms, outputs=selected)
+        end
+    end
+end
+
 @testset "independent branches and shared feedback" begin
     mktempdir() do directory
         path = composition_fixture(directory)

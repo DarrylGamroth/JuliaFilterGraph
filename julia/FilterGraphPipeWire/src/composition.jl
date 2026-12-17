@@ -1,5 +1,9 @@
 # The composition's flattened checked graph supplies ordinary properties and
 # parameters; this adapter publishes only its public camera/telemetry boundary.
+# Only native contiguous loans can be uploaded without packing. The
+# callback keeps the mapping alive through the captured stage's fence.
+FilterGraphs._camera_pointer(image::BorrowedArray{T,N,false}) where {T,N} = image.data
+
 struct CompositionBindings{I,O,F,S}
     public_input_bindings::I
     public_output_bindings::O
@@ -53,9 +57,16 @@ function _retain_composition_records!(branches::Tuple,accepted,names,inputs,meta
     return _retain_composition_records!(Base.tail(branches),accepted,names,inputs,metadata,snapshots,Val(Index+1))
 end
 
-function _process_graph_buffers!(owner::PreparedGraphOwner,
-                                composition::FilterGraphs.PreparedComposition,
-                                inputs::NdArrayFilterBuffers{false}, outputs::NdArrayFilterBuffers{true})
+@inline _composition_metadata(::Tuple{}, inputs, index) = ()
+@inline function _composition_metadata(facts::Tuple, inputs, index)
+    sample = first(facts)
+    metadata = sample.present ? sample : _buffer_metadata(inputs[index])
+    return (metadata, _composition_metadata(Base.tail(facts), inputs, index + 1)...)
+end
+
+function _process_checked_buffers!(owner::PreparedGraphOwner,
+        composition::FilterGraphs.PreparedComposition, inputs::NdArrayFilterBuffers{false},
+        outputs::NdArrayFilterBuffers{true}, facts::Tuple)
     bindings = owner.feedback
     length(inputs) == length(bindings.public_input_bindings) || throw(DimensionMismatch("composition camera count"))
     length(outputs) == length(bindings.public_output_bindings) || throw(DimensionMismatch("composition output count"))
@@ -64,7 +75,7 @@ function _process_graph_buffers!(owner::PreparedGraphOwner,
     any(values(presence)) || throw(InvalidStateException("composition callback has no input arrival",:unavailable))
     arrays = NamedTuple{names}(_composition_borrow_inputs(values(bindings.public_input_bindings),
         values(bindings.fallback_inputs),inputs,1))
-    metadata = _input_metadata(bindings.public_input_bindings,inputs)
+    metadata = NamedTuple{names}(_composition_metadata(facts, inputs, 1))
     destinations = _borrow_buffers(bindings.public_output_bindings,outputs)
     _adopt_pending_parameters!(owner)
     _begin_composition_recovery_frame!(owner, presence)
@@ -73,8 +84,12 @@ function _process_graph_buffers!(owner::PreparedGraphOwner,
         availability = FilterGraphs._process_composition_admitted!(destinations,composition,arrays,metadata,presence)
         published = FilterGraphs._composition_subset(
             FilterGraphs._output_metadata_admitted(owner.graph),keys(composition.output_formats))
-        _retain_composition_records!(composition.branches,composition.accepted,
-            keys(bindings.public_input_bindings),inputs,values(metadata),values(owner.input_records),Val(1))
+        # Shared outputs produce their own metadata. Only camera-routed
+        # outputs can refer to a retained input record on a later callback.
+        if !all(iszero, bindings.output_metadata_source_inputs)
+            _retain_composition_records!(composition.branches, composition.accepted,
+                names, inputs, values(metadata), values(owner.input_records), Val(1))
+        end
         _cache_output_metadata!(values(owner.output_records),values(owner.input_records),
             bindings.output_metadata_source_inputs,values(published))
         _finalize_outputs!(values(availability),values(published),outputs,1,values(owner.output_records))
