@@ -180,6 +180,22 @@ ingress timeout alone cannot guarantee end-to-end delivery.
 
 ## Device-only RDMA execution
 
+| Prepared execution | PipeWire option | Boundary behavior |
+| --- | --- | --- |
+| Ordinary graph or capture | Default | Host buffers, including negotiated MemFd |
+| Synchronous graph or capture | `staged_rdma=pool` | Pinned host staging in both directions |
+| Supported CUDA capture | `device_rdma=pool` | Device copies to and from fixed capture storage |
+| Progressive CUDA readout or reconstructor | `device_rdma=pool` | FIFO blocks, output only on accepted completion |
+| Independent CUDA composition | Prepare with `device_io=true`, then pass `device_rdma=pool` | Retain the other camera's correction between arrivals |
+| Custom single-input `RDMAExecution` | `pool=pool` | Application submits on the borrowed stream |
+
+The two RDMA modes are synchronous and mutually exclusive. Both require
+a capable peer, a GPUDirect-enabled native library and the
+[device-loan bindings](https://github.com/DarrylGamroth/PipeWireAO.jl/blob/b151ea4ff746de0b77bbb604f17a93c69087b827/README.md#gpudirect-rdma-buffer-loans).
+That guide covers setup, slot numbering and teardown. Installing the original
+4.0.13 SDK alone is insufficient. Keep asynchronous host publication and
+device-loan execution on separate nodes.
+
 A dedicated PipeWire coordinator can use `RDMAExecution` with the matching
 PipeWireAO.jl bindings and GPUDirect-enabled native host. Prepare named
 graph boundary formats and a device executor once. For example,
@@ -224,8 +240,19 @@ custom executor, use `PipeWireNode(plan; pool, rate=(1000, 1))` with an
 `RDMAExecution` that submits directly against the borrowed addresses.
 Keep registrations alive through completion and close the node before the pool.
 
-Set `FILTERGRAPH_TEST_RDMA=1` only with the CPU test provider to include
-the captured device callback test in the package suite.
+For CPU-only verification, follow the
+[CI setup](../../.github/workflows/cpu.yml) for the native driver double
+and matching bindings, then run the focused tests from the repository root.
+
+```sh
+julia --startup-file=no --project=julia/FilterGraphPipeWire/test \
+  julia/FilterGraphPipeWire/test/device_loans.jl
+```
+
+Alternatively, set `FILTERGRAPH_TEST_RDMA=1` with that provider to include
+the tests in the full package suite. These tests check publication and
+recovery with simulated storage. Hardware transfer and timing qualification
+remain separate.
 
 ### Progressive and independent device inputs
 
@@ -237,11 +264,17 @@ port order. External Bool inputs require validation outside this interface
 and are rejected. Keep validity production and consumption in the graph.
 
 ```julia
-# Choose one owner for a pool.
-node = PipeWireNode(readout_graph; device_rdma=pool, rate=rate)
-node = PipeWireNode(prepared_reconstructor; device, device_rdma=pool, rate=rate)
-captured = prepare_captured_graph(composition, device; device_io=true)
-node = PipeWireNode(captured; device_rdma=pool, rate=rate)
+# Attach exactly one prepared owner to this pool.
+node = if mode === :readout
+    PipeWireNode(readout_graph; device_rdma=pool, rate)
+elseif mode === :reconstructor
+    PipeWireNode(prepared_reconstructor; device, device_rdma=pool, rate)
+elseif mode === :composition
+    captured = prepare_captured_graph(composition, device; device_io=true)
+    PipeWireNode(captured; device_rdma=pool, rate)
+else
+    throw(ArgumentError("unknown device execution mode"))
+end
 ```
 
 - A GPU readout graph copies each block device-to-device before returning

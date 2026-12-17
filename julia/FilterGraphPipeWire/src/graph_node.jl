@@ -3280,7 +3280,8 @@ end
     PipeWireNode(graph::PreparedCapturedGraph;
                  name, remote=nothing, rate=nothing, connect=true,
                  run_control=false, require_reset_on_rejection=false,
-                 published_outputs=keys(graph.output_formats))
+                 published_outputs=keys(graph.output_formats),
+                 staged_rdma=nothing, device_rdma=nothing)
 
 Publish one fixed-storage captured Graph as a synchronous, capacity-one
 PipeWire ndarray Node. By default it publishes all selected outputs. Set
@@ -3290,6 +3291,11 @@ Every output callback buffer is reserved and marked unavailable before input
 admission or native launch. Required Header metadata
 is finalized before launch, and successful outputs become available only when
 the exclusive callback returns.
+
+Use `staged_rdma=pool` for host staging or `device_rdma=pool` for device
+loans. In device mode, `published_outputs` selects device ports independently
+of host readback. Leave `diagnostics` and `channel_units` empty. Keep the
+pool alive through node closure and peer deregistration.
 
 With `require_reset_on_rejection=true`, a declared Algorithm rejection holds
 publication and normally faults this captured Graph until reset. The standalone
@@ -3502,8 +3508,13 @@ end
 """
     PipeWireNode(graph::PreparedGraph; name, remote=nothing, rate=nothing,
                  boundary_layout=nothing, connect=true, fifo_inputs=false,
+                 staged_rdma=nothing, parameter_ports=true,
                  run_control=false, frame_observer=nothing, local_output=nothing, property_observer=nothing,
                  property_info=PipeWireAO.SPA.PropInfo[], property_getter=nothing)
+
+For synchronous host staging from a device pool, supply `staged_rdma=pool`,
+disable parameter ports and use complete frames. Direct device loans require
+a device-capable prepared owner.
 
 Publish one prepared Julia Filter Graph as one standalone PipeWire ndarray
 Node. `rate` is the Graph deployment base rate; each external Algorithm Port
