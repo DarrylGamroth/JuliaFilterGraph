@@ -76,6 +76,49 @@ end
     end
 end
 
+@testset "Private selection shares storage with mutually exclusive camera staging" begin
+    mktempdir() do directory
+        path = composition_fixture(directory; captured=true)
+        write(joinpath(directory, "a.conf"), """
+        filter.graph = {
+          nodes = [
+            {name = pixels type = ndarray label = pixel-selection-f32
+             config = {image_size = [2 2] mask = [false true true false]
+               input_schema = test.camera-f32/1 output_schema = "$(FGA.CENTER_OF_GRAVITY_PIXELS_V1)"}}
+            {name = cog type = ndarray label = center-of-gravity-f32
+             config = {pixel_count = 2 initial_coordinates = [[1 0] [0 0]]}}
+            {name = project type = ndarray label = dense-vector-reconstructor-f32
+             config = {input_count = 2 output_count = 1 initial_reconstructor = [1 0]
+               input_schema = "$(FGA.CENTER_OF_GRAVITY_OFFSET_V1)"
+               output_schema = "$(FGA.CONTROLLER_RESIDUAL_ERROR_V1)" reconstructor_schema = test.project/1}}
+            {name = a-integrator type = ndarray label = closed-loop-integrator-f32
+             config = {state_length = 1} props = {gain = 1.0 pole = 1.0 anti-windup-gain = 1.0}}]
+          inputs = [{name = a-image endpoint = pixels:image}
+                    {name = a-feedback endpoint = a-integrator:constraint-feedback}]
+          links = [{output = pixels:selected-pixels input = cog:pixels}
+                   {output = cog:centroid-offset input = project:ordered-input}
+                   {output = project:output input = a-integrator:residual-error}]
+          outputs = [{name = a-correction endpoint = a-integrator:correction}]
+        }
+        """)
+        c = FG.prepare_composition(path; algorithms=FGA.algorithms(), outputs=(:command,))
+        outputs = allocate_outputs(c)
+        branch = first(c.branches)
+        scratch = branch.camera_buffer
+        @test Base.mightalias(only(first(branch.stage.outputs)), scratch)
+        image = Float32[NaN 1; 3 NaN]
+        # A dense arrival leaves the staging area free for a column-major gather.
+        @test FG.process!(outputs, c, (; var"a-image"=image)).command
+        @test only(outputs.command) == 0.25f0
+        @test scratch[1:2] == [1, 3]
+        # An arbitrary view is staged. Packing over it would destroy the image.
+        FG.reset!(c)
+        @test FG.process!(outputs, c, (; var"a-image"=view(image, :, :))).command
+        @test only(outputs.command) == 0.25f0
+        @test isequal(scratch, image)
+    end
+end
+
 @testset "composition output selection preserves routes and metadata" begin
     mktempdir() do directory
         path = composition_fixture(directory; captured=true)

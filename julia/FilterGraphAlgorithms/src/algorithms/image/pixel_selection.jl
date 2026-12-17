@@ -258,7 +258,7 @@ function _gather_rectangle!(output, plan, image)
 end
 
 @inline function _gather_pixels!(output, plan, image, storage)
-    if output isa Vector{Float32} && IndexStyle(image) isa IndexLinear &&
+    if output isa StridedVector{Float32} && IndexStyle(image) isa IndexLinear &&
             _gather_rectangle!(output, plan, image)
         return nothing
     end

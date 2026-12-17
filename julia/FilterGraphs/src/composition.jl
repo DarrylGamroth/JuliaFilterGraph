@@ -182,7 +182,33 @@ function prepare_composition(document::AbstractDict;
     merged = GraphSpec(NodeSpec[node for spec in (specs..., shared) for node in spec.nodes], links,
         inputs, Endpoint[endpoint for spec in (specs..., shared) for endpoint in spec.outputs],
         shared.cpu_execution)
-    graph = _prepare_graph(merged; algorithms)
+    indices(nodes, spec) = Tuple(findall(
+        node -> any(authored -> authored.name === node.name, spec.nodes), nodes,
+    ))
+    # A staged image is read directly. For an external column-major image
+    # the same space is available for a tiled gather. Both are private.
+    staging = Dict{Symbol,Matrix{Float32}}()
+    function buffers(nodes, routes, outputs, formats)
+        private = Dict{Int,Vector{Float32}}()
+        for (row, spec) in zip(rows, specs)
+            camera = Symbol(row["input"])
+            source = ExternalInput{findfirst(==(camera), keys(formats))}()
+            branch = indices(nodes, spec)
+            length(branch) >= 2 && routes[first(branch)] === (source,) &&
+                _private_centroid(nodes, routes, outputs, branch) &&
+                all(i -> i == first(branch) || !(source in routes[i]), eachindex(routes)) ||
+                continue
+            image = _allocate_port_buffer(getproperty(formats, camera))
+            staging[camera] = image
+            private[first(branch)] = vec(image)
+        end
+        return ntuple(length(nodes)) do i
+            ports = nodes[i].output_formats
+            haskey(private, i) || return map(_allocate_port_buffer, ports)
+            return (view(private[i], 1:only(only(ports).shape)),)
+        end
+    end
+    graph = _prepare_graph(merged; algorithms, buffers)
     # Preparing each closed graph separately proves that the descriptor has not
     # hidden a missing camera, parameter, or feedback binding by flattening it.
     for (row, spec) in zip(rows, specs)
@@ -195,8 +221,12 @@ function prepare_composition(document::AbstractDict;
         throw(GraphConfigurationError("shared graph data inputs must exactly match branch corrections"))
     any(values(checked_shared.output_conditional)) && throw(GraphConfigurationError(
         "composition shared graph outputs must be unconditional"))
-    indices(spec) = Tuple(findall(node -> any(authored -> authored.name === node.name, spec.nodes), graph.nodes))
-    input_storage = _external_buffers(graph.input_formats)
+    input_names = keys(graph.input_formats)
+    input_storage = NamedTuple{input_names}(map(input_names) do name
+        get(staging, name) do
+            _allocate_port_buffer(getproperty(graph.input_formats, name))
+        end
+    end)
     branches = Tuple(map(zip(rows, specs)) do (row, spec)
         camera, feedback = Symbol(row["input"]), Symbol(row["feedback"])
         correction, returned = Symbol(row["correction"]), Symbol(row["shared-feedback"])
@@ -221,8 +251,9 @@ function prepare_composition(document::AbstractDict;
         end
         camera_source = ExternalInput{findfirst(==(camera),keys(graph.input_formats))}()
         returned_route = graph.output_routes[findfirst(==(returned),keys(graph.output_formats))]
-        branch_indices = indices(spec)
-        stage = CompositionStage(graph, branch_indices)
+        branch_indices = indices(graph.nodes, spec)
+        execution = haskey(staging, camera) ? Val(:centroid) : nothing
+        stage = CompositionStage(graph, branch_indices, execution)
         first_controller = findfirst(_composition_controller_node, stage.nodes)
         controller_index = first_controller === nothing ? typemax(Int) : branch_indices[first_controller]
         (; name=Symbol(row["name"]), camera, feedback, correction, returned, rate,
@@ -240,8 +271,9 @@ function prepare_composition(document::AbstractDict;
         public_outputs = outputs
     end
     public_routes = Tuple(graph.output_routes[findfirst(==(name),keys(graph.output_formats))] for name in public_outputs)
-    return PreparedComposition(graph, branches, indices(shared),
-        _prepare_cpu_shared_stage(graph,indices(shared),input_storage),public_routes,
+    shared_indices = indices(graph.nodes, shared)
+    return PreparedComposition(graph, branches, shared_indices,
+        _prepare_cpu_shared_stage(graph, shared_indices, input_storage), public_routes,
         _composition_subset(graph.input_formats, public_inputs), _composition_subset(graph.output_formats, public_outputs),
         input_storage,
         NamedTuple{keys(graph.input_formats)}(map(_ -> SampleMetadataSlot(), values(graph.input_formats))),
@@ -311,6 +343,14 @@ function _composition_stage!(composition, stage::CompositionStage, metadata, inp
 end
 
 function _composition_stage!(composition, stage::CompositionStage, metadata, inputs,
+        prefix::Val{:centroid})
+    image = _route_value(only(first(stage.routes)), inputs, ())
+    processes = _pixel_processes(prefix, stage.nodes, stage.outputs, image,
+        inputs === composition.inputs)
+    return _composition_stage!(composition, stage, metadata, inputs, processes)
+end
+
+function _composition_stage!(composition, stage::CompositionStage, metadata, inputs,
         processes::Union{Nothing,Tuple})
     graph = composition.graph
     result,deferred = _process_nodes!(stage.nodes,stage.outputs,stage.routes,stage.available,
@@ -358,7 +398,7 @@ _camera_pointer(image::Array) = pointer(image)
 @inline function _with_camera_inputs(f, inputs, branch, image, presence,
         source::ExternalInput{I}) where {I}
     stage = branch.stage
-    stage.execution === nothing || return f(image)
+    stage.execution isa Union{Nothing,Val{:centroid}} || return f(image)
     if (image isa Matrix{Float32} || presence !== nothing) &&
             first(stage.nodes) isa PreparedNode{FilterGraphAlgorithms.PixelSelectionF32} &&
             first(stage.routes) === (source,) &&
@@ -504,7 +544,7 @@ end
 output_metadata(composition::PreparedComposition) = _composition_subset(output_metadata(composition.graph), keys(composition.output_formats))
 rejection_context(composition::PreparedComposition) = rejection_context(composition.graph)
 
-_reset_composition_stage!(::Union{Nothing,Tuple}) = nothing
+_reset_composition_stage!(::Union{Nothing,Tuple,Val{:centroid}}) = nothing
 
 function reset!(composition::PreparedComposition)
     composition.failed = true

@@ -210,6 +210,88 @@ end
 @inline _center_of_gravity_aliases_plan(array, plan::CenterOfGravityPlan) =
     Base.mightalias(array, plan.x_coordinates) || Base.mightalias(array, plan.y_coordinates)
 
+function _check_centroid_outputs(centroid_offset, flux, validity, plan, pixels)
+    (_center_of_gravity_aliases_plan(centroid_offset, plan) ||
+        _center_of_gravity_aliases_plan(flux, plan) ||
+        _center_of_gravity_aliases_plan(validity, plan)) && throw(
+        ArgumentError("center-of-gravity output must not alias prepared coordinates"),
+    )
+    Base.mightalias(centroid_offset, pixels) && throw(
+        ArgumentError("centroid-offset output must not alias input pixels"),
+    )
+    Base.mightalias(flux, pixels) &&
+        throw(ArgumentError("flux output must not alias input pixels"))
+    Base.mightalias(centroid_offset, flux) && throw(
+        ArgumentError("centroid-offset and flux outputs must not alias"),
+    )
+    Base.mightalias(validity, pixels) && throw(
+        ArgumentError("validity output must not alias input pixels"),
+    )
+    Base.mightalias(validity, centroid_offset) && throw(
+        ArgumentError("validity and centroid-offset outputs must not alias"),
+    )
+    Base.mightalias(validity, flux) && throw(
+        ArgumentError("validity and flux outputs must not alias"),
+    )
+    return nothing
+end
+
+@inline function _centroid_sample(plan, moments, value, pixel)
+    x, y, total = moments
+    # Retain nonfinite samples for the validity gate even below threshold.
+    if !plan.pixel_threshold_enabled || !isfinite(value) || value >= plan.pixel_threshold
+        x += value * plan.x_coordinates[pixel]
+        y += value * plan.y_coordinates[pixel]
+        total += value
+    end
+    return x, y, total
+end
+
+@inline function _store_centroid!(centroid_offset, flux, validity, plan, moments)
+    x_moment, y_moment, measured_flux = moments
+    x_offset, y_offset, measured_flux, valid = _finish_center_of_gravity(
+        x_moment,
+        y_moment,
+        measured_flux,
+        plan.reference_x,
+        plan.reference_y,
+        plan.flux_threshold,
+    )
+    centroid_offset[1] = x_offset
+    centroid_offset[2] = y_offset
+    flux[1] = measured_flux
+    validity[1] = valid
+    nothing
+end
+
+# A private detector selection can feed the ordered moments directly. Only
+# bypass bounds checks after revalidating both editable axes for this frame.
+function _selected_centroid!(offset, flux, validity, plan, selection, image)
+    Base.require_one_based_indexing(image)
+    rows, cols = selection.selected_rows, selection.selected_columns
+    n = selection._selected_count
+    size(image) == selection.image_size && length(image) == prod(selection.image_size) &&
+        length(rows) == length(cols) == n == length(plan.x_coordinates) ==
+        length(plan.y_coordinates) || throw(DimensionMismatch("centroid selection extent"))
+    _check_centroid_outputs(offset, flux, validity, plan, image)
+    moments = (0f0, 0f0, 0f0)
+    if rows isa _WindowCoordinates && cols isa _WindowCoordinates &&
+            _implicit_window(rows, cols, size(image), n)
+        k = 0
+        @inbounds for row in rows.origin:(rows.origin + div(n, cols.width) - 1)
+            for col in cols.origin:(cols.origin + cols.width - 1)
+                k += 1
+                moments = _centroid_sample(plan, moments, image[row, col], k)
+            end
+        end
+    else
+        for k in eachindex(rows, cols)
+            moments = _centroid_sample(plan, moments, image[rows[k], cols[k]], k)
+        end
+    end
+    return _store_centroid!(offset, flux, validity, plan, moments)
+end
+
 """
 Float32 center-of-gravity measurement of one selected pixel vector. Publishes
 X/Y centroid offsets relative to the configured reference (pixel-coordinate
@@ -280,55 +362,11 @@ insufficient-flux region is invalid instead of contributing a centroid.
     end
 
     process!(plan) = begin
-        (_center_of_gravity_aliases_plan(centroid_offset, plan) ||
-            _center_of_gravity_aliases_plan(flux, plan) ||
-            _center_of_gravity_aliases_plan(validity, plan)) && throw(
-            ArgumentError("center-of-gravity output must not alias prepared coordinates"),
-        )
-        Base.mightalias(centroid_offset, pixels) && throw(
-            ArgumentError("centroid-offset output must not alias input pixels"),
-        )
-        Base.mightalias(flux, pixels) &&
-            throw(ArgumentError("flux output must not alias input pixels"))
-        Base.mightalias(centroid_offset, flux) && throw(
-            ArgumentError("centroid-offset and flux outputs must not alias"),
-        )
-        Base.mightalias(validity, pixels) && throw(
-            ArgumentError("validity output must not alias input pixels"),
-        )
-        Base.mightalias(validity, centroid_offset) && throw(
-            ArgumentError("validity and centroid-offset outputs must not alias"),
-        )
-        Base.mightalias(validity, flux) && throw(
-            ArgumentError("validity and flux outputs must not alias"),
-        )
-
-        x_moment = 0.0f0
-        y_moment = 0.0f0
-        measured_flux = 0.0f0
-        # With thresholding disabled every pixel contributes, including
-        # non-finite samples. Keep the detector order and separate roundings.
+        _check_centroid_outputs(centroid_offset, flux, validity, plan, pixels)
+        moments = (0f0, 0f0, 0f0)
         @inbounds for pixel in eachindex(pixels, plan.x_coordinates, plan.y_coordinates)
-            value = pixels[pixel]
-            if !plan.pixel_threshold_enabled || !isfinite(value) || value >= plan.pixel_threshold
-                x_moment += value * plan.x_coordinates[pixel]
-                y_moment += value * plan.y_coordinates[pixel]
-                measured_flux += value
-            end
+            moments = _centroid_sample(plan, moments, pixels[pixel], pixel)
         end
-
-        x_offset, y_offset, measured_flux, valid = _finish_center_of_gravity(
-            x_moment,
-            y_moment,
-            measured_flux,
-            plan.reference_x,
-            plan.reference_y,
-            plan.flux_threshold,
-        )
-        centroid_offset[1] = x_offset
-        centroid_offset[2] = y_offset
-        flux[1] = measured_flux
-        validity[1] = valid
-        nothing
+        _store_centroid!(centroid_offset, flux, validity, plan, moments)
     end
 end

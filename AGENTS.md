@@ -37,3 +37,94 @@ Keep CPU plans, workspaces and arithmetic parametric in a shared
 at a specified precision. Keep concrete storage and bit-level shortcuts
 specific to the formats they support. A typed graph port still defines its
 wire precision.
+
+## Composable algorithms and execution strategies
+
+* Give each algorithm one scientific contract and a readable reference.
+  Share equations, calibration, units, state transitions, rounding boundaries
+  and rejection semantics across backends. Parameterize scalar types, shapes,
+  strides and storage where the contract allows it. Keep instrument names,
+  fixed camera sizes and transport details out of numerical implementations.
+* Separate what a graph computes from how it runs. Choose traversal, placement,
+  scratch storage and reduction strategy at preparation. Prefer reusable
+  operations and existing plan and workspace types. Add a backend specialization
+  only for a demonstrated constraint or measured benefit.
+* For a private producer and consumer, consider a lazy view, deriving indices
+  from geometry, or recomputing cheap values at the point of use. Keep a
+  materialized output where observable, shared, needed across transitions,
+  or faster because it improves locality. Prove lifetimes and alias safety
+  before reusing storage. Keep a general path for unsupported layouts.
+* Test each strategy against the same reference and edge cases, including
+  parameter replacement, invalid input and recovery. Make numerical changes
+  explicit and opt-in. Compare memory footprint, logical traffic, transfers,
+  launches and tail latency on the intended backend. Fewer launches or bytes
+  alone do not establish that a strategy is faster.
+
+## Profiling and strategy selection
+
+1. State the hypothesis, workload, comparison bound and timed endpoints.
+   Warm each strategy first. Include realistic layouts, rates, replacements,
+   rejection and recovery. Compare intermediate ports and command histories.
+   A reduction can preserve the validity bit and still shift a calibrated
+   reference. Never change calibration or relax an error bound to pass a run.
+2. Profile an optimized build. Separate acquisition, CPU wakeup, submission,
+   transfers, device execution, synchronization, publication and sink acceptance.
+   Trace before collecting counters. Restore state for counter replays.
+   Use uninstrumented repetitions for latency claims and include every
+   scheduled release in deadline and drop accounting.
+3. Choose strategies offline or at preparation. Key measured choices by
+   architecture, software versions, precision, layout, shape and numerical
+   policy. Invalidate a choice when its assumptions change. Keep a tested
+   default and keep training, tuning and JIT compilation off the control path.
+
+Aim for comparable Julia and Rust timings for equivalent work. Match the
+backend, precision, layout, inputs, outputs, thread budgets, warmup and
+timing boundaries. Compare medians, tails, misses and drops over repeated
+runs. Investigate gaps larger than run-to-run variation in either direction.
+Record the cause or open question before accepting a persistent gap.
+
+### CPU
+
+Prefer immutable, concretely typed or parametric plans and iterators. Keep
+changing state and reusable scratch explicit. An immutable plan can still
+reference mutable arrays. Recheck assumptions about their contents on update.
+Use idiomatic loops over `eachindex`, `axes` or ranges appropriate to the
+layout. Check compatible axes and aliasing. Use `@simd` only if dependencies,
+rounding and rejection rules allow reordering. Check inference and generated
+code before claiming vectorization.
+
+Measure allocations, locks, page faults and scheduling before attributing
+tails to arithmetic. Use sampling profiles to find the hot loop, then test
+stride, locality, vectorization and cache hypotheses with focused counters
+where available. Record affinity, SMT placement, frequency policy and BLAS
+threads. Compare direct traversal and tiling in the actual storage order.
+On Linux, use `perf record` on a representative replay, then `perf stat`
+with a small event set for one hypothesis at a time. For wakeup outliers,
+correlate scheduling events with the affected frame before tuning a loop.
+
+Use Julia `Profile`, `@allocated` and inference tools on warmed specializations.
+Separate compilation and precompilation work from steady-state execution.
+Use representative profiles to choose implementations. Validate any choice
+on held-out configurations and fault sequences. A precompile workload alone
+provides no evidence of better sustained latency.
+
+### CUDA
+
+Use device events around warmed work and Nsight Systems or CUPTI to locate
+copies, idle gaps, submission delays and hidden waits. Synchronize at the
+measurement boundary. Use Nsight Compute on a specific hot kernel when
+available. Check coalescing, memory throughput, register pressure and
+occupancy. Prefer device-resident intermediates between dependent stages.
+Study branch overlap only for independent work, including the cost of joins.
+Compare complete graph replay with and without fusion. A separate parallel
+gather can outperform a strided read inside a serial reduction.
+
+### AMDGPU
+
+Record the exact GPU architecture, ROCm stack and supported library kernels.
+Start with a HIP and kernel timeline using rocprofv3 where supported. Inspect
+wavefront size, memory access, queue waits and available hardware counters
+before choosing a workgroup. Do not transfer CUDA warp assumptions.
+On integrated GPUs measure CPU activity and shared memory contention together.
+Keep the gfx1035 projection workaround scoped to the affected library path.
+Requalify library support and numerical behavior before removing it.

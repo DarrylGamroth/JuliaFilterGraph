@@ -33,6 +33,8 @@ end
             @test !Base.mightalias(separate, array)
             @test !Base.mightalias(array, UInt32[])
             @test !Base.mightalias(UInt32[], array)
+            @test Base.mightalias(array, view(storage, 1:8))
+            @test !Base.mightalias(view(separate, 1:4), array)
             # Unknown wrappers remain conservative, including noncontiguous views.
             @test Base.mightalias(array, view(separate, 1:2:8))
             @test Base.mightalias(view(separate, 1:2:8), array)
