@@ -60,9 +60,11 @@ replay_bytes(executable) = @allocated CUDA.launch(executable)
     sh = prepare_algorithm(ShackHartmannReconstructorF32,
         ShackHartmannReconstructorF32Configuration(reconstructed_count=1, subaperture_count=1,
             initial_reconstructor=nothing, reconstructed_schema=CONTROLLER_RESIDUAL_ERROR_V1))
-    pyramid = prepare_algorithm(PyramidReconstructorF32,
-        PyramidReconstructorF32Configuration(reconstructed_count=1, selected_coordinate_count=1,
-            initial_reconstructor=nothing, reconstructed_schema=CONTROLLER_RESIDUAL_ERROR_V1))
+    pyramid = prepare_algorithm(DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            input_schema=PYRAMID_I4Q_SIGNAL_V1, reconstructor_schema=PYRAMID_I4Q_RECONSTRUCTOR_V1,
+            output_count=1, input_count=2,
+            initial_reconstructor=nothing, output_schema=CONTROLLER_RESIDUAL_ERROR_V1))
     for lanes in (31, 33)
         @test_throws ArgumentError prepare_capture(CompleteTransition(), CUDA.device(), sh,
             (output,), (CUDA.zeros(Float32, 1, 2),), status, Int32(1),

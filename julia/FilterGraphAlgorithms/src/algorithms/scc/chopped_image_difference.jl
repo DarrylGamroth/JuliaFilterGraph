@@ -180,6 +180,11 @@ function commit!(workspace::ChoppedImageDifferenceWorkspace)
         workspace.candidate_image, workspace.committed_image
     workspace.committed_validity, workspace.candidate_validity =
         workspace.candidate_validity, workspace.committed_validity
+    return _commit_chopped_pair!(workspace)
+end
+
+function _commit_chopped_pair!(workspace)
+    workspace.candidate_ready || return workspace
     workspace.committed_kind = workspace.candidate_kind
     workspace.committed_primed = workspace.candidate_primed
     workspace.committed_identity = workspace.candidate_identity
@@ -193,7 +198,7 @@ function discard!(workspace::ChoppedImageDifferenceWorkspace)
     return workspace
 end
 
-function reset!(workspace::ChoppedImageDifferenceWorkspace{T}) where {T}
+function _reset_chopped_pair!(workspace)
     workspace.committed_primed = false
     workspace.candidate_ready = false
     workspace.candidate_primed = false
@@ -203,6 +208,11 @@ function reset!(workspace::ChoppedImageDifferenceWorkspace{T}) where {T}
     workspace.candidate_duration = UInt64(0)
     workspace.committed_kind = ChoppedImageFringed
     workspace.candidate_kind = ChoppedImageFringed
+    return workspace
+end
+
+function reset!(workspace::ChoppedImageDifferenceWorkspace{T}) where {T}
+    _reset_chopped_pair!(workspace)
     fill!(workspace.committed_image, zero(T))
     fill!(workspace.candidate_image, zero(T))
     fill!(workspace.committed_validity, false)
@@ -213,7 +223,9 @@ function reset!(workspace::ChoppedImageDifferenceWorkspace{T}) where {T}
 end
 
 "Clear obsolete F/U history while retaining the acquisition admission watermark."
-function recover!(workspace::ChoppedImageDifferenceWorkspace)
+recover!(workspace::ChoppedImageDifferenceWorkspace) = _recover_chopped_pair!(workspace)
+
+function _recover_chopped_pair!(workspace)
     identity, duration = workspace.committed_identity, workspace.committed_duration
     reset!(workspace)
     workspace.committed_identity = identity
@@ -317,14 +329,19 @@ end
 @inline _chopped_input_valid(::Nothing, index) = true
 @inline _chopped_input_valid(mask::AbstractVector{Bool}, index) = mask[index]
 
+# A complete pair has a fixed optical sign independent of acquisition order.
+# Call only for valid operands. Keep subtraction and reference removal separate.
+@inline _chopped_delta(current, previous, fringed) =
+    fringed ? current - previous : previous - current
+
+@inline _detector_difference(value, valid) = valid ? value : oftype(value, NaN)
+
 function _stage_chopped_pair!(workspace, image, input_validity, current_is_fringed, indices)
     @inbounds for index in indices
         current_valid = _chopped_input_valid(input_validity, index) && isfinite(image[index])
         valid = current_valid && workspace.committed_validity[index]
         if valid
-            fringed = current_is_fringed ? image[index] : workspace.committed_image[index]
-            unfringed = current_is_fringed ? workspace.committed_image[index] : image[index]
-            value = fringed - unfringed
+            value = _chopped_delta(image[index], workspace.committed_image[index], current_is_fringed)
             valid = isfinite(value)
             workspace.staged_difference[index] = valid ? value : zero(eltype(image))
             workspace.staged_validity[index] = valid
@@ -455,7 +472,7 @@ end
 
 function _publish_chopped_pixels!(difference::AbstractMatrix, ::Nothing, workspace)
     @inbounds for i in eachindex(workspace.staged_difference)
-        difference[i] = workspace.staged_validity[i] ? workspace.staged_difference[i] : NaN32
+        difference[i] = _detector_difference(workspace.staged_difference[i], workspace.staged_validity[i])
     end
     return nothing
 end
@@ -661,15 +678,14 @@ optical role, trigger, or exposure clock describes the combined image.
             difference, nothing, pair_status, workspace, plan, image, nothing, image_sample,
         )
         result === nothing || return result
-        return AlgorithmProcessComplete(SampleMetadata(
-            image_sample;
-            trigger_high=nothing,
-            chopped_image_kind=nothing,
-            exposure_start=nothing,
-            reference_timestamp=nothing,
-            corrupted=false,
-        ))
+        return _detector_pair_result(image_sample)
     end
+end
+
+function _detector_pair_result(sample)
+    return AlgorithmProcessComplete(SampleMetadata(sample; trigger_high=nothing,
+        chopped_image_kind=nothing, exposure_start=nothing, reference_timestamp=nothing,
+        corrupted=false))
 end
 
 required_sample_metadata(::PreparedAlgorithm{ChoppedDetectorDifferenceF32}, input_name::Symbol) =
@@ -736,7 +752,7 @@ function _accumulate_chopped_pixels!(outputs, workspace, residual, image, coordi
         workspace.candidate_validity[i] = isfinite(current)
         complete || continue
         previous = workspace.committed_image[i]
-        delta = current_fringed ? current - previous : previous - current
+        delta = _chopped_delta(current, previous, current_fringed)
         value = delta - residual.reference_image[i]
         valid = workspace.committed_validity[i] && isfinite(value)
         validity[i] = valid

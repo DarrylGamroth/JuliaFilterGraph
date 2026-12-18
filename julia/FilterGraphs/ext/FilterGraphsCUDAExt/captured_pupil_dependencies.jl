@@ -13,7 +13,7 @@ function _cuda_ordered_pupil_region(nodes, routes, status, mirror_region)
         # The private layout qualifies the sole direct reconstructor edge and
         # rules out publication and feedback of speculative pupil pixels.
         pupil.output isa ext._PupilMajorPixels || continue
-        nodes[i+1] isa FG.CapturedNode{PyramidPupilReconstructorF32} || continue
+        nodes[i+1] isa FG.CapturedNode || continue
         routes[i+1] == (FG.NodeOutput{i,1}(),) || continue
         reconstructor = nodes[i+1].adapter
         reconstructor isa ext.PyramidPupilReconstruction || continue

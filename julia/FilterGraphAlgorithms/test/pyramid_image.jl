@@ -300,12 +300,13 @@ end
 
     reconstructor = row_major_matrix(Float32, mean_case["reconstructor"], 2, 6)
     reconstruction = prepare_algorithm(
-        PyramidReconstructorF32,
-        PyramidReconstructorF32Configuration(
-            reconstructed_count=2,
-            selected_coordinate_count=3,
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            input_schema=PYRAMID_I4Q_SIGNAL_V1, reconstructor_schema=PYRAMID_I4Q_RECONSTRUCTOR_V1,
+            output_count=2,
+            input_count=6,
             initial_reconstructor=vec(permutedims(reconstructor)),
-            reconstructed_schema=CONTROLLER_RESIDUAL_ERROR_V1,
+            output_schema=CONTROLLER_RESIDUAL_ERROR_V1,
         ),
     )
     reconstructed = zeros(Float32, 2)

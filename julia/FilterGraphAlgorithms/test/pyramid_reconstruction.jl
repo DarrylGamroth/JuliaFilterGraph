@@ -17,14 +17,15 @@ end
 function prepared_fixture()
     configuration = FIXTURE["configuration"]
     return prepare_algorithm(
-        PyramidReconstructorF32,
-        PyramidReconstructorF32Configuration(
-            reconstructed_count=configuration["reconstructed_count"],
-            selected_coordinate_count=configuration["selected_coordinate_count"],
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            input_schema=PYRAMID_I4Q_SIGNAL_V1, reconstructor_schema=PYRAMID_I4Q_RECONSTRUCTOR_V1,
+            output_count=configuration["reconstructed_count"],
+            input_count=2 * configuration["selected_coordinate_count"],
             initial_reconstructor=Float32.(
                 configuration["initial_reconstructor"],
             ),
-            reconstructed_schema=configuration["reconstructed_schema"],
+            output_schema=configuration["reconstructed_schema"],
         ),
     )
 end
@@ -46,30 +47,6 @@ end
     prepared = prepared_fixture()
     configuration = FIXTURE["configuration"]
 
-    @test algorithm_label(PyramidReconstructorF32) == "pwfs-reconstructor-f32"
-    @test FilterGraphAlgorithms.algorithm_failure_type(PyramidReconstructorF32) ===
-          DenseReconstructionFailure
-    fields = algorithm_configuration(PyramidReconstructorF32)
-    @test map(field -> field.name, fields) == (
-        :reconstructed_count,
-        :selected_coordinate_count,
-        :initial_reconstructor,
-        :reconstructed_schema,
-    )
-    @test all(
-        field -> field.update isa GraphRebuildConfiguration,
-        (fields[1], fields[2], fields[4]),
-    )
-    @test fields[3].update isa ConstructionConfiguration
-
-    ports = algorithm_ports(PyramidReconstructorF32)
-    @test map(port -> port.name, ports) == (
-        :signal,
-        :reconstructed,
-        :reconstructor,
-    )
-    @test ports[2].metadata_source === :signal
-    @test ports[3].role isa FilterGraphAlgorithms.SparseParameter
     formats = algorithm_formats(prepared)
     @test getproperty.(formats, :shape) == ((2, 2), (3,), (3, 4))
     @test getproperty.(formats, :schema) == (
@@ -158,21 +135,23 @@ end
 @testset "invalid pyramid preparation is rejected" begin
     schema = FIXTURE["configuration"]["reconstructed_schema"]
     @test_throws ArgumentError prepare_algorithm(
-        PyramidReconstructorF32,
-        PyramidReconstructorF32Configuration(
-            reconstructed_count=3,
-            selected_coordinate_count=0,
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            input_schema=PYRAMID_I4Q_SIGNAL_V1, reconstructor_schema=PYRAMID_I4Q_RECONSTRUCTOR_V1,
+            output_count=3,
+            input_count=0,
             initial_reconstructor=nothing,
-            reconstructed_schema=schema,
+            output_schema=schema,
         ),
     )
     @test_throws DimensionMismatch prepare_algorithm(
-        PyramidReconstructorF32,
-        PyramidReconstructorF32Configuration(
-            reconstructed_count=3,
-            selected_coordinate_count=2,
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            input_schema=PYRAMID_I4Q_SIGNAL_V1, reconstructor_schema=PYRAMID_I4Q_RECONSTRUCTOR_V1,
+            output_count=3,
+            input_count=4,
             initial_reconstructor=zeros(Float32, 11),
-            reconstructed_schema=schema,
+            output_schema=schema,
         ),
     )
 end

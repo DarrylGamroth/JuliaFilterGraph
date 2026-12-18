@@ -15,10 +15,13 @@ filter.graph = {
         {
             type = ndarray
             name = reconstruct
-            label = scc-reconstructor-f32
+            label = dense-vector-reconstructor-f32
             config = {
-                controller_coordinate_count = 2
-                selected_pixel_count = 4
+                output_count = 2
+                input_count = 4
+                input_schema = pipewireao/scc-selected-pixel-residuals-f32/1
+                reconstructor_schema = pipewireao/scc-reconstructor-f32/1
+                output_schema = pipewireao/controller-residual-error-f32/1
                 initial_reconstructor = null
             }
         }
@@ -47,10 +50,10 @@ filter.graph = {
     links = [
         {
             output = "residual:selected-residuals"
-            input = "reconstruct:selected-residuals"
+            input = "reconstruct:ordered-input"
         }
         {
-            output = "reconstruct:controller-residual-error"
+            output = "reconstruct:output"
             input = "law:input"
         }
         {
@@ -103,7 +106,7 @@ function prepare_scc_controller_graph()
         SCC_CONTROLLER_GRAPH;
         algorithms=(
             SccPixelResidualF32,
-            SccReconstructorF32,
+            DenseVectorReconstructorF32,
             LeakyIntegratorF32,
             ControllerToVdmF32,
         ),

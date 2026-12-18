@@ -873,6 +873,8 @@ measurement_frame_bytes(outputs,prepared,blocks,sequence) =
     prepared = measurement_fixture()
     outputs = (zeros(Float32,4),zeros(UInt32,4),zeros(UInt32,1))
     @test isconcretetype(fieldtype(typeof(prepared.plan),:source))
+    @test isnothing(prepared.plan.source.reconstructor)
+    @test isempty(prepared.workspace.source.candidate_reconstructed)
     for (sequence,frame) in enumerate(FIXTURE["frames"])
         blocks = fixture_blocks(frame)
         collected = zeros(Float32,4)

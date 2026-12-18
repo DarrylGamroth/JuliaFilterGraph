@@ -295,8 +295,16 @@ function test_resident_detector_chop(device, upload, synchronize)
         domain = ntuple(UInt8,16)
         for (sequence, kind) in ((1,ChoppedImageFringed),(2,ChoppedImageUnfringed),
                 (2,ChoppedImageFringed),(4,ChoppedImageFringed),(5,ChoppedImageMixed),
-                (6,ChoppedImageFringed),(7,ChoppedImageUnfringed),(8,ChoppedImageFringed))
-            sequence == 8 && (F.reset!(gpu); F.reset!(cpu))
+                (6,ChoppedImageFringed),(7,ChoppedImageUnfringed),(8,ChoppedImageFringed),
+                (8,ChoppedImageUnfringed),(9,ChoppedImageUnfringed),(10,ChoppedImageFringed),
+                (0,ChoppedImageFringed))
+            if sequence == 8 && kind == ChoppedImageUnfringed
+                F.recover!(gpu.workspace)
+                F.recover!(cpu.workspace)
+            elseif iszero(sequence)
+                F.reset!(gpu)
+                F.reset!(cpu)
+            end
             data = Float32[3 6 9; 4 0 7] .* sequence
             data[sequence % 6 + 1] = NaN32
             copyto!(raw,data)
@@ -313,10 +321,19 @@ function test_resident_detector_chop(device, upload, synchronize)
                 @test only(Array(out[2])) == UInt8(ChoppedImagePriming)
                 @test all(isnan, Array(out[1]))
             end
-            actual = F.process!(out...,gpu,raw,(image=sample,))
+            # An in-place difference must retain the raw exposure for the next pair.
+            destination = sequence == 7 ? (raw, out[2]) : out
+            actual = F.process!(destination..., gpu, raw, (image=sample,))
             synchronize()
-            @test isequal(actual,expected)
-            @test all(map((a,b) -> isequal(Array(a),b),out,outputs))
+            @test isequal(actual, expected)
+            @test all(map((a, b) -> isequal(Array(a), b), destination, outputs))
+            if sequence == 8 && kind == ChoppedImageUnfringed
+                @test actual === ChoppedImageSequenceInvalid
+            elseif sequence in (9, 0)
+                @test actual.complete && only(outputs[2]) == UInt8(ChoppedImagePriming)
+            elseif sequence == 10
+                @test only(outputs[2]) == UInt8(ChoppedImageComplete)
+            end
         end
     end
 end

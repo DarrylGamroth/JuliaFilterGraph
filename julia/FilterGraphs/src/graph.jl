@@ -724,8 +724,11 @@ function _select_slope_layouts(buffers, nodes, routes, outputs)
         edge in outputs && return ports
         consumer = findfirst(route -> edge in route, routes)
         isnothing(consumer) && return ports
-        nodes[consumer] isa PreparedNode{FilterGraphAlgorithms.ShackHartmannReconstructorF32} &&
-            routes[consumer] === (edge,) || return ports
+        target = nodes[consumer]
+        target isa PreparedNode{<:Union{FilterGraphAlgorithms.ShackHartmannReconstructorF32,
+            FilterGraphAlgorithms.DenseVectorReconstructorF32}} || return ports
+        target.prepared.plan.coordinates === :interleaved && routes[consumer] === (edge,) ||
+            return ports
         any(j -> j != consumer && edge in routes[j], eachindex(routes)) && return ports
         first(ports) isa Matrix{Float32} || return ports
         slopes = FilterGraphAlgorithms._interleaved_slopes(first(ports))

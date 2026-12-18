@@ -156,17 +156,15 @@ const FIXTURE = TOML.parsefile(
 end
 
 @testset "operation markers describe mathematical shape without execution policy" begin
-    @test algorithm_operation(SccReconstructorF32) isa DenseF32Operation
     @test algorithm_operation(DenseVectorReconstructorF32) isa DenseF32Operation
     @test algorithm_operation(ShackHartmannReconstructorF32) isa DenseF32Operation
-    @test algorithm_operation(PyramidReconstructorF32) isa DenseF32Operation
     @test algorithm_operation(ShackHartmannImageF32) isa
           ShackHartmannImageF32Operation
     @test algorithm_operation(ShackHartmannRowReconstructorF32) isa
           ShackHartmannRowReconstructionF32Operation
     @test algorithm_operation(PyramidRowReconstructorF32) isa
           PyramidRowReconstructionF32Operation
-    @test fieldcount(typeof(algorithm_operation(SccReconstructorF32))) == 0
+    @test fieldcount(typeof(algorithm_operation(DenseVectorReconstructorF32))) == 0
     @test all(
         declaration -> algorithm_operation(declaration) isa AlgorithmOperation,
         algorithms(),
@@ -402,7 +400,6 @@ end
         SccPixelResidualF32,
         SccSpatialCarrierDemodulationF32,
         SccWeightedRegularizedReconstructorF32,
-        SccReconstructorF32,
         SccCorrectionF32,
         MlLlowfsF32,
         CenterOfGravityF32,
@@ -426,7 +423,6 @@ end
         CurvaturePairedImageF32,
         CurvaturePairedChannelF32,
         PyramidMeasurementBlockF32,
-        PyramidReconstructorF32,
         PyramidRowReconstructorF32,
         PyramidReadoutReconstructorF32,
         PyramidReadoutMeasurementBlockF32,

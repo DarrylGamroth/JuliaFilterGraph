@@ -241,16 +241,21 @@ function run_catalog_regression_tests(device, upload, synchronize, record)
         @testset "Dense reconstruction and reverse VDM projection" begin
             coefficients = Float32[1, 0.5, -2, 3, -1, 2, 0.25, 0]
             input_shapes = ((Float32[3 1; 5 2],), (Float32[NaN 1; 0 2],), (Float32[0 4; -2 1],))
-            pyramid = PyramidReconstructorF32Configuration(reconstructed_count=2, selected_coordinate_count=2,
-                initial_reconstructor=coefficients, reconstructed_schema=SCHEMA)
+            pyramid = DenseVectorReconstructorF32Configuration(
+                input_schema=PYRAMID_I4Q_SIGNAL_V1, reconstructor_schema=PYRAMID_I4Q_RECONSTRUCTOR_V1,
+                output_count=2, input_count=4,
+                initial_reconstructor=coefficients, output_schema=SCHEMA)
             shack = ShackHartmannReconstructorF32Configuration(reconstructed_count=2, subaperture_count=2,
                 initial_reconstructor=coefficients, reconstructed_schema=SCHEMA)
-            scc = SccReconstructorF32Configuration(controller_coordinate_count=2, selected_pixel_count=4,
+            scc = DenseVectorReconstructorF32Configuration(
+                input_schema=SCC_SELECTED_PIXEL_RESIDUALS_V1,
+                output_schema=CONTROLLER_RESIDUAL_ERROR_V1, reconstructor_schema=SCC_RECONSTRUCTOR_V1,
+                output_count=2, input_count=4,
                 initial_reconstructor=coefficients)
             for (declaration, configuration, samples) in (
-                (PyramidReconstructorF32, pyramid, input_shapes),
+                (DenseVectorReconstructorF32, pyramid, input_shapes),
                 (ShackHartmannReconstructorF32, shack, input_shapes),
-                (SccReconstructorF32, scc, map(sample -> (vec(only(sample)),), input_shapes)),
+                (DenseVectorReconstructorF32, scc, map(sample -> (vec(only(sample)),), input_shapes)),
             )
                 @testset "$(nameof(declaration))" begin
                     runner(declaration, prepare_algorithm(declaration, configuration), samples)

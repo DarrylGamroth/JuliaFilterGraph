@@ -5,7 +5,14 @@ function _pupil_reconstructor_consumer(nodes, routes, source)
     consumers = findall(inputs -> source in inputs, routes)
     length(consumers) == 1 || return nothing
     consumer = only(consumers)
-    nodes[consumer] isa FilterGraphs.CapturedNode{PyramidPupilReconstructorF32} || return nothing
+    node = nodes[consumer]
+    if node isa FilterGraphs.CapturedNode{FilterGraphAlgorithms.DenseVectorReconstructorF32}
+        extension = Base.get_extension(FilterGraphAlgorithms, algorithm_extension)
+        extension !== nothing && node.adapter isa extension.PyramidPupilReconstruction ||
+            return nothing
+    elseif !(node isa FilterGraphs.CapturedNode{PyramidPupilReconstructorF32})
+        return nothing
+    end
     routes[consumer] == (source,) || return nothing
     return consumer
 end

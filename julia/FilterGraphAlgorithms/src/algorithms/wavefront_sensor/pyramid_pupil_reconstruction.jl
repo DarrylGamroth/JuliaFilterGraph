@@ -236,46 +236,17 @@ from pupil pixel units to output units.
                 ),
             ),
             PWFS_RECONSTRUCTOR_V1;
-            replace=_replace_pyramid_pupil_reconstructor,
+            replace=_replace_vector_reconstructor,
         ),
     )
 
-    prepare(configuration) = begin
-        reconstruction_pixel_count = Base.Checked.checked_mul(
-            configuration.selected_pixel_count,
-            PYRAMID_PUPIL_COUNT,
-        )
-        plan = DenseReconstructorPlan(
-            Float32,
-            configuration.reconstructed_count,
-            reconstruction_pixel_count,
-            configuration.initial_reconstructor,
-        )
-        storage = configuration.coefficient_storage
-        if storage == "fp32-row-major"
-            plan = _prepare_row_major_pupil_reconstructor(plan)
-        elseif storage == "fp32" || storage == "fp16"
-            plan = _prepare_pyramid_pupil_reconstructor(
-                _configure_dense_reconstructor_storage(plan, storage), nothing,
-            )
-        else
-            throw(ArgumentError("coefficient_storage must be fp32, fp16, or fp32-row-major"))
-        end
-        # Replacement preserves the Workspace even when the active row count
-        # changes. Reserve the full logical extent once during preparation.
-        workspace = _prepared_dense_reconstructor_workspace(
-            zeros(Float32, reconstruction_pixel_count),
-            zeros(Float32, configuration.reconstructed_count),
-        )
-        (plan=plan, workspace=workspace)
-    end
+    prepare(configuration) = _prepare_measurement_projection(
+        :pupil_major, configuration.reconstructed_count,
+        Base.Checked.checked_mul(configuration.selected_pixel_count, PYRAMID_PUPIL_COUNT),
+        configuration.initial_reconstructor, configuration.coefficient_storage,
+    )
 
-    process!(plan, workspace) = begin
-        _process_pyramid_pupil_reconstruction!(
-            reconstructed,
-            workspace,
-            plan,
-            reconstruction_pixels,
-        )
-    end
+    process!(plan, workspace) = _process_dense_vector_reconstruction!(
+        reconstructed, workspace, plan, reconstruction_pixels,
+    )
 end

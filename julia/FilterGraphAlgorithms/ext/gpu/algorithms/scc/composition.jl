@@ -115,7 +115,7 @@ end
         output_valid = paired && valid && history_validity[i]
         if output_valid
             previous = history[i]
-            value = iszero(flags[2]) ? previous - current : current - previous
+            value = FilterGraphAlgorithms._chopped_delta(current, previous, !iszero(flags[2]))
             output_valid = isfinite(value)
         end
         if difference !== nothing
@@ -160,24 +160,11 @@ function ChoppedPairMetadata(ws)
         nothing, ws.committed_duration, 0, ws.committed_kind, ChoppedImageFringed)
 end
 
-function FilterGraphAlgorithms.commit!(state::ChoppedPairMetadata)
-    if state.candidate_ready
-        state.committed_primed = state.candidate_primed
-        state.committed_kind = state.candidate_kind
-        state.committed_identity = state.candidate_identity
-        state.committed_duration = state.candidate_duration
-        state.candidate_ready = false
-    end
-    return state
-end
-
-function reset!(state::ChoppedPairMetadata)
-    state.committed_primed = state.candidate_ready = state.candidate_primed = false
-    state.committed_identity = state.candidate_identity = nothing
-    state.committed_duration = state.candidate_duration = 0
-    state.committed_kind = state.candidate_kind = ChoppedImageFringed
-    return state
-end
+FilterGraphAlgorithms.commit!(state::ChoppedPairMetadata) =
+    FilterGraphAlgorithms._commit_chopped_pair!(state)
+reset!(state::ChoppedPairMetadata) = FilterGraphAlgorithms._reset_chopped_pair!(state)
+FilterGraphAlgorithms.recover!(state::ChoppedPairMetadata) =
+    FilterGraphAlgorithms._recover_chopped_pair!(state)
 
 struct CapturedChoppedImage{K,F,P,W}
     kernel::K
@@ -211,18 +198,8 @@ _admit_chopped_capture!(adapter::CapturedChoppedImage, sample) =
 function _admit_chopped_sample!(plan, workspace, sample)
     admission = FilterGraphAlgorithms._chopped_image_admission(plan, workspace, sample)
     admission isa ChoppedImageDifferenceFailure && return admission
-    kind = admission.trigger_high ? plan.trigger_high_kind :
-        plan.trigger_high_kind == ChoppedImageFringed ? ChoppedImageUnfringed : ChoppedImageFringed
-    primed = !(plan.require_acquisition_identity &&
-        (FilterGraphAlgorithms.sample_chopped_image_kind(sample) == ChoppedImageMixed || sample.corrupted))
-    paired = primed && admission.adjacent && workspace.committed_primed &&
-        workspace.committed_kind != kind
-    workspace.candidate_kind = kind
-    workspace.candidate_identity = plan.require_acquisition_identity ?
-        FilterGraphAlgorithms.sample_acquisition_identity(sample) : nothing
-    workspace.candidate_duration = plan.require_acquisition_identity ?
-        FilterGraphAlgorithms.sample_exposure_duration_nanoseconds(sample) : UInt64(0)
-    workspace.candidate_primed = primed
+    kind, paired = FilterGraphAlgorithms._begin_chopped_pair!(workspace, plan,
+        admission.trigger_high, admission.adjacent, sample)
     workspace.candidate_ready = true
     return Int32(paired), Int32(kind == ChoppedImageFringed)
 end

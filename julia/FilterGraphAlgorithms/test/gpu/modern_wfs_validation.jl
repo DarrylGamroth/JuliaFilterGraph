@@ -30,17 +30,19 @@ function pyramid_graph(; calibration=:none, overflow=false)
                       normalization_policy = mean-valid-flux incidence_flux = 0.0
                       i4q_support = [true] initial_optical_gain = null
                       initial_reference_signal = [-2 -1] } }
-                { type = ndarray name = reconstruct label = pwfs-reconstructor-f32
-                  config = { reconstructed_count = 1 selected_coordinate_count = 1
+                { type = ndarray name = reconstruct label = dense-vector-reconstructor-f32
+                  config = { output_count = 1 input_count = 2
+                      input_schema = pipewireao/pyramid-i4q-signal-f32/1
+                      reconstructor_schema = pipewireao/pyramid-i4q-reconstructor-f32/1
                       initial_reconstructor = [$coefficient 0.5]
-                      reconstructed_schema = pipewireao/controller-residual-error-f32/1 } }
+                      output_schema = pipewireao/controller-residual-error-f32/1 } }
             ]
-            links = [ $link { output = "measure:signal" input = "reconstruct:signal" } ]
+            links = [ $link { output = "measure:signal" input = "reconstruct:ordered-input" } ]
             inputs = [ $image_inputs "measure:pupil-origins" "measure:i4q-support"
                 "measure:reference-signal" "measure:optical-gain" "reconstruct:reconstructor" ]
-            outputs = [ "reconstruct:reconstructed" "measure:signal" "measure:normalization-divisor" ]
+            outputs = [ "reconstruct:output" "measure:signal" "measure:normalization-divisor" ]
         }
-        """; algorithms=(PixelCalibrationU16F32, PyramidImageF32, PyramidReconstructorF32))
+        """; algorithms=(PixelCalibrationU16F32, PyramidImageF32, DenseVectorReconstructorF32))
 end
 
 function shack_graph(; overflow=false)

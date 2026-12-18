@@ -17,10 +17,12 @@ end
 function prepared_scc_reconstructor()
     configuration = FIXTURE["configuration"]
     return prepare_algorithm(
-        SccReconstructorF32,
-        SccReconstructorF32Configuration(
-            controller_coordinate_count=configuration["controller_coordinate_count"],
-            selected_pixel_count=configuration["selected_pixel_count"],
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            input_schema=SCC_SELECTED_PIXEL_RESIDUALS_V1,
+            output_schema=CONTROLLER_RESIDUAL_ERROR_V1, reconstructor_schema=SCC_RECONSTRUCTOR_V1,
+            output_count=configuration["controller_coordinate_count"],
+            input_count=configuration["selected_pixel_count"],
             initial_reconstructor=Float32.(
                 configuration["initial_reconstructor"],
             ),
@@ -33,24 +35,6 @@ function scc_reconstruction_allocation_bytes(output, prepared, input)
 end
 
 @testset "SCC reconstructor declares the pixel-to-controller boundary" begin
-    @test algorithm_label(SccReconstructorF32) == "scc-reconstructor-f32"
-    @test FilterGraphAlgorithms.algorithm_failure_type(SccReconstructorF32) ===
-          DenseReconstructionFailure
-    @test map(field -> field.name, algorithm_configuration(SccReconstructorF32)) == (
-        :controller_coordinate_count,
-        :selected_pixel_count,
-        :initial_reconstructor,
-        :coefficient_storage,
-    )
-    ports = algorithm_ports(SccReconstructorF32)
-    @test map(port -> port.name, ports) == (
-        Symbol("selected-residuals"),
-        Symbol("controller-residual-error"),
-        :reconstructor,
-    )
-    @test ports[2].metadata_source === Symbol("selected-residuals")
-    @test ports[3].role isa FilterGraphAlgorithms.SparseParameter
-
     formats = algorithm_formats(prepared_scc_reconstructor())
     @test getproperty.(formats, :shape) == ((4,), (2,), (2, 4))
     @test getproperty.(formats, :schema) == (
@@ -74,8 +58,7 @@ end
     @test process!(output, prepared, input) === nothing
     @test output == Float32.(replacement["controller_residual_error"])
 
-    legacy_selected_pixel_to_output = transpose(matrix)
-    @test output == transpose(legacy_selected_pixel_to_output) * input
+    @test output == matrix * input
 end
 
 @testset "SCC reconstructor rejects invalid inputs and supports views" begin
@@ -110,18 +93,22 @@ end
 
 @testset "SCC reconstructor preparation is validated" begin
     @test_throws ArgumentError prepare_algorithm(
-        SccReconstructorF32,
-        SccReconstructorF32Configuration(
-            controller_coordinate_count=0,
-            selected_pixel_count=4,
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            input_schema=SCC_SELECTED_PIXEL_RESIDUALS_V1,
+            output_schema=CONTROLLER_RESIDUAL_ERROR_V1, reconstructor_schema=SCC_RECONSTRUCTOR_V1,
+            output_count=0,
+            input_count=4,
             initial_reconstructor=nothing,
         ),
     )
     @test_throws DimensionMismatch prepare_algorithm(
-        SccReconstructorF32,
-        SccReconstructorF32Configuration(
-            controller_coordinate_count=2,
-            selected_pixel_count=4,
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            input_schema=SCC_SELECTED_PIXEL_RESIDUALS_V1,
+            output_schema=CONTROLLER_RESIDUAL_ERROR_V1, reconstructor_schema=SCC_RECONSTRUCTOR_V1,
+            output_count=2,
+            input_count=4,
             initial_reconstructor=zeros(Float32, 7),
         ),
     )
@@ -135,10 +122,12 @@ end
     @test prepared.plan === original_plan
 
     overflowing = prepare_algorithm(
-        SccReconstructorF32,
-        SccReconstructorF32Configuration(
-            controller_coordinate_count=2,
-            selected_pixel_count=2,
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            input_schema=SCC_SELECTED_PIXEL_RESIDUALS_V1,
+            output_schema=CONTROLLER_RESIDUAL_ERROR_V1, reconstructor_schema=SCC_RECONSTRUCTOR_V1,
+            output_count=2,
+            input_count=2,
             initial_reconstructor=nothing,
         ),
     )
@@ -152,15 +141,6 @@ end
     @test process!(output, overflowing, input) ===
           DenseReconstructionNonFiniteOutput
     @test scc_reconstruction_allocation_bytes(output, overflowing, input) == 0
-end
-
-@testset "SCC reconstructor public API exports" begin
-    for name in (
-        :SccReconstructorF32,
-        :SccReconstructorF32Configuration,
-    )
-        @test Base.isexported(FilterGraphAlgorithms, name)
-    end
 end
 
 end

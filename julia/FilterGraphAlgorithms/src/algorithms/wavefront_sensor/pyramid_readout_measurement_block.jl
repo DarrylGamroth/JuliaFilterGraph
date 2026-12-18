@@ -1,10 +1,8 @@
 """
 Detector-readout pyramid sensing that publishes newly ready normalized pixels.
 
-The existing readout reconstructor owns the detector mapping, selected-pixel
-completion groups, and previous-frame normalization gain. A zero one-row
-reconstructor lets this declaration reuse those scientific rules while the
-Graph's incremental dense reconstructor owns the actual MVM.
+Share detector mapping, completion groups and previous-frame normalization
+with the fused path. Only the downstream incremental reconstructor owns a matrix.
 """
 struct PyramidReadoutMeasurementBlockPlan{
     Source<:PyramidReadoutReconstructionPlan,
@@ -14,28 +12,14 @@ end
 
 """
 Mutable scratch for [`PyramidReadoutMeasurementBlockF32`](@ref). Owns its
-readout normalization workspace and terminal pixel, mean-intensity, and
-reconstruction buffers; callers must not share a prepared workspace across
-concurrent process calls.
+readout normalization workspace. Do not share it across concurrent process calls.
 """
-mutable struct PyramidReadoutMeasurementBlockWorkspace
+struct PyramidReadoutMeasurementBlockWorkspace
     source::PyramidReadoutReconstructionWorkspace
-    terminal_pixels::Matrix{Float32}
-    terminal_mean::Vector{Float32}
-    terminal_reconstructed::Vector{Float32}
 end
 
-function PyramidReadoutMeasurementBlockWorkspace(
-    plan::PyramidReadoutMeasurementBlockPlan,
-)
-    selected = length(plan.source.normalization.selected_pixel_offsets)
-    return PyramidReadoutMeasurementBlockWorkspace(
-        PyramidReadoutReconstructionWorkspace(plan.source),
-        zeros(Float32, PYRAMID_PUPIL_COUNT, selected),
-        zeros(Float32, 1),
-        zeros(Float32, 1),
-    )
-end
+PyramidReadoutMeasurementBlockWorkspace(plan::PyramidReadoutMeasurementBlockPlan) =
+    PyramidReadoutMeasurementBlockWorkspace(PyramidReadoutReconstructionWorkspace(plan.source))
 
 function commit!(workspace::PyramidReadoutMeasurementBlockWorkspace)
     commit!(workspace.source)
@@ -90,9 +74,6 @@ function _validate_pyramid_readout_measurement_block(
     length(count) == 1 || throw(
         DimensionMismatch("pyramid measurement count must have length one"),
     )
-    size(readout_block) == detector_readout_block_shape(plan.source.readout) || throw(
-        DimensionMismatch("pyramid readout block has an invalid shape"),
-    )
     _validate_pyramid_readout_measurement_block_output(measurements, readout_block, workspace)
     _validate_pyramid_readout_measurement_block_output(columns, readout_block, workspace)
     _validate_pyramid_readout_measurement_block_output(count, readout_block, workspace)
@@ -125,10 +106,7 @@ function _process_pyramid_readout_measurement_block!(
         plan,
         readout_block,
     )
-    result = _process_pyramid_readout_reconstruction!(
-        workspace.terminal_pixels,
-        workspace.terminal_mean,
-        workspace.terminal_reconstructed,
+    result = _stage_pyramid_readout!(
         workspace.source,
         plan.source,
         readout_block,
@@ -273,16 +251,10 @@ is used while the current mean is accumulated.
             mask[row, column] for row in axes(mask, 1) for column in axes(mask, 2)
         ]
         normalization = PyramidPixelPlan{Float32}(row_major_mask)
-        dummy = DenseReconstructorPlan(
-            Float32,
-            1,
-            normalization.output_pixel_count,
-            nothing,
-        )
         source = PyramidReadoutReconstructionPlan(
             regions,
             normalization,
-            dummy,
+            nothing,
             readout,
         )
         plan = PyramidReadoutMeasurementBlockPlan(source)

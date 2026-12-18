@@ -81,20 +81,20 @@ function prepare_capture(
         frame_status, node_index)
 end
 
-capture_support(::Type{SccReconstructorF32}, ::DeviceType) = SupportsCapture()
-function prepare_capture(
-        protocol::CompleteTransition, device::DeviceType,
-        prepared::PreparedAlgorithm{SccReconstructorF32, <:DenseReconstructorPlan},
-        outputs::Tuple, inputs::Tuple, frame_status, node_index::Int32, workgroups = nothing)
-    return _prepare_capture(protocol, device, prepared, outputs, inputs,
-        frame_status, node_index, workgroups)
-end
-
 capture_support(::Type{DenseVectorReconstructorF32}, ::DeviceType) = SupportsCapture()
 function prepare_capture(
         protocol::CompleteTransition, device::DeviceType,
         prepared::PreparedAlgorithm{DenseVectorReconstructorF32, <:DenseReconstructorPlan},
         outputs::Tuple, inputs::Tuple, frame_status, node_index::Int32, workgroups = nothing)
+    # Resolve the same coordinate convention once, before recording any kernels.
+    order = prepared.plan.coordinates
+    if order === :axis_major
+        return _prepare_i4q_capture(protocol, device, prepared, outputs, inputs,
+            frame_status, node_index, workgroups)
+    elseif order in (:interleaved, :pupil_major)
+        declaration = order === :interleaved ? ShackHartmannReconstructorF32 : PyramidPupilReconstructorF32
+        prepared = PreparedAlgorithm(declaration, prepared.plan, prepared.workspace, prepared.formats)
+    end
     return _prepare_capture(protocol, device, prepared, outputs, inputs,
         frame_status, node_index, workgroups)
 end
@@ -151,15 +151,6 @@ function prepare_capture(
         outputs::Tuple, inputs::Tuple, frame_status, node_index::Int32)
     return _prepare_capture(protocol, device, prepared, outputs, inputs,
         frame_status, node_index)
-end
-
-capture_support(::Type{PyramidReconstructorF32}, ::DeviceType) = SupportsCapture()
-function prepare_capture(
-        protocol::CompleteTransition, device::DeviceType,
-        prepared::PreparedAlgorithm{PyramidReconstructorF32, <:DenseReconstructorPlan, <:DenseReconstructorWorkspace},
-        outputs::Tuple, inputs::Tuple, frame_status, node_index::Int32, workgroups = nothing)
-    return _prepare_capture(protocol, device, prepared, outputs, inputs,
-        frame_status, node_index, workgroups)
 end
 
 capture_support(::Type{ShackHartmannImageF32}, ::DeviceType) = SupportsCapture()

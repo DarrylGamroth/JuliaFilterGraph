@@ -78,4 +78,37 @@ end
         @test all(==(pixels), actual.var"reconstruction-pixels")
     end
 end
+@testset "Calibrated four-pupil projection, tap=$tap" for tap in (true, false)
+    description = (
+        nodes=[
+            (name="pupil", label="pyramid-pupil-image-f32",
+                config=(image_size=(2, 4), pupil_size=(1, 2),
+                    pupil_origins=[[0, 0], [1, 0], [0, 2], [1, 2]], pupil_mask=[true, true])),
+            (name="project", label="dense-vector-reconstructor-f32",
+                config=(input_count=8, output_count=1, initial_reconstructor=Float32.(1:8),
+                    input_schema=PYRAMID_RECONSTRUCTION_PIXELS_V1,
+                    reconstructor_schema=PWFS_RECONSTRUCTOR_V1,
+                    output_schema=CONTROLLER_RESIDUAL_ERROR_V1)),
+        ],
+        links=["pupil:reconstruction-pixels" => "project:ordered-input"],
+        inputs=["pupil:image"],
+        outputs=tap ? ["project:output", "pupil:reconstruction-pixels"] : ["project:output"],
+    )
+    algorithms = (PyramidPupilImageF32, DenseVectorReconstructorF32)
+    cpu = prepare_graph(description; algorithms)
+    gpu = prepare_captured_graph(prepare_graph(description; algorithms), AMDGPU.device())
+    # Unequal pixels distinguish pupil-major order from Julia's linear indexing.
+    for graph in (cpu, gpu)
+        out = (output=Float32[71],)
+        tap && (out = merge(out, (var"reconstruction-pixels"=zeros(Float32, 4, 2),)))
+        @test all(values(FG.process!(out, graph, (image=ones(Float32, 2, 4),))))
+        @test only(out.output) == 0
+        @test FG.process!(out, graph, (image=fill(NaN32, 2, 4),)) === PyramidPixelImageNonFiniteInput
+        @test only(out.output) == 0
+        image = Float32[1 2 3 4; 5 6 7 8]
+        @test all(values(FG.process!(out, graph, (; image))))
+        @test only(out.output) == 196
+        tap && @test out.var"reconstruction-pixels" == Float32[1 2; 5 6; 3 4; 7 8]
+    end
+end
 end

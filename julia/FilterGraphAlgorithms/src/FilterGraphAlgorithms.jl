@@ -126,7 +126,6 @@ include("algorithms/docrime/interaction_matrix.jl")
 include("algorithms/calibration/adapters.jl")
 include("algorithms/scc/push_pull_response.jl")
 include("algorithms/scc/reconstructor_preparation.jl")
-include("algorithms/scc/reconstruction.jl")
 include("algorithms/scc/correction.jl")
 include("algorithms/wavefront_sensor/llowfs_model.jl")
 include("algorithms/wavefront_sensor/ml_llowfs.jl")
@@ -171,7 +170,6 @@ algorithms() = (
     SccPixelResidualF32,
     SccSpatialCarrierDemodulationF32,
     SccWeightedRegularizedReconstructorF32,
-    SccReconstructorF32,
     SccCorrectionF32,
     MlLlowfsF32,
     CenterOfGravityF32,
@@ -195,7 +193,6 @@ algorithms() = (
     CurvaturePairedImageF32,
     CurvaturePairedChannelF32,
     PyramidMeasurementBlockF32,
-    PyramidReconstructorF32,
     PyramidRowReconstructorF32,
     PyramidReadoutReconstructorF32,
     PyramidReadoutMeasurementBlockF32,
@@ -772,8 +769,6 @@ export PyramidPupilFluxU16F64
 export PyramidPupilFluxU16F64Configuration
 export PyramidPupilReconstructorF32
 export PyramidPupilReconstructorF32Configuration
-export PyramidReconstructorF32
-export PyramidReconstructorF32Configuration
 export PyramidPixelRowF32
 export PyramidPixelRowF32Configuration
 export PyramidPixelRowFailure
@@ -972,8 +967,6 @@ export SccSpatialCarrierDemodulationInvalidPairStatus
 export SccSpatialCarrierDemodulationPlan
 export SccSpatialCarrierDemodulationWorkspace
 export SccSpatialCarrierDemodulationF32Operation
-export SccReconstructorF32
-export SccReconstructorF32Configuration
 export SccReconstructorCalibration
 export SccReconstructorDiagnostics
 export SccReconstructorPreparationPlan
