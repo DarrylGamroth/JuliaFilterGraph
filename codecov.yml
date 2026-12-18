@@ -10,3 +10,6 @@ coverage:
       CUDA:
         target: auto
         flags: [CUDA]
+      AMDGPU:
+        target: auto
+        flags: [AMDGPU]

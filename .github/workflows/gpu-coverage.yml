@@ -1,0 +1,60 @@
+name: GPU coverage
+
+on:
+  workflow_dispatch:
+    inputs:
+      backend:
+        description: Hardware coverage flag
+        required: true
+        type: choice
+        options: [CUDA, AMDGPU]
+      tested_sha:
+        description: Commit tested on the GPU host
+        required: true
+        type: string
+      report:
+        description: Base64 encoded XZ compressed LCOV from test/coverage/gpu.sh
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify the tested commit and unpack only the coverage report
+        env:
+          BACKEND: ${{ inputs.backend }}
+          TESTED_SHA: ${{ inputs.tested_sha }}
+          REPORT: ${{ inputs.report }}
+        shell: bash
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_SHA" = "$TESTED_SHA"
+          printf '%s' "$REPORT" | base64 --decode | xz --decompress --memlimit=128MiB | head -c 1048577 > gpu.info
+          test "$(wc -c < gpu.info)" -le 1048576
+          [[ $BACKEND == CUDA || $BACKEND == AMDGPU ]]
+          for package in FilterGraphs FilterGraphAlgorithms; do
+            awk -v ext="julia/$package/ext/$package${BACKEND}Ext" '
+              /^SF:/ { active = ($0 == "SF:" ext ".jl" || index($0, "SF:" ext "/") == 1) }
+              active && /^DA:[0-9]+,[1-9]/ { hit = 1 }
+              END { exit !hit }
+            ' gpu.info
+          done
+          if grep -qvE '^(SF:julia/(FilterGraphAlgorithms|FilterGraphs|FilterGraphPipeWire)/(src|ext)/([[:alnum:]_-]+/)*[[:alnum:]_-]+\.jl|DA:[0-9]+,[0-9]+|L[HF]:[0-9]+|end_of_record)$' gpu.info; then
+            echo "Unexpected LCOV record" >&2
+            exit 1
+          fi
+      - uses: codecov/codecov-action@v5
+        with:
+          use_oidc: true
+          disable_search: true
+          files: gpu.info
+          flags: ${{ inputs.backend }}
+          fail_ci_if_error: true

@@ -10,8 +10,10 @@ function run_eager_capability_tests(device; additional=())
             ShackHartmannReadoutReconstructorF32, PyramidPixelRowF32, PyramidMeasurementBlockF32,
             PyramidRowReconstructorF32, PyramidReadoutReconstructorF32,
             PyramidReadoutMeasurementBlockF32, IncrementalDenseReconstructorF32)
-        for declaration in FilterGraphAlgorithms.algorithms()
-            expected = declaration in eager ? NoCapture : SupportsCapture
+        # Welch uses a host FFT plan and has no eager device implementation.
+        host_only = (WelchPsdF32,)
+        @testset "$declaration" for declaration in FilterGraphAlgorithms.algorithms()
+            expected = declaration in eager || declaration in host_only ? NoCapture : SupportsCapture
             @test capture_support(declaration, device) isa expected
         end
         @test all(D -> capture_support(D, device) isa SupportsCapture, additional)
