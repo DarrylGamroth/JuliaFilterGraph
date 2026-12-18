@@ -9,24 +9,26 @@ windows. Its matching identity is separate from this pre-admission contract.
 """
 function required_input_sample_metadata end
 
-function _trace_required_fact!(facts,graph,::ExternalInput{Index},fact) where {Index}
-    fact in facts[Index] || push!(facts[Index],fact)
-    return nothing
-end
-function _trace_required_fact!(facts,graph,::NodeOutput{Node,Port},fact) where {Node,Port}
-    source=graph.nodes[Node].output_metadata_sources[Port]
-    iszero(source) && throw(ArgumentError("required sample fact $fact has no declared external metadata source"))
-    return _trace_required_fact!(facts,graph,graph.input_routes[Node][source],fact)
-end
 function required_input_sample_metadata(graph::PreparedGraph)
-    facts=[Symbol[] for _ in keys(graph.input_formats)]
-    for (index,node) in enumerate(graph.nodes), (port,name) in enumerate(node.input_names)
-        for fact in FilterGraphAlgorithms.required_sample_metadata(node.prepared,name)
-            _trace_required_fact!(facts,graph,graph.input_routes[index][port],fact)
+    facts = map(_ -> Symbol[], graph.input_formats)
+    foreach(graph.nodes, graph.input_routes) do node, routes
+        for (name, route) in zip(node.input_names, routes)
+            source_facts = nothing
+            for fact in FilterGraphAlgorithms.required_sample_metadata(node.prepared, name)
+                if isnothing(source_facts)
+                    source = _metadata_source_input(graph, route)
+                    iszero(source) && throw(ArgumentError(
+                        "required sample fact $fact has no declared external metadata source",
+                    ))
+                    source_facts = facts[source]
+                end
+                fact in source_facts || push!(source_facts, fact)
+            end
         end
     end
-    return NamedTuple{keys(graph.input_formats)}(Tuple(Tuple(value) for value in facts))
+    return map(Tuple, facts)
 end
+
 function required_input_sample_metadata(graph::PreparedComposition)
     all_facts=required_input_sample_metadata(graph.graph)
     return NamedTuple{keys(graph.input_formats)}(map(name -> getproperty(all_facts,name),keys(graph.input_formats)))

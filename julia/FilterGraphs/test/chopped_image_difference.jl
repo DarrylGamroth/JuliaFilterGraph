@@ -135,6 +135,42 @@ function prepare_chopped_metadata_graph()
     )
 end
 
+@testset "required sample facts follow the same routes as output metadata" begin
+    # Both chopped nodes need the same facts from the external signal.
+    pair(name, schema) = (name=name, label="chopped-image-difference-f32",
+        config=(pixel_count=2, trigger_high_is_fringed=true,
+            require_acquisition_identity=true, input_schema=schema))
+    probe = (name=:probe, label="zonal-push-pull-f32",
+        config=(amplitudes=Float32[1, 2], excitation_schema=SCC_CHOPPED_IMAGE_DIFFERENCE_V1))
+    nodes = (
+        (name=:gate, label="test-gate-f32", config=(extent=2,)),
+        probe,
+        pair(:first, "test.signal.f32/1"),
+        pair(:second, SCC_CHOPPED_IMAGE_DIFFERENCE_V1),
+    )
+    inputs = (first_valid="first:input-validity", signal="gate:input",
+        second_valid="second:input-validity")
+    outputs = (difference="second:difference", generated="probe:excitation")
+    routed(source) = prepare_graph((; nodes, inputs, outputs,
+        links=("gate:output" => "first:image", source => "second:image"));
+        algorithms=(TestGateF32, ZonalPushPullF32, ChoppedImageDifferenceF32))
+
+    graph = routed("first:difference")
+    @test FilterGraphs.output_metadata_source_inputs(graph) == (2, 0)
+    @test required_input_sample_metadata(graph) == (first_valid=(),
+        signal=(:acquisition_identity, :exposure_duration_nanoseconds, :chopped_image_kind),
+        second_valid=())
+
+    generated = routed("probe:excitation")
+    @test FilterGraphs.output_metadata_source_inputs(generated) == (0, 0)
+    expected = ArgumentError("required sample fact acquisition_identity has no declared external metadata source")
+    @test_throws expected required_input_sample_metadata(generated)
+
+    source_only = prepare_graph((nodes=(probe,), inputs=(), outputs=(generated="probe:excitation",));
+        algorithms=(ZonalPushPullF32,))
+    @test required_input_sample_metadata(source_only) == NamedTuple()
+end
+
 @testset "C-RED trigger metadata drives chopped differencing in-band" begin
     graph = prepare_chopped_metadata_graph()
     @test map(node -> node.name, graph.nodes) == (:chopped, :gate)
