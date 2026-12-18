@@ -194,7 +194,7 @@ end
 @testset "CUDA selection snapshots preparation and respects upstream disposition" begin
     matrix = selection_matrix([3, 2, 3], 4)
     case = controller_adapter(matrix)
-    fill!(case.prepared.plan.controller_to_vdm, 7)
+    replace_parameter!(case.prepared, "controller-to-vdm", fill(7f0, size(matrix)))
     step!() = enqueue!(case.captured)
     executable = record!(step!)
     copyto!(case.input, Float32[-0.0, 0.125, -0.25, 0.5])
@@ -266,7 +266,7 @@ end
 @testset "CUDA identity snapshots preparation and respects upstream disposition" begin
     case = controller_adapter(Matrix{Float32}(I, 3, 3))
     # Matrix metadata is consumed during cold preparation, never during replay.
-    fill!(case.prepared.plan.controller_to_vdm, 7)
+    replace_parameter!(case.prepared, "controller-to-vdm", fill(7f0, 3, 3))
     step!() = enqueue!(case.captured)
     executable = record!(step!)
     copyto!(case.input, Float32[-0.0, 0.125, -0.25])

@@ -66,20 +66,20 @@ end
             reconstructor_schema = test/matrix/1 } }
         """ for (name, k) in zip(("a", "b", "c", "d"), 2:5)], " ")
     links = """
-        { output = "reconstruct:reconstructed" input = "a:ordered-input" }
+        { output = "reconstruct:output" input = "a:ordered-input" }
         { output = "a:output" input = "b:ordered-input" }
-        { output = "reconstruct:reconstructed" input = "c:ordered-input" }
+        { output = "reconstruct:output" input = "c:ordered-input" }
         { output = "c:output" input = "d:ordered-input" }
         """
     config = replace(read(path, String),
         r"\]\s*links = \[" => "$nodes ] links = [ $links",
-        "outputs = [ \"reconstruct:reconstructed\" ]" =>
+        "outputs = [ { name = reconstructed endpoint = \"reconstruct:output\" } ]" =>
             """outputs = [ { name = u endpoint = "b:output" } { name = v endpoint = "d:output" } ]""")
     mktemp() do file, io
         write(io, config)
         flush(io)
         owner = prepare_gpu_readout_graph(file, CUDA.device();
-            algorithms=(PyramidReadoutMeasurementBlockF32, IncrementalDenseReconstructorF32,
+            algorithms=(PyramidReadoutMeasurementBlockF32,
                 DenseVectorReconstructorF32))
         try
             check_fork(owner.backend.suffix_graph)
