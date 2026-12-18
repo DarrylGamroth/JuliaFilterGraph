@@ -208,8 +208,9 @@ function workload(bank, samples, count, policy, phase_ns)
         end
 
         latest = Ref(0)
+        # Keep each callback's exposure local so Julia need not box the arrival loop's e.
         function record(decision)
-            e = plan[ordinal(decision.identity, restart)]
+            local e = plan[ordinal(decision.identity, restart)]
             e.outcome == :pending || error("decided exposure twice")
             e.outcome = decision.outcome
             e.cycle = cycle
@@ -219,7 +220,7 @@ function workload(bank, samples, count, policy, phase_ns)
             latest[] = e.ordinal
         end
         function can_apply(decision, now)
-            e = plan[ordinal(decision.identity, restart)]
+            local e = plan[ordinal(decision.identity, restart)]
             e.guard_ns = now
             e.guard = if now - decision.close_ns > MAX_AGE_NS
                 :age
@@ -232,7 +233,7 @@ function workload(bank, samples, count, policy, phase_ns)
         end
         function stage(output, metadata, decision, now)
             sample_acquisition_identity(metadata.command) == decision.identity || error("wrong command origin")
-            e = plan[latest[]]
+            local e = plan[latest[]]
             e.staged_ns = now
             copyto!(transport_buffer, output.command)
             copyto!(view(proposed, :, e.ordinal), output.command)

@@ -39,6 +39,14 @@ receiver checks the age again when applying the command. PipeWire supplies the
 driver clock. The [multi-rate example](../../examples/multirate-exposure/README.md#shutter-deadlines)
 shows how to connect the graph and the host.
 
+For allocation-free service, prepare the owner and reusable buffers before
+the first exposure. Warm the concrete callbacks and exercise both normal
+and expired inputs. The scheduled modal controller test checks zero Julia
+heap bytes from registration through synchronous publication, including
+mixed input types, prediction, numerical rejection and recovery. The budget
+includes the test callbacks and excludes exceptions and native transport.
+Applications must verify their own callbacks.
+
 ## Standalone process
 
 ```sh

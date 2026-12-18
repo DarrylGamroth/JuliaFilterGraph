@@ -27,7 +27,7 @@ function controller_owner(policy=:hold_last)
     return prepare_scheduled_inputs(graph; buffer_depth=2, deadline_policy=policy)
 end
 
-acquisition(domain, sequence) = SampleAcquisitionIdentity(ntuple(_ -> UInt8(domain), 16), 1, sequence)
+acquisition(domain, sequence) = SampleAcquisitionIdentity(ntuple(_ -> UInt8(domain), Val(16)), 1, sequence)
 
 function schedule_exposure!(owner, sequence, now, close, deadline, inputs=nothing)
     logical = acquisition(1, sequence)
@@ -194,6 +194,55 @@ end
         @test published[][1] == (policy == :hold_last ? 3 : 4)
         @test measured_service_allocations(outputs, owner, 45, observed, published) == 0
     end
+end
+
+# Include registration and arrival-order dispatch in the allocation budget.
+function correction_allocations!(outputs, owner, sequence, ports, inputs, published)
+    status = :idle
+    bytes = @allocated begin
+        logical = acquisition(1, sequence)
+        sensor = acquisition(2, sequence)
+        expected = (residual=sensor, applied=acquisition(3, sequence), valid=sensor)
+        now = UInt64(10 * sequence)
+        schedule!(owner, logical, expected, now + 1, now + 2, now) == :scheduled ||
+            error("exposure registration failed")
+        for port in ports
+            metadata = SampleMetadata(sequence; acquisition_identity=expected[port])
+            accept!(owner, port, logical, inputs[port], metadata, now) == :accepted ||
+                error("input admission failed")
+        end
+        function publish!(out, metadata, decision, _)
+            sample_acquisition_identity(metadata.command) == decision.identity ||
+                error("wrong command identity")
+            published[] = (decision.identity.sequence, only(out.command), decision.outcome)
+            return true
+        end
+        clock = Returns(now + (isempty(ports) ? 2 : 1))
+        status = service_scheduled_inputs!(outputs, owner, clock, publish!; can_apply=Returns(true))
+    end
+    return bytes, status
+end
+
+@testset "allocation-free scheduled correction, rejection and recovery" begin
+    owner = controller_owner(:predict_only)
+    outputs = (command=Float32[0],)
+    published = Ref((UInt64(0), 0f0, :idle))
+    # A run-time port name selects either Bool or Float32 storage.
+    measured = [:valid, :residual, :applied]
+    silent = Symbol[]
+    bad = merge(MEASUREMENT, (residual=Float32[NaN],))
+    cycle(seq, ports, inputs) =
+        correction_allocations!(outputs, owner, seq, ports, inputs, published)
+    cycle(1, measured, MEASUREMENT)
+    cycle(2, silent, MEASUREMENT)
+    @test cycle(3, measured, MEASUREMENT) == (0, :published)
+    @test published[] == (3, -2f0, :measurement)
+    @test cycle(4, measured, bad) == (0, :unavailable)
+    @test published[] == (3, -2f0, :measurement)
+    @test cycle(5, silent, MEASUREMENT) == (0, :published)
+    @test published[] == (5, -1f0, :predict_only)
+    @test cycle(6, reverse(measured), REACQUISITION) == (0, :published)
+    @test published[] == (6, -3f0, :measurement)
 end
 
 end

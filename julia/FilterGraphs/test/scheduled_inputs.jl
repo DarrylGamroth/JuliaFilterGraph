@@ -41,6 +41,8 @@ end
     @test_throws ArgumentError schedule!(owner, logical, (input=physical,), 10, 10, 0)
     @test schedule!(owner, logical, (input=physical,), 10, 20, 0) == :scheduled
     @test next_poll_ns(owner) == 20
+    # A bad port must not advance the owner clock past the valid arrival.
+    @test_throws ArgumentError accept!(owner, :unknown, logical, Float32[2], sample, 20)
     @test accept!(owner, :input, logical, Float32[2], SampleMetadata(220), 4) == :wrong_identity
     @test accept!(owner, :input, logical, Float32[2], sample, 5) == :accepted
     @test next_poll_ns(owner) == 10
