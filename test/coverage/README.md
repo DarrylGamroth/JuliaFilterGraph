@@ -42,7 +42,9 @@ the device algorithm suite. The CUDA suite needs CUDA.jl and cuTile for
 the tuning checks. Include Agent.jl in the CUDA environment to exercise the
 optional worker wait strategies. Both backends run diagnostic snapshots.
 CUDA also checks the optimized pupil mean against the portable GPU kernel,
-along with stateful controller, projection and validation replays.
+along with stateful controller, projection and validation replays. Its engine
+tests use CUDA allocations and a borrowed stream for camera and command
+buffers. They exercise the device interface without requiring RDMA hardware.
 
 ```sh
 bash test/coverage/gpu.sh amdgpu
@@ -50,10 +52,10 @@ bash test/coverage/gpu.sh cuda
 ```
 
 To inspect one hardware run in isolation, start with no coverage files,
-run just that backend and pass `--amdgpu` or `--cuda` before the output
+run just that backend and pass `--flag AMDGPU` or `--flag CUDA` before the output
 path in the report command below. Each flag requires hits in the matching
-extensions of both FilterGraphAlgorithms and FilterGraphs. It includes
-all records in the checkout and skips the combined threshold.
+extensions of both FilterGraphAlgorithms and FilterGraphs. It reports
+the contribution of that run and skips the combined threshold.
 
 After all tests succeed, write one report to a new file outside the checkout.
 
@@ -71,6 +73,15 @@ backend or measuring real-time performance requires separate tests.
 ## Publish hardware coverage
 
 GitHub runs the three CPU suites and uploads one Codecov flag per package.
+Each CPU job uses `--flag PACKAGE` to let CoverageTools infer uncompiled
+methods across that package's entire `src` and `ext` trees. All jobs also
+report every measured hit and zero across all packages. This keeps unused
+methods in the project denominator. Inferring from scratch in unrelated
+jobs can add a miss on an inlined function's signature even when Julia
+measured its body in the package's own tests. Individual flags show their
+contribution, so compare the combined result across commits and record
+the line counts when changing reporting methods.
+
 To add a hardware flag for the same commit, run the following **instead of**
 the local combined check above. Use a clean checkout of current `main`
 on the trusted GPU host with no existing `.cov` files. Set `GPU_ENV` as

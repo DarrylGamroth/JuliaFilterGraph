@@ -97,9 +97,15 @@ jobs:
           printf '[PipeWireAO_jll]\nlibpipewire_ao_path = "%s"\n' "$PWD/build/src/pipewire/libpipewire-ao-0.3.so.0" > "$project/LocalPreferences.toml"
           julia --startup-file=no --threads=3,1 --code-coverage="@${GITHUB_WORKSPACE}/julia" \
             --project="$project" "$project/device_loans.jl"
-      - uses: julia-actions/julia-processcoverage@v1
-        with:
-          directories: julia/FilterGraphAlgorithms/src,julia/FilterGraphAlgorithms/ext,julia/FilterGraphs/src,julia/FilterGraphs/ext,julia/FilterGraphPipeWire/src,julia/FilterGraphPipeWire/ext
+      - name: Export CPU coverage
+        env:
+          TEST_PACKAGE: ${{ matrix.package }}
+        run: |
+          julia --startup-file=no --project=test/coverage -e 'using Pkg; Pkg.instantiate()'
+          if [[ "$TEST_PACKAGE" == FilterGraphs ]]; then
+            julia --startup-file=no --project=test/coverage test/coverage/runtests.jl
+          fi
+          julia --startup-file=no --project=test/coverage test/coverage/report.jl --flag "$TEST_PACKAGE" lcov.info
       - uses: codecov/codecov-action@v5
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         with:

@@ -42,7 +42,7 @@ run_gpu_test test/diagnostic_capture.jl "$backend"
 if [[ $backend == amdgpu ]]; then
     run_gpu_test julia/FilterGraphAlgorithms/test/gpu/runtests.jl
 else
-    for name in control_and_readout pyramid_pupil selected_pixels captured_worker controller_graph; do
+    for name in control_and_readout pyramid_pupil selected_pixels captured_worker controller_graph engine_io; do
         run_gpu_test "test/cuda/$name.jl"
     done
     algorithms=(
@@ -61,7 +61,7 @@ if [[ ${2:-} == --publish ]]; then
     tmp=$(mktemp -d)
     trap 'rm -f "$tmp/gpu.info"; rmdir "$tmp"' EXIT
     julia --startup-file=no --project=test/coverage -e 'using Pkg; Pkg.instantiate()'
-    julia --startup-file=no --project=test/coverage test/coverage/report.jl "--$backend" "$tmp/gpu.info"
+    julia --startup-file=no --project=test/coverage test/coverage/report.jl --flag "${backend^^}" "$tmp/gpu.info"
     verify_checkout
     report=$(xz --stdout "$tmp/gpu.info" | base64 | tr -d '\n')
     if (( ${#report} > 65000 )); then
