@@ -964,12 +964,19 @@ function _validate_docrime_interaction_node_extents(
     return nothing
 end
 
-"""Float32 open-loop DO-CRIME interaction-matrix solve."""
+"""Float32 open-loop DO-CRIME interaction-matrix solve.
+
+Align cross-covariance columns with the corrector covariance. Express the minimum variance in
+squared corrector units for the open-loop solve.
+"""
 @algorithm DocrimeOpenLoopInteractionMatrixF32 begin
     label = "docrime-open-loop-interaction-matrix-f32"
     failure = DocrimeInteractionMatrixFailure
 
-    """Configuration for DocrimeOpenLoopInteractionMatrixF32."""
+    """
+    Align cross-covariance columns with the corrector covariance. Express the minimum variance
+    in squared corrector units for the open-loop solve.
+    """
     @configuration DocrimeOpenLoopInteractionMatrixF32Configuration begin
         measurement_count::Int => graph_rebuild
         corrector_coordinate_count::Int => graph_rebuild
@@ -1105,12 +1112,19 @@ end
     end
 end
 
-"""Float32 closed-loop DO-CRIME interaction-matrix solve."""
+"""Float32 closed-loop DO-CRIME interaction-matrix solve.
+
+Use covariances from the matched closed-loop streams. Keep the same corrector basis and
+squared-unit variance floor throughout the solve.
+"""
 @algorithm DocrimeClosedLoopInteractionMatrixF32 begin
     label = "docrime-closed-loop-interaction-matrix-f32"
     failure = DocrimeInteractionMatrixFailure
 
-    """Configuration for DocrimeClosedLoopInteractionMatrixF32."""
+    """
+    Use covariances from the matched closed-loop streams. Keep the same corrector basis and
+    squared-unit variance floor throughout the solve.
+    """
     @configuration DocrimeClosedLoopInteractionMatrixF32Configuration begin
         measurement_count::Int => graph_rebuild
         corrector_coordinate_count::Int => graph_rebuild

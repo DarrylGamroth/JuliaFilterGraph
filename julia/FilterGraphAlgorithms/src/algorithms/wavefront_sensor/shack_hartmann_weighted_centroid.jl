@@ -287,7 +287,7 @@ end
 end
 
 # Returns the first remaining subaperture; the established range helper handles tails.
-function _measure_shack_hartmann_weighted_blocks!(slopes::Matrix{Float32}, flux::Vector{Float32},
+function _measure_shack_hartmann_weighted_blocks!(slopes::Union{Matrix{Float32},Transpose{Float32,Matrix{Float32}}}, flux::Vector{Float32},
     validity, plan, weights, image::Matrix{Float32}, subapertures, ::Val{W}=Val(4)) where {W}
     @inbounds for start in first(subapertures):W:(last(subapertures) - W + 1)
         moments = _shack_hartmann_weighted_moments_block(plan, image, weights, start, Val(W))
@@ -320,7 +320,7 @@ function _measure_shack_hartmann_weighted_centroid!(
 end
 
 function _measure_shack_hartmann_weighted_centroid!(
-    slopes::Matrix{Float32},
+    slopes::Union{Matrix{Float32},Transpose{Float32,Matrix{Float32}}},
     flux::Vector{Float32},
     validity::AbstractVector{Bool},
     plan::ShackHartmannWeightedCentroidPlan,

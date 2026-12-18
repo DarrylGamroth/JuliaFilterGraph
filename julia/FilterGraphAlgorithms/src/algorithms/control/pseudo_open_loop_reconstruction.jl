@@ -466,7 +466,10 @@ metadata from the residual-measurement input.
     label = "pseudo-open-loop-reconstruction-f32"
     failure = PseudoOpenLoopReconstructionFailure
 
-    """Configuration for [`PseudoOpenLoopReconstructionF32`](@ref)."""
+    """
+    Map the exposure-associated corrector shape into measurement space before reconstruction.
+    Match the separate corrector-to-error map to residual coordinates.
+    """
     @configuration PseudoOpenLoopReconstructionF32Configuration begin
         measurement_count::Int => graph_rebuild
         corrector_shape_count::Int => graph_rebuild

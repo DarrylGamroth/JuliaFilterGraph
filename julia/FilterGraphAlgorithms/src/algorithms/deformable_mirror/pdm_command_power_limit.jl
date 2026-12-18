@@ -289,7 +289,10 @@ conditioning.
     label = "pdm-command-power-limit-f32"
     failure = PdmCommandPowerLimitFailure
 
-    """Configuration for [`PdmCommandPowerLimitF32`](@ref)."""
+    """
+    Bound the sum of squared actuator commands in squared command units. The projected vector
+    still requires downstream command conditioning.
+    """
     @configuration PdmCommandPowerLimitF32Configuration begin
         actuator_count::Int => graph_rebuild
         max_command_power::Float32 => construction

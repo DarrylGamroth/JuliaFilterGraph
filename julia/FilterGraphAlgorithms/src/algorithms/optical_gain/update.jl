@@ -506,7 +506,10 @@ remain separate Nodes.
     label = "optical-gain-update-f32"
     failure = OpticalGainUpdateFailure
 
-    """Configuration for [`OpticalGainUpdateF32`](@ref)."""
+    """
+    Map accepted estimates to gain coordinates with the configured assignments. Initialize the
+    gain vector before the first completed estimate.
+    """
     @configuration OpticalGainUpdateF32Configuration begin
         criteria::Vector{OpticalGainUpdateCriteria{Float32}} => graph_rebuild
         assignments::Vector{OpticalGainAssignment{Float32}} => graph_rebuild

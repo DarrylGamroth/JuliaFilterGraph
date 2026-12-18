@@ -86,11 +86,11 @@ end
 graph_allocation_bytes(outputs, graph, inputs) = @allocated process!(outputs, graph, inputs)
 graph_reset_allocation_bytes(graph) = @allocated reset!(graph)
 
-function prepare_graph_text(text; algorithms)
+function prepare_graph_text(text; algorithms, strategy=FilterGraphs.Auto)
     return mktemp() do path, io
         write(io, text)
         flush(io)
-        return prepare_graph(path; algorithms=algorithms)
+        return prepare_graph(path; algorithms, strategy)
     end
 end
 

@@ -128,3 +128,33 @@ before choosing a workgroup. Do not transfer CUDA warp assumptions.
 On integrated GPUs measure CPU activity and shared memory contention together.
 Keep the gfx1035 projection workaround scoped to the affected library path.
 Requalify library support and numerical behavior before removing it.
+
+## Algorithm documentation
+
+- Give each scientific declaration a concise operation summary. Describe the
+  equation, coordinate order, units, sign, precision and rounding boundaries
+  where they affect results. Link to the plan, workspace and failure details
+  for checked execution. Keep configuration help specific to the choices a
+  caller makes, including calibration ordering and coupled constraints.
+- Generate the reference from the public catalog. Preserve exact labels,
+  field and port order, defaults, update classes, element types, parameter
+  roles, metadata sources and conditional publication. Explain required
+  sample facts and shape-dependent schemas alongside the algorithm.
+- Distinguish a write to caller storage from graph publication. Document
+  when a step holds, defers, rejects or commits state and what reset does.
+  Test a short valid, rejected or deferred, then recovered sequence for
+  stateful families. Check status at rounding and threshold boundaries.
+- Review corresponding Rust and Julia contracts together. Identify intentional
+  differences and qualify backend availability separately. Regenerate the
+  package reference and run its drift check whenever declarations change.
+
+From `julia/FilterGraphAlgorithms`, run
+`julia --project=. docs/generate_reference.jl` and repeat with `--check`.
+Check both the declaration and its configuration in Julia help.
+
+List each declaration once in `julia/FilterGraphAlgorithms/docs/algorithm-families.toml`.
+Keep the family and selection guidance aligned across the two packages for
+shared operations. Group related implementations behind common numerical
+primitives. Preserve declarations with distinct units, schemas, state or
+publication semantics. Verify consumers and a migration path before retiring
+a label. Family order is for navigation only and must not alter execution.

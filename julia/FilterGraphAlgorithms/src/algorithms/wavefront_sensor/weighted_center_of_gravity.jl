@@ -84,7 +84,7 @@ function _replace_weighted_center_of_gravity_weights(
     )
 end
 
-@inline function _weighted_center_of_gravity_aliases_plan(
+@inline function _center_of_gravity_aliases_plan(
     array,
     plan::WeightedCenterOfGravityPlan,
 )
@@ -96,29 +96,11 @@ end
 property_schema(::Type{WeightedCenterOfGravityPlan}) =
     property_schema(CenterOfGravityPlan)
 
-function property_values(plan::WeightedCenterOfGravityPlan)
-    return NamedTuple{_COG_PROPERTY_NAMES}((
-        plan.reference_x,
-        plan.reference_y,
-        plan.pixel_threshold_enabled,
-        plan.pixel_threshold,
-        plan.flux_threshold,
-    ))
-end
+property_values(plan::WeightedCenterOfGravityPlan) = _centroid_properties(plan)
 
 function replace_properties(plan::WeightedCenterOfGravityPlan, values::NamedTuple)
-    reference = (
-        getproperty(values, _COG_PROPERTY_NAMES[1]),
-        getproperty(values, _COG_PROPERTY_NAMES[2]),
-    )
     return WeightedCenterOfGravityPlan(
-        plan.x_coordinates,
-        plan.y_coordinates,
-        plan.weights,
-        reference,
-        getproperty(values, _COG_PROPERTY_NAMES[3]) ?
-            getproperty(values, _COG_PROPERTY_NAMES[4]) : nothing,
-        getproperty(values, _COG_PROPERTY_NAMES[5]),
+        plan.x_coordinates, plan.y_coordinates, plan.weights, _centroid_settings(values)...,
     )
 end
 
@@ -207,67 +189,16 @@ input-pixel units (weights are dimensionless), and validity.
     end
 
     process!(plan) = begin
-        (Base.mightalias(centroid_offset, pixels) ||
-            _weighted_center_of_gravity_aliases_plan(centroid_offset, plan)) && throw(
-            ArgumentError("centroid-offset output must not alias input or prepared calibration"),
-        )
-        (Base.mightalias(flux, pixels) ||
-            _weighted_center_of_gravity_aliases_plan(flux, plan)) &&
-            throw(ArgumentError("flux output must not alias input or prepared calibration"))
-        Base.mightalias(centroid_offset, flux) && throw(
-            ArgumentError("centroid-offset and flux outputs must not alias"),
-        )
-        (Base.mightalias(validity, pixels) ||
-            _weighted_center_of_gravity_aliases_plan(validity, plan)) && throw(
-            ArgumentError("validity output must not alias input or prepared calibration"),
-        )
-        Base.mightalias(validity, centroid_offset) && throw(
-            ArgumentError("validity and centroid-offset outputs must not alias"),
-        )
-        Base.mightalias(validity, flux) && throw(
-            ArgumentError("validity and flux outputs must not alias"),
-        )
-
-        _weighted_centroid!(centroid_offset, flux, validity, pixels,
-            plan.x_coordinates, plan.y_coordinates, plan.weights,
-            plan.reference_x, plan.reference_y, plan.pixel_threshold_enabled,
-            plan.pixel_threshold, plan.flux_threshold)
+        _check_centroid_outputs(centroid_offset, flux, validity, plan, pixels)
+        _centroid_pixels!(centroid_offset, flux, validity, plan, pixels, plan.weights)
     end
 end
 
 function _weighted_centroid!(centroid_offset, flux, validity, pixels, x_coordinates,
         y_coordinates, weights, reference_x, reference_y, pixel_threshold_enabled,
         pixel_threshold, flux_threshold)
-    x_moment = 0.0f0
-    y_moment = 0.0f0
-    measured_flux = 0.0f0
-    for pixel in eachindex(
-        pixels,
-        x_coordinates,
-        y_coordinates,
-        weights,
-    )
-        value = pixels[pixel]
-        selected = !pixel_threshold_enabled || value >= pixel_threshold
-        if !isfinite(value) || selected
-            weighted_value = value * weights[pixel]
-            x_moment = fma(weighted_value, x_coordinates[pixel], x_moment)
-            y_moment = fma(weighted_value, y_coordinates[pixel], y_moment)
-            measured_flux += weighted_value
-        end
-    end
-
-    x_offset, y_offset, measured_flux, valid = _finish_center_of_gravity(
-        x_moment,
-        y_moment,
-        measured_flux,
-        reference_x,
-        reference_y,
-        flux_threshold,
-    )
-    centroid_offset[1] = x_offset
-    centroid_offset[2] = y_offset
-    flux[1] = measured_flux
-    validity[1] = valid
-    return nothing
+    # The device adapter passes arrays and scalars separately.
+    settings = (; x_coordinates, y_coordinates, reference_x, reference_y,
+        pixel_threshold_enabled, pixel_threshold, flux_threshold)
+    return _centroid_pixels!(centroid_offset, flux, validity, settings, pixels, weights)
 end

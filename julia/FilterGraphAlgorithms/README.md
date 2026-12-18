@@ -11,6 +11,9 @@ node, FilterGraphPipeWire reads and publishes transport buffers, and the PipeWir
 driver starts each processing cycle. An Algorithm may use several GPU kernels
 without becoming several scientific graph nodes.
 
+Choose an algorithm by family or label in the [configuration and port reference](docs/algorithm-reference.md).
+It lists defaults, update rules, metadata sources and conditional outputs.
+
 ## Choose a processing interface
 
 Use `prepare_algorithm(Declaration, configuration)` for typed Algorithm
@@ -393,13 +396,13 @@ new device view descriptors every frame can still allocate on the host.
 Use ordinary helper functions for equations and multiple dispatch for behavior
 selected by types. Choose execution policies during preparation and retain
 concrete fields in the adapter. Specializations for identity, selection, dense
-projection, slew and quantization avoid repeated runtime type routing.
+projection and slew avoid repeated runtime type routing.
 
 Use enums for values: failure categories, changing lifecycle state, per-actuator
 roles and configuration choices. A compact enum array can describe many
 actuators; a different Julia object type per entry would obscure that data model.
 Use concrete policy types when preparation selects different implementations,
-as with projection structure, independent slew and quantization. A configuration
+as with projection structure and independent slew. A configuration
 enum can remain scientist-facing even when preparation selects a typed policy.
 
 Name prepared values by their scientific role. For example, controller maps are

@@ -19,9 +19,6 @@ function fixture_configuration()
         command_limits=(Float32(configuration["lower_limit"]), Float32(configuration["upper_limit"])),
         slew_limit=Float32.(configuration["slew_limit"]),
         initial_current=Float32.(configuration["initial_current"]),
-        quantization_origin=nothing,
-        quantization_step=nothing,
-        dither_seed=nothing,
     )
 end
 
@@ -81,8 +78,7 @@ pdm_command_core_bytes(demanded, feedback, workspace, plan, requested) =
     @test_throws ArgumentError prepare_algorithm(PdmCommandF32, PdmCommandF32Configuration(;
         actuator_count=2, demanded_schema=TIP_TILT_OPD_COEFFICIENTS_M_V1,
         command_limits=bounds, slew_limit=nothing, initial_current=nothing))
-    legacy = PdmCommandF32Configuration(2, bounds, nothing, nothing, nothing, nothing, nothing)
-    @test legacy.demanded_schema == DEMANDED_PDM_COMMAND_V1
+    @test fixture_configuration().demanded_schema == DEMANDED_PDM_COMMAND_V1
 
     config = TipTiltCommandF32Configuration(; command_limits=bounds, slew_limit=0.5f-6,
         initial_current=zeros(Float32, 2))
@@ -95,6 +91,15 @@ pdm_command_core_bytes(demanded, feedback, workspace, plan, requested) =
         @test demanded == expected == pdm_command_state(prepared.workspace)
         @test feedback == requested .- expected
     end
+    previous = (copy(demanded), copy(feedback))
+    @test process!(demanded, feedback, prepared, Float32[-1f-6, NaN]) === PdmCommandNonFiniteInput
+    @test (demanded, feedback) == previous
+    zero_request = zeros(Float32, 2)
+    @test isnothing(process!(demanded, feedback, prepared, zero_request))
+    @test demanded == Float32[bounds[2] - 0.5f-6, requested[2] + 0.5f-6]
+    reset!(prepared)
+    @test isnothing(process!(demanded, feedback, prepared, zero_request))
+    @test demanded == feedback == zero_request
 end
 
 @testset "PDM command declaration preserves the FGN contract" begin
@@ -110,9 +115,6 @@ end
         :command_limits,
         :slew_limit,
         :initial_current,
-        :quantization_origin,
-        :quantization_step,
-        :dither_seed,
         :demanded_schema,
     )
     @test configuration[end].update isa GraphRebuildConfiguration
@@ -288,32 +290,10 @@ end
     end
 end
 
-@testset "PDM plan accepts legacy disabled DAC settings and rejects grids" begin
-    lower, upper, slew = [-0.5], [0.5], [0.02]
-    for keywords in (NamedTuple(),
-            (; quantization_origin=nothing, quantization_step=nothing, dither_seed=nothing),
+@testset "DAC settings do not belong to the PDM plan" begin
+    for settings in ((; quantization_origin=nothing), (; quantization_step=0.125),
             (; dither_seed=0x1234))
-        plan = PdmCommandPlan(lower, upper, slew; keywords...)
-        workspace = PdmCommandWorkspace(plan, [0.0])
-        @test !hasfield(typeof(plan), :quantization)
-        @test !hasfield(typeof(plan), :dither_seed)
-        @test !hasfield(typeof(workspace), :committed_quantization_error)
-        @test !hasfield(typeof(workspace), :committed_random_state)
-        demanded, feedback, requested = zeros(1), zeros(1), [0.3]
-        @test process!(demanded, feedback, workspace, plan, requested) === nothing
-        @test demanded == [0.02]
-        @test feedback == requested - demanded
-    end
-    for keywords in ((; quantization_origin=0.0), (; quantization_step=0.125),
-            (; quantization_origin=0.0, quantization_step=0.125, dither_seed=0x1234))
-        failure = try
-            PdmCommandPlan(lower, upper, slew; keywords...)
-            nothing
-        catch exception
-            exception
-        end
-        @test failure isa ArgumentError
-        @test occursin("driver", lowercase(sprint(showerror, failure)))
+        @test_throws MethodError PdmCommandPlan([-0.5], [0.5]; settings...)
     end
 end
 
@@ -372,11 +352,6 @@ end
         Float32[1],
         Float32[-0.1],
     )
-    @test_throws ArgumentError PdmCommandPlan(
-        Float32[-1],
-        Float32[1];
-        dither_seed=-1,
-    )
 
     plan = PdmCommandPlan(Float32[-1], Float32[1])
     @test_throws DimensionMismatch PdmCommandWorkspace(plan, Float32[])
@@ -390,9 +365,6 @@ end
             command_limits=(-1.0f0, 1.0f0),
             slew_limit=nothing,
             initial_current=nothing,
-            quantization_origin=nothing,
-            quantization_step=nothing,
-            dither_seed=nothing,
         ),
     )
 

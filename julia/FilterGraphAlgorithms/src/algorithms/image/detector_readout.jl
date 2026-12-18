@@ -472,18 +472,7 @@ metadata identifies the block's acquisition position.
             configuration.detector_line_steps,
             configuration.detector_sample_steps,
         )
-        flat = _row_major_calibration_plane(
-            configuration.initial_flat,
-            configuration.detector_size[1],
-            configuration.detector_size[2],
-            1.0f0,
-        )
-        background = _row_major_calibration_plane(
-            configuration.initial_background,
-            configuration.detector_size[1],
-            configuration.detector_size[2],
-            0.0f0,
-        )
+        flat, background = _calibration_planes(configuration, configuration.detector_size)
         (
             plan=DetectorReadoutCalibrationPlan(readout, flat, background),
             workspace=DetectorReadoutCalibrationWorkspace(),

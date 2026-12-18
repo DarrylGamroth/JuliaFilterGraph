@@ -32,9 +32,6 @@ filter.graph = {
                 command_limits = [-0.8, 0.8]
                 slew_limit = null
                 initial_current = null
-                quantization_origin = null
-                quantization_step = null
-                dither_seed = null
             }
         }
         {

@@ -187,6 +187,74 @@ end
     @test FilterGraphs.output_metadata(graph).reconstructed == metadata
 end
 
+@testset "Private X/Y layout preserves slopes and rejection on replacement" begin
+    for weighted in (false, true)
+        text = SHACK_HARTMANN_MEASURE_RECONSTRUCT_GRAPH_TEXT
+        if weighted
+            text = replace(text,
+                "shack-hartmann-image-f32" => "shack-hartmann-weighted-centroid-f32",
+                "active = " => "initial_weights = [ [1 1] [1 1] ] active = ",
+                "measure:active" => "measure:active\" \"measure:weights",
+            )
+        end
+        algorithms = (ShackHartmannImageF32, ShackHartmannWeightedCentroidF32,
+            ShackHartmannReconstructorF32)
+        direct = prepare_graph_text(text; algorithms)
+        ordinary = prepare_graph_text(text; algorithms, strategy=FilterGraphs.Materialized)
+        tapped = prepare_graph_text(replace(text,
+            "outputs = [" => "outputs = [ \"measure:slopes\" "); algorithms)
+        @test strides(first(first(direct.node_outputs))) == (2, 1)
+        @test first(first(ordinary.node_outputs)) isa Matrix
+        @test first(first(tapped.node_outputs)) isa Matrix
+        if !weighted
+            shared = prepare_graph_text(replace(text,
+                "    ]\n    links = [" => """
+                    { type = ndarray name = summary label = shack-hartmann-summary-f32
+                      config = { subaperture_count = 2 } }
+                    ]
+                    links = [
+                        { output = "measure:slopes" input = "summary:slopes" }
+                        { output = "measure:flux" input = "summary:flux" }
+                        { output = "measure:validity" input = "summary:validity" }
+                    """,
+                "outputs = [" => "outputs = [ \"summary:summary\" ",
+            ); algorithms=(algorithms..., ShackHartmannSummaryF32))
+            @test first(first(shared.node_outputs)) isa Matrix
+        end
+        scratch = direct.nodes[2].prepared.workspace.ordered_input
+        fill!(scratch, NaN32)
+        inputs = (image=Float32[1 2; 3 4],)
+        expected = Float32[]
+        for graph in (direct, ordinary)
+            outputs = (reconstructed=zeros(Float32, 1),)
+            replace_parameters!(graph, :reconstructor => Float32[1 2 4 8])
+            @test process!(outputs, graph, inputs) == (reconstructed=true,)
+            @test reconstruction_graph_allocation_bytes(outputs, graph, inputs) == 0
+            previous = copy(outputs.reconstructed)
+            @test previous[1] ≈ 1/6 + 4/14
+            replace_parameters!(graph, Symbol("reference-slopes") => Float32[0 -1; 0 -2])
+            @test process!(outputs, graph, inputs) == (reconstructed=true,)
+            @test only(outputs.reconstructed) ≈ 1/6 + 2 + 4/14 + 16
+            push!(expected, only(outputs.reconstructed))
+            replace_parameters!(graph, :reconstructor => fill(floatmax(Float32), 1, 4))
+            replace_parameters!(graph, Symbol("reference-slopes") => fill(-2f0, 2, 2))
+            @test process!(outputs, graph, inputs) === DenseReconstructionNonFiniteOutput
+            @test only(outputs.reconstructed) == last(expected)
+            if graph === direct
+                @test all(isnan, scratch)
+            end
+            reset!(graph)
+            replace_parameters!(graph, :reconstructor => Float32[1 2 4 8])
+            replace_parameters!(graph, Symbol("reference-slopes") => zeros(Float32, 2, 2))
+            @test process!(outputs, graph, inputs) == (reconstructed=true,)
+            @test outputs.reconstructed == previous
+        end
+        @test expected[1] === expected[2]
+        @test first(first(direct.node_outputs)) == first(first(ordinary.node_outputs))
+        @test all(iszero, scratch)
+    end
+end
+
 @testset "Graph reconstructor replacement is failure-atomic" begin
     graph = prepare_graph_text(
         SHACK_HARTMANN_RECONSTRUCTION_GRAPH_TEXT;

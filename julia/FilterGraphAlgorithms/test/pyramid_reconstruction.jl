@@ -143,6 +143,18 @@ end
     )
 end
 
+@testset "Contiguous X/Y columns are already in reconstruction order" begin
+    prepared = prepared_fixture()
+    signal = Float32[1 10; 2 20]
+    output = zeros(Float32, 3)
+    scratch = prepared.workspace.ordered_input
+    fill!(scratch, NaN32)
+    process!(output, prepared, signal)
+    @test output == prepared.plan.matrix * vec(signal)
+    @test all(isnan, scratch)
+    @test checked_allocation_bytes(output, prepared, signal) == 0
+end
+
 @testset "invalid pyramid preparation is rejected" begin
     schema = FIXTURE["configuration"]["reconstructed_schema"]
     @test_throws ArgumentError prepare_algorithm(

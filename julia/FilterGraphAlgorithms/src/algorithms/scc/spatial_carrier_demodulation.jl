@@ -419,8 +419,13 @@ function process!(
 end
 
 """
-Mask-aware spatial carrier demodulation (the SCC method called 9.2 in the
-exploration note).
+Demodulate the selected region with the calibrated carrier phase and FIR taps. Check local
+filter support separately from the aggregate valid fraction.
+
+Multiply the reference-subtracted signal by exp(−iφ), with phase φ in radians. Apply the
+separable FIR to the masked signal and mask. Divide by filtered support where it reaches
+the minimum. Pack all selected real components followed by all imaginary components. An
+unusable location has zero weight in both halves.
 """
 @algorithm SccSpatialCarrierDemodulationF32 begin
     label = "scc-spatial-carrier-demodulation-f32"
@@ -428,7 +433,8 @@ exploration note).
     operation = SccSpatialCarrierDemodulationF32Operation()
 
     """
-    Configuration for [`SccSpatialCarrierDemodulationF32`](@ref).
+    Demodulate the selected region with the calibrated carrier phase and FIR taps. Check local
+    filter support separately from the aggregate valid fraction.
     """
     @configuration SccSpatialCarrierDemodulationF32Configuration begin
         image_size::NTuple{2,Int} => graph_rebuild

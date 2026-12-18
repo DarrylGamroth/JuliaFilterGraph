@@ -3,6 +3,12 @@ module PublicDocsTests
 using FilterGraphAlgorithms
 using Test
 
+include("../docs/generate_reference.jl")
+
+@testset "Published algorithm reference matches the declarations" begin
+    @test read(AlgorithmReference.destination, String) == AlgorithmReference.render()
+end
+
 @testset "Every public algorithm binding has documentation" begin
     # Keep public type names available when numerical tests use concrete types.
     @test all(

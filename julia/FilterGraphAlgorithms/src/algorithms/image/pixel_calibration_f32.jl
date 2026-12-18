@@ -30,7 +30,7 @@ function _stage_pixel_calibration_f32!(
             valid = true
             @inbounds @simd ivdep for i in first:last
                 value = raw[i]
-                result = plan.flat[i] * (value - plan.background[i])
+                result = _calibrated_pixel(value, plan.flat[i], plan.background[i])
                 candidate[i] = result
                 valid &= isfinite(value) & isfinite(result)
             end
@@ -48,7 +48,7 @@ function _stage_pixel_calibration_f32!(
             end
         else
             @inbounds @simd ivdep for i in first:last
-                candidate[i] = plan.flat[i] * (raw[i] - plan.background[i])
+                candidate[i] = _calibrated_pixel(raw[i], plan.flat[i], plan.background[i])
             end
         end
         # Finish the candidate even after rejection, retaining the original
@@ -61,7 +61,7 @@ function _stage_pixel_calibration_f32!(
     candidate::Matrix{Float32}, plan::PixelCalibrationPlan, raw::AbstractMatrix{Float32},
 )
     for i in eachindex(raw, plan.flat, plan.background, candidate)
-        candidate[i] = plan.flat[i] * (raw[i] - plan.background[i])
+        candidate[i] = _calibrated_pixel(raw[i], plan.flat[i], plan.background[i])
     end
     # Preserve the first input/result failure in logical iteration order.
     for i in eachindex(raw, candidate)
@@ -92,7 +92,7 @@ function _process_pixel_calibration_f32!(
         for i in eachindex(raw, plan.flat, plan.background, candidate)
             value = raw[i]
             isfinite(value) || return PixelCalibrationNonFiniteInput
-            result = plan.flat[i] * (value - plan.background[i])
+            result = _calibrated_pixel(value, plan.flat[i], plan.background[i])
             isfinite(result) || return PixelCalibrationNonFiniteOutput
             candidate[i] = result
         end
@@ -138,9 +138,7 @@ gain, or unit conversion is inferred. Numerical failure preserves caller output.
         UInt128(rows) * UInt128(columns) * sizeof(Float32) <= typemax(UInt32) ||
             throw(ArgumentError("detector byte extent must fit UInt32"))
         isempty(strip(configuration.input_schema)) && throw(ArgumentError("input schema must not be empty"))
-        plan = PixelCalibrationPlan(
-            _row_major_calibration_plane(configuration.initial_flat, rows, columns, 1f0),
-            _row_major_calibration_plane(configuration.initial_background, rows, columns, 0f0))
+        plan = PixelCalibrationPlan(_calibration_planes(configuration, configuration.image_size)...)
         (plan=plan, workspace=PixelCalibrationWorkspace(zeros(Float32, rows, columns)))
     end
 

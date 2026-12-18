@@ -141,8 +141,7 @@ end
     cases = map(1:2) do _
         command = prepare_algorithm(PdmCommandF32, PdmCommandF32Configuration(
             actuator_count=3, command_limits=(-0.125f0, 0.125f0),
-            slew_limit=ones(Float32, 3), initial_current=zeros(Float32, 3),
-            quantization_origin=nothing, quantization_step=nothing, dither_seed=nothing))
+            slew_limit=ones(Float32, 3), initial_current=zeros(Float32, 3)))
         (; controller=ClosedLoopCorrectionWorkspace(controller), command,
             forward=VdmToPdmWorkspace(forward), backward=PdmFeedbackToVdmWorkspace(backward),
             correction=zeros(Float32, 4), state=zeros(Float32, 4),

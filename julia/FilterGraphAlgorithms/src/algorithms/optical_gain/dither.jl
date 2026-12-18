@@ -383,7 +383,10 @@ state advance after this Algorithm succeeds.
 @algorithm OpticalGainDitherF32 begin
     label = "optical-gain-dither-f32"
 
-    """Configuration for [`OpticalGainDitherF32`](@ref)."""
+    """
+    Keep probe modes synchronized with the estimator's phase and window definitions.
+    Reordering modes changes the interpretation of the dither vector.
+    """
     @configuration OpticalGainDitherF32Configuration begin
         modes::Vector{OpticalGainDitherMode{Float32}} => graph_rebuild
     end

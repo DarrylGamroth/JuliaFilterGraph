@@ -319,10 +319,7 @@ function _accumulate_shack_hartmann_reconstruction!(
         subapertures,
         eachindex(candidate),
     )
-    for value in candidate
-        isfinite(value) || return ShackHartmannRowNonFiniteReconstruction
-    end
-    return nothing
+    return _reconstructor_all_finite(candidate) ? nothing : ShackHartmannRowNonFiniteReconstruction
 end
 
 function _process_shack_hartmann_row!(
@@ -401,6 +398,9 @@ end
 Measure Shack-Hartmann centroids across successive row blocks and apply the
 dense reconstructor when the complete image is available. The reconstructed
 vector is in the output schema's units.
+
+Accumulate Shack–Hartmann centroid contributions across row blocks. Only the completed
+reconstruction is published. Its metadata comes from the row block that completes the sample.
 """
 @algorithm ShackHartmannRowReconstructorF32 begin
     label = "shwfs-row-reconstructor-f32"

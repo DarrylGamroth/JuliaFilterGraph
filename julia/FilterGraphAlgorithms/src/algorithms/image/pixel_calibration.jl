@@ -46,11 +46,30 @@ end
 end
 
 @inline function _calibrated_pixel(
-    raw::UInt16,
-    flat::Float32,
-    background::Float32,
-)
-    return flat * (Float32(raw) - background)
+    raw::Real,
+    flat::T,
+    background::T,
+) where {T<:AbstractFloat}
+    return flat * (T(raw) - background)
+end
+
+function _calibration_planes(configuration, (rows, columns))
+    flat = _row_major_calibration_plane(configuration.initial_flat, rows, columns, 1f0)
+    background = _row_major_calibration_plane(configuration.initial_background, rows, columns, 0f0)
+    return flat, background
+end
+
+# Callers validate the detector interval and the two block shapes before writing.
+function _calibrate_rows!(calibrated, plan, raw, first_row)
+    @inbounds for column in axes(raw, 2), row in axes(raw, 1)
+        detector_row = first_row + row
+        calibrated[row, column] = _calibrated_pixel(
+            raw[row, column],
+            plan.flat[detector_row, column],
+            plan.background[detector_row, column],
+        )
+    end
+    return nothing
 end
 
 function _row_major_calibration_plane(
@@ -98,15 +117,7 @@ function _process_pixel_calibration!(
         ArgumentError("calibrated output must not alias background calibration"),
     )
 
-    rows, columns = size(raw)
-    @inbounds for column in 1:columns, row in 1:rows
-        calibrated[row, column] = _calibrated_pixel(
-            raw[row, column],
-            plan.flat[row, column],
-            plan.background[row, column],
-        )
-    end
-    return nothing
+    return _calibrate_rows!(calibrated, plan, raw, 0)
 end
 
 """
@@ -168,20 +179,7 @@ The flat coefficient converts raw-count differences to calibrated-pixel units.
         UInt64(columns) <= div(max_elements, encoded_rows) || throw(
             ArgumentError("detector image byte extent must fit UInt32"),
         )
-        PixelCalibrationPlan(
-            _row_major_calibration_plane(
-                configuration.initial_flat,
-                rows,
-                columns,
-                1.0f0,
-            ),
-            _row_major_calibration_plane(
-                configuration.initial_background,
-                rows,
-                columns,
-                0.0f0,
-            ),
-        )
+        PixelCalibrationPlan(_calibration_planes(configuration, configuration.image_size)...)
     end
 
     process!(plan) = begin
@@ -298,20 +296,7 @@ calibrated pixels only for a valid block within the configured image.
                 "row_block_rows must be positive, smaller than the image row count, and divide it",
             ),
         )
-        plan = PixelCalibrationPlan(
-            _row_major_calibration_plane(
-                configuration.initial_flat,
-                rows,
-                columns,
-                1.0f0,
-            ),
-            _row_major_calibration_plane(
-                configuration.initial_background,
-                rows,
-                columns,
-                0.0f0,
-            ),
-        )
+        plan = PixelCalibrationPlan(_calibration_planes(configuration, configuration.image_size)...)
         (plan=plan, workspace=PixelCalibrationRowWorkspace())
     end
 
@@ -330,14 +315,7 @@ calibrated pixels only for a valid block within the configured image.
         Base.require_one_based_indexing(calibrated, raw)
         size(raw, 2) == image_columns && size(calibrated) == size(raw) ||
             throw(DimensionMismatch("row-block calibration shape differs from the detector"))
-        @inbounds for column in 1:image_columns, row in 1:block_rows
-            detector_row = first_row + row
-            calibrated[row, column] = _calibrated_pixel(
-                raw[row, column],
-                plan.flat[detector_row, column],
-                plan.background[detector_row, column],
-            )
-        end
+        _calibrate_rows!(calibrated, plan, raw, first_row)
         discontinuity =
             raw_sample.discontinuity || workspace.candidate_pending_discontinuity
         workspace.candidate_pending_discontinuity = false

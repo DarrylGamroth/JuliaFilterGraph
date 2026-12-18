@@ -10,7 +10,7 @@
                 { type = ndarray name = command label = pdm-command-f32
                   config = { actuator_count = 1 command_limits = [-1.0, 1.0]
                     slew_limit = 0.25 initial_current = [0]
-                    quantization_origin = null quantization_step = null dither_seed = null } }
+                    } }
             ]
             links = [{ output = "correction:output" input = "command:requested" }]
             inputs = ["correction:input"]

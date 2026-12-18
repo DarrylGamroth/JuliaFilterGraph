@@ -39,6 +39,41 @@ function pixel_calibration_admitted_allocation_bytes(output, prepared, input)
     )
 end
 
+@testset "Signed, unsigned and row calibration round before scaling" begin
+    raw = UInt16[1 0 7; 65535 8 42]
+    flat = Float32[3, -1, 0.5, 3, 0.25, -2]
+    background = Float32[2^-25, 1, 0, 0.001, 8, 45]
+    settings = (; image_size=size(raw), initial_flat=flat, initial_background=background)
+    unsigned = prepare_algorithm(PixelCalibrationU16F32,
+        PixelCalibrationU16F32Configuration(; settings...))
+    signed = prepare_algorithm(PixelCalibrationF32, PixelCalibrationF32Configuration(;
+        settings..., input_schema=DETECTOR_INPUT_EQUIVALENT_ELECTRONS_V1))
+    rows = prepare_algorithm(PixelCalibrationRowU16F32,
+        PixelCalibrationRowU16F32Configuration(; settings..., row_block_rows=1))
+    expected = setprecision(BigFloat, 128) do
+        map(CartesianIndices(raw)) do index
+            row, column = Tuple(index)
+            i = (row - 1) * size(raw, 2) + column
+            difference = Float32(BigFloat(raw[index]) - BigFloat(background[i]))
+            Float32(BigFloat(flat[i]) * BigFloat(difference))
+        end
+    end
+    output = similar(expected)
+    for (plan, input) in ((unsigned, raw), (signed, Float32.(raw)))
+        fill!(output, NaN32)
+        @test isnothing(process!(output, plan, input))
+        @test isequal(output, expected)
+    end
+    fill!(output, NaN32)
+    for row in axes(raw, 1)
+        metadata = SampleMetadata(1, row - 1; terminal=row == size(raw, 1))
+        block = row:row
+        result = process!(view(output, block, :), rows, view(raw, block, :), (raw=metadata,))
+        @test result.complete
+    end
+    @test isequal(output, expected)
+end
+
 @testset "complete-frame pixel calibration preserves the FGN contract" begin
     @test algorithm_label(PixelCalibrationU16F32) == "pixel-calibration-u16-f32"
     @test FilterGraphAlgorithms.algorithm_failure_type(PixelCalibrationU16F32) ===

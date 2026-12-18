@@ -420,12 +420,19 @@ function process!(
     return _publish_pyramid_image!(signal, normalization_divisor, workspace)
 end
 
-"""Float32 complete-frame calibrated pyramid I4Q differential signal."""
+"""Float32 complete-frame calibrated pyramid I4Q differential signal.
+
+Keep the four pupil origins in calibration order. The I4Q support, reference and optical gain
+must describe the same differential signal.
+"""
 @algorithm PyramidImageF32 begin
     label = "pyramid-image-f32"
     failure = PyramidImageFailure
 
-    """Configuration for PyramidImageF32."""
+    """
+    Keep the four pupil origins in calibration order. The I4Q support, reference and optical
+    gain must describe the same differential signal.
+    """
     @configuration PyramidImageF32Configuration begin
         image_size::NTuple{2,Int} => graph_rebuild
         pupil_size::NTuple{2,Int} => graph_rebuild

@@ -310,6 +310,20 @@ function _validate_dense_reconstruction_storage(
     return nothing
 end
 
+# Share the checked boundary, but let the sensor choose the matrix column order.
+function _reconstruct_pairs!(
+    pack!::F, reconstructed::AbstractVector{T}, workspace::DenseReconstructorWorkspace{T},
+    plan::DenseReconstructorPlan{T}, pairs::AbstractMatrix{T},
+) where {F,T}
+    _validate_dense_reconstruction_storage(reconstructed, workspace, plan, pairs)
+    columns = size(plan.matrix, 2)
+    iseven(columns) && size(pairs) == (columns ÷ 2, 2) ||
+        throw(DimensionMismatch("reconstruction requires one X/Y pair per two matrix columns"))
+    ordered = pack!(workspace.ordered_input, pairs)
+    isnothing(ordered) && return DenseReconstructionNonFiniteInput
+    return _multiply_dense_reconstructor!(reconstructed, plan, ordered, Val(false))
+end
+
 function _validate_packed_storage(output, input, scratch, matrix, execution::_PackedReconstructorRows)
     Base.require_one_based_indexing(output, scratch)
     length(scratch) >= length(execution.active_rows) ||

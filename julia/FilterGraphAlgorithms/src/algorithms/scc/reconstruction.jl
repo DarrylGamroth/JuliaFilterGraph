@@ -41,7 +41,10 @@ VDM/controller coordinates before use.
     failure = DenseReconstructionFailure
     operation = DenseF32Operation()
 
-    """Configuration for [`SccReconstructorF32`](@ref)."""
+    """
+    Order reconstructor columns by the selected dark-hole pixels and rows by the controller
+    residual coordinates.
+    """
     @configuration SccReconstructorF32Configuration begin
         controller_coordinate_count::Int => graph_rebuild
         selected_pixel_count::Int => graph_rebuild

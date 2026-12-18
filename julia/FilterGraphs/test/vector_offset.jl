@@ -53,7 +53,7 @@ end
               config={active_vdm_count=2 full_vdm_count=5 physical_actuator_count=5} }
             { type=ndarray name=limit label=pdm-command-f32
               config={actuator_count=5 command_limits=[-1e-6,1e-6] slew_limit=null
-                quantization_step=null quantization_origin=null dither_seed=null initial_current=null} }
+                initial_current=null} }
           ]
           links = [{output="shape:output" input="forward:vdm-command"}
             {output="forward:requested-pdm-command" input="limit:requested"}]

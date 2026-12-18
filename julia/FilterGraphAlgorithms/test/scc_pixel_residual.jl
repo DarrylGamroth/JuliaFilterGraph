@@ -161,6 +161,23 @@ end
     @test outputs[3] == Float32[0.5]
 end
 
+@testset "Rounded SCC diagnostics do not determine acceptance" begin
+    fraction = zeros(Float32, 1)
+    validity = [i <= 8 for i in 1:10]
+    for (threshold, expected) in (
+        (prevfloat(0.8f0), nothing),
+        (0.8f0, FilterGraphAlgorithms.SccPixelResidualInsufficientValidPixels),
+    )
+        plan = SccPixelResidualPlan(zeros(Float32, 10), fill(true, 10), threshold)
+        result = process!(
+            zeros(Float32, 10), fill(false, 10), fraction,
+            plan, ones(Float32, 10), validity, UInt8[1],
+        )
+        @test fraction[1] == 0.8f0
+        @test result === expected
+    end
+end
+
 @testset "All-selected SCC residuals preserve arithmetic and disposition" begin
     for T in (Float32, Float64)
         n = 129

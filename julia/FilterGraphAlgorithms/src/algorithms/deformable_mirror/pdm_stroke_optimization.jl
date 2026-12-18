@@ -335,7 +335,10 @@ constraint handling and command conditioning.
     label = "pdm-stroke-optimization-f32"
     failure = PdmStrokeOptimizationFailure
 
-    """Configuration for [`PdmStrokeOptimizationF32`](@ref)."""
+    """
+    Project deviations from the preferred command into the calibrated null basis. Match the
+    return map to the same null-mode ordering.
+    """
     @configuration PdmStrokeOptimizationF32Configuration begin
         actuator_count::Int => graph_rebuild
         null_mode_count::Int => graph_rebuild
