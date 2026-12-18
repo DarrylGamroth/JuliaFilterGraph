@@ -10,8 +10,8 @@ function _pupil_reconstructor_consumer(nodes, routes, source)
     return consumer
 end
 
-function _prepare_pupil_layouts(allocate, nodes, routes, protected_routes, outputs, roots)
-    extension = Base.get_extension(FilterGraphAlgorithms, algorithm_extension)
+function _prepare_pupil_layouts(allocate, nodes, routes, protected_routes, outputs, roots;
+        extension=Base.get_extension(FilterGraphAlgorithms, algorithm_extension))
     extension !== nothing && isdefined(extension, :_PupilMajorPixels) || return outputs
     all(node -> FilterGraphAlgorithms.preserves_inputs(node.adapter), nodes) ||
         return outputs
@@ -31,10 +31,10 @@ function _prepare_pupil_layouts(allocate, nodes, routes, protected_routes, outpu
     end
 end
 
-function _prepare_pupil_fusion(nodes, routes, public_routes)
+function _prepare_pupil_fusion(nodes, routes, public_routes;
+        extension=Base.get_extension(FilterGraphAlgorithms, algorithm_extension))
     isempty(public_routes) && return nodes
     all(node -> FilterGraphAlgorithms.preserves_inputs(node.adapter), nodes) || return nodes
-    extension = Base.get_extension(FilterGraphAlgorithms, algorithm_extension)
     extension === nothing && return nodes
     # FilterGraphs also supports releases with only the staged pupil layout.
     isdefined(extension, :_prepare_ordered_pupil_output) || return nodes

@@ -1,5 +1,5 @@
-function _fuse_captured_scc_pixels(nodes, routes, indices=eachindex(nodes); public_routes=())
-    extension = Base.get_extension(FGA, algorithm_extension)
+function _fuse_captured_scc_pixels(nodes, routes, indices=eachindex(nodes);
+        public_routes=(), extension=Base.get_extension(FGA, algorithm_extension))
     extension !== nothing && isdefined(extension, :_fuse_scc_pixel_preparation) || return nodes
 
     if !isempty(public_routes) && isdefined(extension, :_window_centroids)

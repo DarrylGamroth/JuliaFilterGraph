@@ -342,8 +342,12 @@ end
     @test isopen(node)
     @test_throws InvalidStateException replace_parameters!(node, :gain => 1.0f0)
 
-    FilterGraphPipeWire._prepare_owner(node.owner)
-    @test FilterGraphPipeWire._active_captured_owner(node.owner).warmed
+    node.filter.callbacks.on_prepare(node.filter)
+    @test active_owner.warmed && active_owner.active
+    node.filter.callbacks.on_deactivate(node.filter)
+    @test !active_owner.active
+    node.filter.callbacks.on_prepare(node.filter)
+    @test active_owner.active
     @test captured_graph_state(captured) === CapturedGraphReady
     staged_storage = (
         values(active_owner.staged_inputs)...,
@@ -784,4 +788,8 @@ FilterGraphAlgorithms.reset!(captured::PipeWireTestCapturedPupil) =
     finally
         close(node)
     end
+end
+
+if Sys.islinux() && Threads.threadpool() === :interactive && Threads.nthreads(:default) >= 2
+    include("worker_lifecycle.jl")
 end

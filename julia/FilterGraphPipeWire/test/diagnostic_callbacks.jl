@@ -1,3 +1,7 @@
+struct DisconnectedDiagnosticPort end
+PipeWireAO.dequeue_buffer!(::Nothing, ::DisconnectedDiagnosticPort) =
+    error("diagnostic subscriber disappeared")
+
 @testset "sampling a CPU graph with native input and output loans" begin
     path = joinpath(@__DIR__, "data", "captured-controller-feedback.conf")
     options = FilterGraphPipeWire.parse_arguments(["--graph", path, "--output", "command",
@@ -40,6 +44,19 @@
             @test only(command) == 18f0
             @test publisher.overruns[] == 1
             FilterGraphPipeWire._reset_owner!(node.owner)
+            @test isnothing(FilterGraphPipeWire._diagnostic_candidate!(publisher))
+
+            # A failed diagnostic subscriber must not stop command delivery.
+            callback(node.filter, inputs, outputs)
+            @test_logs (:warn, "Diagnostic publisher failed") FilterGraphPipeWire._publish_diagnostic!(
+                publisher, DisconnectedDiagnosticPort(), nothing)
+            status = FilterGraphPipeWire._diagnostic_status(publisher)
+            @test status.failed && !status.subscribed && status.errors == 1
+            FilterGraphPipeWire._diagnostic_link_state!(publisher, true)
+            left[1] = 9f0
+            callback(node.filter, inputs, outputs)
+            @test only(command) == 22f0
+            @test publisher.offered[] == status.offered
             @test isnothing(FilterGraphPipeWire._diagnostic_candidate!(publisher))
         end
     finally

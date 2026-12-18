@@ -1,24 +1,45 @@
 using CoverageTools
 using Logging
 
+# Count shared kernels and scheduling even when they live under ext/gpu.
+# Exclude only the backend entry point and its own source directory from
+# this breakdown. The project report and threshold always use all files.
+function vendor_extension(file, path, package)
+    entry = first(splitpath(relpath(file.filename, path)))
+    return any(("CUDA", "AMDGPU", "CuTile")) do backend
+        name = package * backend * "Ext"
+        entry == name || entry == name * ".jl"
+    end
+end
+
+function print_summary(label, files)
+    hits, lines = get_summary(files)
+    lines > 0 || error("No executable lines in $label")
+    println(label, "  ", hits, "/", lines, "  ", round(100hits / lines; digits=2), "%")
+    return hits, lines
+end
+
 function report(output; cuda_only=false)
     files = FileCoverage[]
+    portable = FileCoverage[]
     for package in ("FilterGraphAlgorithms", "FilterGraphs", "FilterGraphPipeWire")
+        shared = FileCoverage[]
         for folder in ("src", "ext")
             path = joinpath("julia", package, folder)
             isdir(path) || error("Missing source directory $path")
             part = with_logger(ConsoleLogger(stderr, Logging.Warn)) do
                 process_folder(path)
             end
-            hits, lines = get_summary(part)
-            lines > 0 || error("No executable lines in $path")
-            println(path, "  ", hits, "/", lines, "  ", round(100hits / lines; digits=2), "%")
+            print_summary(path, part)
             append!(files, part)
+            append!(shared, (file for file in part if
+                folder == "src" || !vendor_extension(file, path, package)))
         end
+        print_summary("$package CPU and portable sources", shared)
+        append!(portable, shared)
     end
-    hits, lines = get_summary(files)
-    label = cuda_only ? "CUDA run" : "Project"
-    println(label, "  ", hits, "/", lines, "  ", round(100hits / lines; digits=2), "%")
+    print_summary("CPU and portable sources", portable)
+    hits, lines = print_summary(cuda_only ? "CUDA run" : "Project", files)
     if cuda_only
         for extension in ("FilterGraphAlgorithmsCUDAExt", "FilterGraphsCUDAExt")
             any(f -> occursin(extension, f.filename) && first(get_summary(f)) > 0, files) ||

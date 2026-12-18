@@ -95,7 +95,7 @@ jobs:
             Pkg.develop(path="bindings")
             Pkg.add("PipeWireAO_jll")'
           printf '[PipeWireAO_jll]\nlibpipewire_ao_path = "%s"\n' "$PWD/build/src/pipewire/libpipewire-ao-0.3.so.0" > "$project/LocalPreferences.toml"
-          julia --startup-file=no --threads=3,0 --code-coverage="@${GITHUB_WORKSPACE}/julia" \
+          julia --startup-file=no --threads=3,1 --code-coverage="@${GITHUB_WORKSPACE}/julia" \
             --project="$project" "$project/device_loans.jl"
       - uses: julia-actions/julia-processcoverage@v1
         with:

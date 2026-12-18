@@ -18,6 +18,22 @@ include(joinpath(GPU_SOURCE, "algorithms", "control", "biquad_cascade.jl"))
 include(joinpath(GPU_SOURCE, "algorithms", "vector", "vector_linear_combination.jl"))
 include(joinpath(GPU_SOURCE, "algorithms", "vector", "vector_offset.jl"))
 include(joinpath(GPU_SOURCE, "algorithms", "deformable_mirror", "vdm_shape_offset.jl"))
+# Mirror the device vote with a portable workgroup reduction. In particular,
+# every lane must finish reading aliased inputs before any lane can publish.
+struct _BlockAny end
+@inline function (::_BlockAny)(failed)
+    lane = KernelInterface.get_local_id().x
+    votes = KernelInterface.localmemory(Bool, (VALIDATION_WORKGROUP_SIZE,))
+    @inbounds votes[lane] = failed
+    KernelInterface.barrier()
+    rejected = false
+    @inbounds for i in eachindex(votes)
+        rejected |= votes[i]
+    end
+    KernelInterface.barrier()
+    return rejected
+end
+
 include(joinpath(GPU_SOURCE, "preparation.jl"))
 include(joinpath(GPU_SOURCE, "algorithms", "scc", "composition.jl"))
 include(joinpath(GPU_SOURCE, "algorithms", "calibration", "preparation.jl"))
@@ -69,10 +85,9 @@ synchronize_cpu() = KernelAbstractions.synchronize(BACKEND)
     test_resident_detector_chop(TEST_DEVICE, copy, synchronize_cpu)
     run_exposure_mean_device_tests(TEST_DEVICE, copy)
     run_modal_lqg_device_tests(TEST_DEVICE, copy, zeros, synchronize_cpu, identity)
-    # The CPU SPIR-V target lacks UInt128 and the CUDA/HIP block-wide
-    # vote. The native tests exercise the power limiter and integrator.
+    # The CPU SPIR-V target lacks UInt128. Native tests exercise the power limiter.
     run_control_algorithm_tests(TEST_DEVICE, copy, zeros, synchronize_cpu; supports_uint128=false)
-    run_gpi2_control_tests(TEST_DEVICE, copy, zeros, synchronize_cpu; block_vote=false)
+    run_gpi2_control_tests(TEST_DEVICE, copy, zeros, synchronize_cpu)
     run_gpi2_vector_capture_tests(TEST_DEVICE, copy, zeros, synchronize_cpu)
     CalibrationCaptureTests.run_calibration_capture_tests(TEST_DEVICE, copy, synchronize_cpu, identity)
     _check_scc_capture(TEST_DEVICE, copy, zeros, fill, synchronize_cpu)

@@ -5,6 +5,13 @@ The project target is above 90% across all three packages, including every
 for each package. The steps below combine CPU and CUDA test runs.
 Report the CPU-only result separately.
 
+The report also prints CPU and portable coverage for each package and for
+the project. It counts all three `src` trees and all extensions except the
+CUDA, AMDGPU and cuTile entry points and their backend directories.
+Shared kernels under `ext/gpu` and shared capture scheduling count toward
+this figure. A mixed run can hit these lines on either backend. The LCOV
+file and the project threshold still include every backend.
+
 Julia measures host code, including device preparation and dispatch.
 The numerical and rejection tests check the results of the kernels.
 GPU instruction coverage is outside the scope of this report.

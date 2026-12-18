@@ -228,7 +228,7 @@ Use the direct executor above for a device-only path.
 
 Ordinary graph nodes keep their host callback interface. The coordinator must
 arrange peer registration, completion, metadata, deadlines and queueing.
-Run `test/rdma.jl` with the CPU test provider to check named device handoff.
+The CPU driver tests include named device handoff in `test/rdma.jl`.
 
 Use `PipeWireNode(captured; device_rdma=pool, rate=(1000, 1))` for synchronous
 CUDA capture replay in the pool context. Prepare with `readback=()` when
@@ -245,10 +245,11 @@ For CPU-only verification, follow the
 and matching bindings, then run the focused tests from the repository root.
 
 ```sh
-julia --startup-file=no --project=julia/FilterGraphPipeWire/test \
+julia --startup-file=no --threads=3,1 --project=julia/FilterGraphPipeWire/test \
   julia/FilterGraphPipeWire/test/device_loans.jl
 ```
 
+The interactive thread also exercises completion signal setup and shutdown on Linux.
 Alternatively, set `FILTERGRAPH_TEST_RDMA=1` with that provider to include
 the tests in the full package suite. These tests check publication and
 recovery with simulated storage. Hardware transfer and timing qualification
