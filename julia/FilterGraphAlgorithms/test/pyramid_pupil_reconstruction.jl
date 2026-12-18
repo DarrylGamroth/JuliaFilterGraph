@@ -17,14 +17,16 @@ end
 function prepared_fixture(; coefficient_storage="fp32")
     configuration = FIXTURE["configuration"]
     return prepare_algorithm(
-        PyramidPupilReconstructorF32,
-        PyramidPupilReconstructorF32Configuration(
-            reconstructed_count=configuration["reconstructed_count"],
-            selected_pixel_count=configuration["selected_pixel_count"],
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            output_count=configuration["reconstructed_count"],
+            input_count=4 * configuration["selected_pixel_count"],
+            input_schema=PYRAMID_RECONSTRUCTION_PIXELS_V1,
+            reconstructor_schema=PWFS_RECONSTRUCTOR_V1,
             initial_reconstructor=Float32.(
                 configuration["initial_reconstructor"],
             ),
-            reconstructed_schema=configuration["reconstructed_schema"],
+            output_schema=configuration["reconstructed_schema"],
             coefficient_storage=coefficient_storage,
         ),
     )
@@ -43,35 +45,10 @@ function admitted_allocation_bytes(reconstructed, prepared, pixels)
     )
 end
 
-@testset "pyramid reconstruction preserves the FGN declaration" begin
+@testset "Pyramid pupil reconstruction port formats" begin
     prepared = prepared_fixture()
     configuration = FIXTURE["configuration"]
 
-    @test algorithm_label(PyramidPupilReconstructorF32) == "pwfs-pupil-reconstructor-f32"
-    @test FilterGraphAlgorithms.algorithm_failure_type(PyramidPupilReconstructorF32) ===
-          DenseReconstructionFailure
-    fields = algorithm_configuration(PyramidPupilReconstructorF32)
-    @test map(field -> field.name, fields) == (
-        :reconstructed_count,
-        :selected_pixel_count,
-        :initial_reconstructor,
-        :reconstructed_schema,
-        :coefficient_storage,
-    )
-    @test all(
-        field -> field.update isa GraphRebuildConfiguration,
-        (fields[1], fields[2], fields[4], fields[5]),
-    )
-    @test fields[3].update isa ConstructionConfiguration
-
-    ports = algorithm_ports(PyramidPupilReconstructorF32)
-    @test map(port -> port.name, ports) == (
-        Symbol("reconstruction-pixels"),
-        :reconstructed,
-        :reconstructor,
-    )
-    @test ports[2].metadata_source === Symbol("reconstruction-pixels")
-    @test ports[3].role isa FilterGraphAlgorithms.SparseParameter
     formats = algorithm_formats(prepared)
     @test getproperty.(formats, :shape) == ((4, 2), (3,), (3, 8))
     @test getproperty.(formats, :schema) == (
@@ -148,33 +125,39 @@ end
 @testset "invalid pyramid preparation is rejected" begin
     schema = FIXTURE["configuration"]["reconstructed_schema"]
     @test_throws ArgumentError prepare_algorithm(
-        PyramidPupilReconstructorF32,
-        PyramidPupilReconstructorF32Configuration(
-            reconstructed_count=3,
-            selected_pixel_count=0,
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            output_count=3,
+            input_count=0,
+            input_schema=PYRAMID_RECONSTRUCTION_PIXELS_V1,
+            reconstructor_schema=PWFS_RECONSTRUCTOR_V1,
             initial_reconstructor=nothing,
-            reconstructed_schema=schema,
+            output_schema=schema,
         ),
     )
     @test_throws DimensionMismatch prepare_algorithm(
-        PyramidPupilReconstructorF32,
-        PyramidPupilReconstructorF32Configuration(
-            reconstructed_count=3,
-            selected_pixel_count=2,
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            output_count=3,
+            input_count=8,
+            input_schema=PYRAMID_RECONSTRUCTION_PIXELS_V1,
+            reconstructor_schema=PWFS_RECONSTRUCTOR_V1,
             initial_reconstructor=zeros(Float32, 23),
-            reconstructed_schema=schema,
+            output_schema=schema,
         ),
     )
 end
 
 function prepared_matrix(matrix; coefficient_storage="fp32")
     return prepare_algorithm(
-        PyramidPupilReconstructorF32,
-        PyramidPupilReconstructorF32Configuration(
-            reconstructed_count=size(matrix, 1),
-            selected_pixel_count=div(size(matrix, 2), 4),
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            output_count=size(matrix, 1),
+            input_count=size(matrix, 2),
+            input_schema=PYRAMID_RECONSTRUCTION_PIXELS_V1,
+            reconstructor_schema=PWFS_RECONSTRUCTOR_V1,
             initial_reconstructor=vec(permutedims(matrix)),
-            reconstructed_schema=FIXTURE["configuration"]["reconstructed_schema"],
+            output_schema=FIXTURE["configuration"]["reconstructed_schema"],
             coefficient_storage=coefficient_storage,
         ),
     )

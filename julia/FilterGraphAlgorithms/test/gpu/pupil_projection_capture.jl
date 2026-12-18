@@ -209,17 +209,20 @@ function graph(matrix)
     return mktemp() do path, io
         write(io, """
         filter.graph = {
-          nodes = [ { type = ndarray name = reconstruct label = pwfs-pupil-reconstructor-f32
-            config = { reconstructed_count = $(size(matrix, 1))
-                       selected_pixel_count = $(size(matrix, 2) ÷ 4)
+          nodes = [ { type = ndarray name = reconstruct label = dense-vector-reconstructor-f32
+            config = { output_count = $(size(matrix, 1))
+                       input_count = $(size(matrix, 2))
+                       input_schema = pipewireao/pyramid-reconstruction-pixels-f32/1
+                       reconstructor_schema = pipewireao/pwfs-reconstructor-f32/1
                        initial_reconstructor = null
-                       reconstructed_schema = org.example.ao.pupil-reconstruction/1 } } ]
-          inputs = [ "reconstruct:reconstruction-pixels" "reconstruct:reconstructor" ]
-          outputs = [ "reconstruct:reconstructed" ]
+                       output_schema = org.example.ao.pupil-reconstruction/1 } } ]
+          inputs = [ { name = reconstruction-pixels endpoint = "reconstruct:ordered-input" }
+                     "reconstruct:reconstructor" ]
+          outputs = [ { name = reconstructed endpoint = "reconstruct:output" } ]
         }
         """)
         flush(io)
-        checked = prepare_graph(path; algorithms=(PyramidPupilReconstructorF32,))
+        checked = prepare_graph(path; algorithms=(DenseVectorReconstructorF32,))
         replace_parameters!(checked, :reconstructor => matrix)
         return checked
     end

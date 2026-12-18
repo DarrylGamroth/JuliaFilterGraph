@@ -245,8 +245,10 @@ function run_catalog_regression_tests(device, upload, synchronize, record)
                 input_schema=PYRAMID_I4Q_SIGNAL_V1, reconstructor_schema=PYRAMID_I4Q_RECONSTRUCTOR_V1,
                 output_count=2, input_count=4,
                 initial_reconstructor=coefficients, output_schema=SCHEMA)
-            shack = ShackHartmannReconstructorF32Configuration(reconstructed_count=2, subaperture_count=2,
-                initial_reconstructor=coefficients, reconstructed_schema=SCHEMA)
+            shack = DenseVectorReconstructorF32Configuration(output_count=2, input_count=4,
+                input_schema=SHACK_HARTMANN_SLOPES_V1,
+                reconstructor_schema=SHWFS_RECONSTRUCTOR_V1,
+                initial_reconstructor=coefficients, output_schema=SCHEMA)
             scc = DenseVectorReconstructorF32Configuration(
                 input_schema=SCC_SELECTED_PIXEL_RESIDUALS_V1,
                 output_schema=CONTROLLER_RESIDUAL_ERROR_V1, reconstructor_schema=SCC_RECONSTRUCTOR_V1,
@@ -254,7 +256,7 @@ function run_catalog_regression_tests(device, upload, synchronize, record)
                 initial_reconstructor=coefficients)
             for (declaration, configuration, samples) in (
                 (DenseVectorReconstructorF32, pyramid, input_shapes),
-                (ShackHartmannReconstructorF32, shack, input_shapes),
+                (DenseVectorReconstructorF32, shack, input_shapes),
                 (DenseVectorReconstructorF32, scc, map(sample -> (vec(only(sample)),), input_shapes)),
             )
                 @testset "$(nameof(declaration))" begin

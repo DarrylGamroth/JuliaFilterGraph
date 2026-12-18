@@ -378,15 +378,17 @@ function prepared_pupil_feedback_graph(; stateful_prefix=false)
           config = { image_size = [1 4] pupil_size = [1 1]
                      pupil_origins = [[0 0] [0 1] [0 2] [0 3]]
                      pupil_mask = null parallel_sum = true minimum_mean_pupil_intensity = 1.0 } }
-        { type = ndarray name = reconstruct label = pwfs-pupil-reconstructor-f32
-          config = { reconstructed_count = 1 selected_pixel_count = 1
+        { type = ndarray name = reconstruct label = dense-vector-reconstructor-f32
+          config = { output_count = 1 input_count = 4
+                     input_schema = pipewireao/pyramid-reconstruction-pixels-f32/1
+                     reconstructor_schema = pipewireao/pwfs-reconstructor-f32/1
                      initial_reconstructor = [1.0 0.0 0.0 0.0]
-                     reconstructed_schema = $CONTROLLER_RESIDUAL_ERROR_V1 } }
+                     output_schema = $CONTROLLER_RESIDUAL_ERROR_V1 } }
         """
     links = """
         { output = "calibrate:calibrated" input = "pupil:image" }
-        { output = "pupil:reconstruction-pixels" input = "reconstruct:reconstruction-pixels" }
-        { output = "reconstruct:reconstructed" input = "correction:residual-error" }
+        { output = "pupil:reconstruction-pixels" input = "reconstruct:ordered-input" }
+        { output = "reconstruct:output" input = "correction:residual-error" }
         """
     history_input = stateful_prefix ? "\"history:input\"" : ""
     graph_text = replace(CALLBACK_FEEDBACK_GRAPH,
@@ -468,33 +470,34 @@ end
     end
 end
 
-@testset "Feedback discards partial reconstruction on a rejected detector block" begin
+@testset "Feedback discards rejected pyramid blocks ($port)" for (port, sensor, geometry, reason) in (
+    ("row-block", "pyramid-measurement-block-f32", "image_size = [2 2] row_block_rows = 1",
+        PyramidPixelRowNonFiniteInput),
+    ("readout-block", "pyramid-readout-measurement-block-f32",
+        """detector_size = [2 2] region_lines = 2 block_lines = 1 region_samples = 2
+           detector_origins = [[0 0]] detector_line_steps = [[1 0]] detector_sample_steps = [[0 1]]""",
+        PyramidReadoutNonFiniteInput),
+)
     nodes = """
-        { type = ndarray name = measure label = pyramid-readout-measurement-block-f32
-          config = { detector_size = [2 2] region_lines = 2 block_lines = 1 region_samples = 2
-                     detector_origins = [[0 0]] detector_line_steps = [[1 0]]
-                     detector_sample_steps = [[0 1]] pupil_size = [1 1]
+        { type = ndarray name = measure label = $sensor
+          config = { $geometry pupil_size = [1 1]
                      pupil_origins = [[0 0] [0 1] [1 0] [1 1]] pupil_mask = null
                      measurements_schema = test/pixels/1 column_indices_schema = test/columns/1
                      measurement_count_schema = test/count/1 } }
-        { type = ndarray name = reconstruct label = incremental-dense-reconstructor-f32
-          config = { measurement_count = 4 measurement_block_capacity = 4 blocks_per_sample = 2
-                     reconstructed_count = 1 initial_reconstructor = [1 0 0 0]
-                     measurements_schema = test/pixels/1 column_indices_schema = test/columns/1
-                     measurement_count_schema = test/count/1
-                     reconstructed_schema = $CONTROLLER_RESIDUAL_ERROR_V1
-                     reconstructor_schema = test/matrix/1 } }
+        { type = ndarray name = reconstruct label = dense-vector-reconstructor-f32
+          config = { input_count = 4 output_count = 1 initial_reconstructor = [1 0 0 0]
+                     input_schema = $PYRAMID_RECONSTRUCTION_PIXELS_V1
+                     output_schema = $CONTROLLER_RESIDUAL_ERROR_V1
+                     reconstructor_schema = $PWFS_RECONSTRUCTOR_V1 } }
         """
     links = """
-        { output = "measure:measurements" input = "reconstruct:measurements" }
-        { output = "measure:columns" input = "reconstruct:columns" }
-        { output = "measure:count" input = "reconstruct:count" }
-        { output = "reconstruct:reconstructed" input = "correction:residual-error" }
+        { output = "measure:measurements" input = "reconstruct:ordered-input" }
+        { output = "reconstruct:output" input = "correction:residual-error" }
         """
     graph_text = replace(CALLBACK_FEEDBACK_GRAPH,
         "nodes = [" => "nodes = [\n$nodes",
         "links = [" => "links = [\n$links",
-        "\"correction:residual-error\"" => "\"measure:readout-block\"")
+        "\"correction:residual-error\"" => "\"measure:$port\"")
     graph = prepared_callback_feedback_graph(; graph_text)
     node = PipeWireNode(graph; rate=500//1, connect=false, fifo_inputs=true, feedback=CALLBACK_FEEDBACK_PAIR)
     try
@@ -515,7 +518,7 @@ end
                     @test node.owner.feedback.slot == saved
                 end
                 if seq == 3 && terminal
-                    @test FilterGraphs.rejection_context(graph).reason === PyramidReadoutNonFiniteInput
+                    @test FilterGraphs.rejection_context(graph).reason === reason
                     @test !any(pending -> pending[], graph.node_inflight)
                 end
             end

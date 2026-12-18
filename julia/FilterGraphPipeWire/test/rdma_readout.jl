@@ -36,7 +36,7 @@ end
         path = joinpath(@__DIR__, "data",
             "examples", name, "readout.conf")
         graph = prepare_gpu_readout_graph(path, LoanDevice();
-            algorithms=(wfs, IncrementalDenseReconstructorF32))
+            algorithms=(wfs, DenseVectorReconstructorF32))
         backend = graph.backend
         raw = ones(Float32, prod(only(graph.input_formats).shape))
         target = zeros(Float32, 3)

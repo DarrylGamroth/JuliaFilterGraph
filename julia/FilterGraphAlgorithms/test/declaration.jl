@@ -157,7 +157,6 @@ end
 
 @testset "operation markers describe mathematical shape without execution policy" begin
     @test algorithm_operation(DenseVectorReconstructorF32) isa DenseF32Operation
-    @test algorithm_operation(ShackHartmannReconstructorF32) isa DenseF32Operation
     @test algorithm_operation(ShackHartmannImageF32) isa
           ShackHartmannImageF32Operation
     @test algorithm_operation(ShackHartmannRowReconstructorF32) isa
@@ -410,14 +409,12 @@ end
         ShackHartmannMeasurementBlockF32,
         ShackHartmannReadoutMeasurementBlockF32,
         ShackHartmannWeightedMeasurementBlockF32,
-        ShackHartmannReconstructorF32,
         ShackHartmannRowReconstructorF32,
         ShackHartmannReadoutReconstructorF32,
         PyramidPixelRowF32,
         PyramidImageF32,
         PyramidPupilImageF32,
         PyramidPupilFluxU16F64,
-        PyramidPupilReconstructorF32,
         BiOEdgeImageF32,
         ZernikePupilSignalF32,
         CurvaturePairedImageF32,

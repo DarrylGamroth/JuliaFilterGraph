@@ -21,12 +21,14 @@ end
 
 function _prepared_captured_pupil_reconstructor(matrix)
     return prepare_algorithm(
-        PyramidPupilReconstructorF32,
-        PyramidPupilReconstructorF32Configuration(
-            reconstructed_count = size(matrix, 1),
-            selected_pixel_count = div(size(matrix, 2), 4),
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            output_count = size(matrix, 1),
+            input_count = size(matrix, 2),
+            input_schema = PYRAMID_RECONSTRUCTION_PIXELS_V1,
+            reconstructor_schema = PWFS_RECONSTRUCTOR_V1,
             initial_reconstructor = collect(vec(permutedims(matrix))),
-            reconstructed_schema = "org.example.ao.pupil-reconstruction/1"
+            output_schema = "org.example.ao.pupil-reconstruction/1"
         )
     )
 end
@@ -48,20 +50,22 @@ filter.graph = {
         {
             type = ndarray
             name = reconstruct
-            label = pwfs-pupil-reconstructor-f32
+            label = dense-vector-reconstructor-f32
             config = {
-                reconstructed_count = 1
-                selected_pixel_count = 2
+                output_count = 1
+                input_count = 8
+                input_schema = pipewireao/pyramid-reconstruction-pixels-f32/1
+                reconstructor_schema = pipewireao/pwfs-reconstructor-f32/1
                 initial_reconstructor = [ 3.0e38 0.0 0.0 0.0 0.0 0.0 0.0 0.0 ]
-                reconstructed_schema = org.example.ao.pupil-reconstruction/1
+                output_schema = org.example.ao.pupil-reconstruction/1
             }
         }
     ]
     links = [
-        { output = "measure:reconstruction-pixels" input = "reconstruct:reconstruction-pixels" }
+        { output = "measure:reconstruction-pixels" input = "reconstruct:ordered-input" }
     ]
     inputs = [ "measure:image" ]
-    outputs = [ "reconstruct:reconstructed" ]
+    outputs = [ { name = reconstructed endpoint = "reconstruct:output" } ]
 }
 """
 
@@ -381,7 +385,7 @@ function run_pyramid_pupil_capture_tests(
             CompleteTransition(),
             device, prepared, (output,), (device_zeros(Float32, 3, 4),), status, Int32(3)
         )
-        @test capture_support(PyramidPupilReconstructorF32, device) isa SupportsCapture
+        @test capture_support(DenseVectorReconstructorF32, device) isa SupportsCapture
         if !FilterGraphAlgorithms.preserves_inputs(captured)
             extension = parentmodule(typeof(captured))
             @test FilterGraphAlgorithms.prepare_validation(captured, (true,)) === captured
@@ -433,7 +437,7 @@ function run_pyramid_pupil_capture_tests(
             write(io, CAPTURED_PYRAMID_PUPIL_GRAPH_TEXT)
             flush(io)
             checked = FilterGraphs.prepare_graph(
-                path; algorithms = (PyramidPupilImageF32, PyramidPupilReconstructorF32)
+                path; algorithms = (PyramidPupilImageF32, DenseVectorReconstructorF32)
             )
             FilterGraphs.prepare_captured_graph(checked, device)
         end

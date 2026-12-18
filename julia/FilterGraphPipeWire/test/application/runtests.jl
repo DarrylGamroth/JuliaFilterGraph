@@ -82,14 +82,14 @@ end
     selected = parse_arguments([
         "--graph", LEAKY, "--check",
         "--algorithm", "FilterGraphAlgorithms.PyramidPupilImageF32",
-        "--algorithm", "FilterGraphAlgorithms.PyramidPupilReconstructorF32",
+        "--algorithm", "FilterGraphAlgorithms.DenseVectorReconstructorF32",
         "--algorithm", "FilterGraphAlgorithms.LeakyIntegratorF32",
         "--algorithm", "FilterGraphAlgorithms.PyramidPupilImageF32",
     ])
     declarations = _algorithm_declarations(selected)
     @test declarations == FilterGraphAlgorithms.algorithms()
     @test FilterGraphAlgorithms.PyramidPupilImageF32 in declarations
-    @test FilterGraphAlgorithms.PyramidPupilReconstructorF32 in declarations
+    @test FilterGraphAlgorithms.DenseVectorReconstructorF32 in declarations
     @test count(==(FilterGraphAlgorithms.LeakyIntegratorF32), declarations) == 1
     only_explicit = parse_arguments([
         "--graph", LEAKY, "--check", "--no-builtins",

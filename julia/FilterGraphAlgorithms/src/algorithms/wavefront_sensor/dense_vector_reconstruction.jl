@@ -55,6 +55,9 @@ function _projection_coordinates(input, calibration, output)
     return :vector
 end
 
+_is_pupil_projection(::Any) = false
+_is_pupil_projection(plan::DenseReconstructorPlan) = plan.coordinates === :pupil_major
+
 function _projection_shape(order, columns)
     if order in (:axis_major, :interleaved)
         iseven(columns) || throw(ArgumentError("paired reconstruction needs two columns per location"))
@@ -323,7 +326,11 @@ so either failure withholds the previously published external output.
     Float32 ports and accumulation. On the CPU, the FP32 plan can skip exactly zero
     output rows while preserving the declared coordinate order. Rebinding the matrix
     recomputes the active rows. The packed product can change FP32 rounding on the
-    retained rows. Extreme finite inputs use the original matrix.
+    retained rows. Extreme finite inputs use the original matrix. For pupil
+    coordinates, "fp32-row-major" opts into row-major CPU SIMD. This can retain
+    a second FP32 matrix when a bound on rounding between reduction orders
+    permits it. SIMD requires a plain Float32 output vector, a bound of 1e-7
+    per coordinate, round-to-nearest arithmetic and gradual underflow.
     """
     @configuration DenseVectorReconstructorF32Configuration begin
         input_count::Int => graph_rebuild

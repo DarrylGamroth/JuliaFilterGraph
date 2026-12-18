@@ -725,8 +725,7 @@ function _select_slope_layouts(buffers, nodes, routes, outputs)
         consumer = findfirst(route -> edge in route, routes)
         isnothing(consumer) && return ports
         target = nodes[consumer]
-        target isa PreparedNode{<:Union{FilterGraphAlgorithms.ShackHartmannReconstructorF32,
-            FilterGraphAlgorithms.DenseVectorReconstructorF32}} || return ports
+        target isa PreparedNode{FilterGraphAlgorithms.DenseVectorReconstructorF32} || return ports
         # Link validation already matched the producer's slope schema and N × 2 shape.
         routes[consumer] === (edge,) || return ports
         any(j -> j != consumer && edge in routes[j], eachindex(routes)) && return ports
@@ -775,18 +774,20 @@ shape. No registry or configuration lookup remains in repeated processing.
 prepare_graph(path::AbstractString; algorithms::Tuple, strategy::ExecutionStrategy=Auto) =
     _prepare_frame_graph(_load_graph(path), algorithms, strategy)
 
-function _prepare_frame_graph(spec::GraphSpec, algorithms, strategy::ExecutionStrategy=Auto)
+function _prepare_frame_graph(spec::GraphSpec, algorithms, strategy::ExecutionStrategy=Auto;
+        fuse_blocks=true)
     iszero(spec.cpu_execution.row_workers) || throw(
         GraphConfigurationError(
             "filter.graph execution cpu row_workers requires prepare_cpu_progressive_graph",
         ),
     )
-    return _prepare_graph(spec; algorithms, strategy)
+    return _prepare_graph(spec; algorithms, strategy, fuse_blocks)
 end
 
 function _prepare_graph(spec::GraphSpec; algorithms::Tuple, buffers=_node_output_buffers,
-        strategy::ExecutionStrategy=Auto)
+        strategy::ExecutionStrategy=Auto, fuse_blocks=true)
     _validate_algorithms(algorithms)
+    spec, bindings = _select_reconstruction(spec, algorithms, fuse_blocks && strategy == Auto)
     node_indices = _node_indices(spec)
     order = _topological_order(spec, node_indices)
     authored_to_prepared = zeros(Int, length(order))
@@ -794,7 +795,9 @@ function _prepare_graph(spec::GraphSpec; algorithms::Tuple, buffers=_node_output
     for (prepared_index, authored_index) in pairs(order)
         authored_to_prepared[authored_index] = prepared_index
         node = spec.nodes[authored_index]
-        declaration = _resolve_algorithm(algorithms, node.label)
+        declaration = get(bindings, node.name) do
+            _resolve_algorithm(algorithms, node.label)
+        end
         push!(prepared_nodes, _prepare_node(declaration, node))
     end
     nodes = Tuple(prepared_nodes)

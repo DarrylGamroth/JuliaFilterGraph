@@ -66,8 +66,8 @@ function calibrated_graph(; flat=1.0f0, background=0.0625f0, coefficient=0.25f0,
         sensing["pupil_size"] = [1, pixels]
         sensing["pupil_origins"] = [[0, 0], [1, 0], [0, pixels], [1, pixels]]
         reconstruction = document["nodes"][2]["config"]
-        reconstruction["reconstructed_count"] = size(matrix, 1)
-        reconstruction["selected_pixel_count"] = pixels
+        reconstruction["output_count"] = size(matrix, 1)
+        reconstruction["input_count"] = size(matrix, 2)
         reconstruction["initial_reconstructor"] = nothing
     end
     pushfirst!(document["nodes"], Dict("type" => "ndarray", "name" => "calibrate",
@@ -79,7 +79,7 @@ function calibrated_graph(; flat=1.0f0, background=0.0625f0, coefficient=0.25f0,
     document["inputs"] = ["calibrate:raw", "calibrate:flat", "calibrate:background"]
     matrix === nothing || push!(document["inputs"], "reconstruct:reconstructor")
     graph = FilterGraphs._prepare_graph(FilterGraphs._graph_spec(document);
-        algorithms=(PixelCalibrationU16F32, PyramidPupilImageF32, PyramidPupilReconstructorF32))
+        algorithms=(PixelCalibrationU16F32, PyramidPupilImageF32, DenseVectorReconstructorF32))
     matrix === nothing || replace_parameters!(graph, :reconstructor => matrix)
     return graph
 end

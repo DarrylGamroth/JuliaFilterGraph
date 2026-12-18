@@ -56,17 +56,19 @@ function shack_graph(; overflow=false)
                       initial_subaperture_origins = [ [0 0] ] reference_slopes = [-2 0]
                       coordinate_scale = 1.0 pixel_threshold = 0.0 flux_threshold = 0.0
                       active = [true] } }
-                { type = ndarray name = reconstruct label = shwfs-reconstructor-f32
-                  config = { reconstructed_count = 1 subaperture_count = 1
+                { type = ndarray name = reconstruct label = dense-vector-reconstructor-f32
+                  config = { output_count = 1 input_count = 2
+                      input_schema = pipewireao/shack-hartmann-slopes-f32/1
+                      reconstructor_schema = pipewireao/shwfs-reconstructor-f32/1
                       initial_reconstructor = [$coefficient 0.5]
-                      reconstructed_schema = pipewireao/controller-residual-error-f32/1 } }
+                      output_schema = pipewireao/controller-residual-error-f32/1 } }
             ]
-            links = [ { output = "measure:slopes" input = "reconstruct:slopes" } ]
+            links = [ { output = "measure:slopes" input = "reconstruct:ordered-input" } ]
             inputs = [ "measure:image" "measure:subaperture-origins" "measure:coordinates"
                 "measure:reference-slopes" "measure:thresholds" "measure:active" "reconstruct:reconstructor" ]
-            outputs = [ "reconstruct:reconstructed" "measure:slopes" "measure:flux" "measure:validity" ]
+            outputs = [ { name = reconstructed endpoint = "reconstruct:output" } "measure:slopes" "measure:flux" "measure:validity" ]
         }
-        """; algorithms=(ShackHartmannImageF32, ShackHartmannReconstructorF32))
+        """; algorithms=(ShackHartmannImageF32, DenseVectorReconstructorF32))
 end
 
 buffers(graph) = map(format -> zeros(format.element_type, format.shape), graph.output_formats)

@@ -180,14 +180,12 @@ algorithms() = (
     ShackHartmannMeasurementBlockF32,
     ShackHartmannReadoutMeasurementBlockF32,
     ShackHartmannWeightedMeasurementBlockF32,
-    ShackHartmannReconstructorF32,
     ShackHartmannRowReconstructorF32,
     ShackHartmannReadoutReconstructorF32,
     PyramidPixelRowF32,
     PyramidImageF32,
     PyramidPupilImageF32,
     PyramidPupilFluxU16F64,
-    PyramidPupilReconstructorF32,
     BiOEdgeImageF32,
     ZernikePupilSignalF32,
     CurvaturePairedImageF32,
@@ -767,8 +765,6 @@ export PyramidPupilImageF32
 export PyramidPupilImageF32Configuration
 export PyramidPupilFluxU16F64
 export PyramidPupilFluxU16F64Configuration
-export PyramidPupilReconstructorF32
-export PyramidPupilReconstructorF32Configuration
 export PyramidPixelRowF32
 export PyramidPixelRowF32Configuration
 export PyramidPixelRowFailure
@@ -879,8 +875,6 @@ export ShackHartmannReadoutMeasurementBlockWorkspace
 export ShackHartmannWeightedMeasurementBlockF32
 export ShackHartmannWeightedMeasurementBlockF32Configuration
 export ShackHartmannWeightedMeasurementBlockPlan
-export ShackHartmannReconstructorF32
-export ShackHartmannReconstructorF32Configuration
 export ShackHartmannReadoutMetadataMissing
 export ShackHartmannReadoutNonFiniteReconstruction
 export ShackHartmannReadoutOffsetOverflow

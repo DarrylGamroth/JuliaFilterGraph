@@ -22,26 +22,24 @@ struct PyramidPupilReconstruction{ValidateInput, Order, Projection, ValidateOutp
     output_failure::Int32
 end
 
-function _prepare_capture(
+function _prepare_pupil_capture(
         ::CompleteTransition,
         device,
-        prepared::PreparedAlgorithm{
-            PyramidPupilReconstructorF32, <:DenseReconstructorPlan, <:DenseReconstructorWorkspace
-        },
+        prepared,
         outputs::Tuple, inputs::Tuple, frame_status, node_index::Int32,
         workgroups = nothing
 )
     length(outputs) == 1 ||
-        throw(ArgumentError("PyramidPupilReconstructorF32 capture requires one output"))
+        throw(ArgumentError("Pupil reconstruction capture requires one output"))
     length(inputs) == 1 ||
-        throw(ArgumentError("PyramidPupilReconstructorF32 capture requires one input"))
+        throw(ArgumentError("Pupil reconstruction capture requires one input"))
     output, input = only(outputs), only(inputs)
     FilterGraphAlgorithms._validate_declared_array(
-        FilterGraphAlgorithms.algorithm_format(prepared, Symbol("reconstruction-pixels")),
+        FilterGraphAlgorithms.algorithm_format(prepared, Symbol("ordered-input")),
         input,
     )
     FilterGraphAlgorithms._validate_declared_array(
-        FilterGraphAlgorithms.algorithm_format(prepared, :reconstructed),
+        FilterGraphAlgorithms.algorithm_format(prepared, :output),
         output,
     )
     _require_pupil_array("pyramid reconstruction pixels", input, device)
@@ -64,6 +62,8 @@ function _prepare_capture(
         _failure_code(node_index, DenseReconstructionNonFiniteOutput)
     )
 end
+
+FilterGraphAlgorithms._is_pupil_projection(::PyramidPupilReconstruction) = true
 
 preflight(::PyramidPupilReconstruction) = nothing
 

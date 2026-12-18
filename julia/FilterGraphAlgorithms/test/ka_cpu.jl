@@ -477,12 +477,14 @@ end
     @test !FilterGraphAlgorithms.finite_output(adapter, Val(1))
     @test _prepare_bounded_validation(adapter, (_PixelBounds(1.0, 0),)) === adapter
     @test isnothing(_capture_output_bound(adapter, Val(1)))
-    reconstruction = prepare_algorithm(PyramidPupilReconstructorF32,
-        PyramidPupilReconstructorF32Configuration(reconstructed_count=2,
-            selected_pixel_count=size(buffers.pixels, 2),
+    reconstruction = prepare_algorithm(DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(output_count=2,
+            input_count=4 * size(buffers.pixels, 2),
+            input_schema=PYRAMID_RECONSTRUCTION_PIXELS_V1,
+            reconstructor_schema=PWFS_RECONSTRUCTOR_V1,
             initial_reconstructor=zeros(Float32, 2length(buffers.pixels)),
-            reconstructed_schema="org.example.pupil/1"))
-    reconstructor = _prepare_capture(CompleteTransition(), TEST_DEVICE, reconstruction,
+            output_schema="org.example.pupil/1"))
+    reconstructor = _prepare_pupil_capture(CompleteTransition(), TEST_DEVICE, reconstruction,
         (zeros(Float32, 2),), (buffers.pixels,), zeros(Int32, 1), Int32(2))
     @test FilterGraphAlgorithms.prepare_validation(reconstructor, (true,)) === reconstructor
     @test _prepare_bounded_validation(reconstructor, (_FiniteBound(1.0),)) === reconstructor

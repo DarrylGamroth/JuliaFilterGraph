@@ -49,7 +49,6 @@ _controller_without_command(x, ::Val{K}) where K =
 const _CONTROLLER_PREFIX = (
     FilterGraphAlgorithms.PixelCalibrationU16F32,
     FilterGraphAlgorithms.PyramidPupilImageF32,
-    FilterGraphAlgorithms.PyramidPupilReconstructorF32,
     FilterGraphAlgorithms.ClosedLoopCorrectionF32,
     FilterGraphAlgorithms.ControllerToVdmF32,
     FilterGraphAlgorithms.VdmToPdmF32,
@@ -62,12 +61,18 @@ const _CONTROLLER_SUFFIX = (
     FilterGraphAlgorithms.VdmFeedbackToControllerF32,
 )
 
+_controller_prefix_node(node) = _controller_algorithm(node) in _CONTROLLER_PREFIX
+_controller_prefix_node(node::PreparedNode{FilterGraphAlgorithms.DenseVectorReconstructorF32}) =
+    FilterGraphAlgorithms._is_pupil_projection(node.prepared.plan)
+_controller_prefix_node(node::CapturedNode{FilterGraphAlgorithms.DenseVectorReconstructorF32}) =
+    FilterGraphAlgorithms._is_pupil_projection(node.adapter)
+
 function _controller_cut(g, command)
     command in keys(g.output_formats) || throw(ArgumentError("command must be a public output"))
     indices = findall(n -> _controller_algorithm(n) === FilterGraphAlgorithms.PdmCommandF32, g.nodes)
     length(indices) == 1 || throw(GraphConfigurationError("controller requires one PDM command node"))
     cut = only(indices)
-    all(n -> _controller_algorithm(n) in _CONTROLLER_PREFIX, g.nodes[1:cut]) ||
+    all(_controller_prefix_node, g.nodes[1:cut]) ||
         throw(GraphConfigurationError("unsupported controller prefix"))
     map(_controller_algorithm, g.nodes[cut+1:end]) == _CONTROLLER_SUFFIX ||
         throw(GraphConfigurationError("controller requires the two feedback projection nodes after command"))

@@ -10,7 +10,7 @@ end
 @testset "logical Graph format queries" begin
     graph = prepare_graph_text(
         SHACK_HARTMANN_RECONSTRUCTION_GRAPH_TEXT;
-        algorithms=(ShackHartmannReconstructorF32,),
+        algorithms=(DenseVectorReconstructorF32,),
     )
     check_format_queries(graph, graph.input_formats, graph.output_formats, graph.parameter_formats)
     @test keys(FilterGraphs.input_formats(graph)) == (:slopes,)

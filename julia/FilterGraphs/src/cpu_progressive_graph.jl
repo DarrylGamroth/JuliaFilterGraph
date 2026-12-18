@@ -1274,7 +1274,7 @@ function prepare_cpu_progressive_graph(
         )
         selected
     end
-    graph = _prepare_graph(spec; algorithms)
+    graph = _prepare_graph(spec; algorithms, fuse_blocks=iszero(selected_workers))
     return PreparedCpuProgressiveGraph(
         iszero(selected_workers) ? graph :
             _cpu_progressive_graph(graph, selected_workers, ids, selected_layout),

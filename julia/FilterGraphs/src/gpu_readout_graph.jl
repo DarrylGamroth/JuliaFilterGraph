@@ -184,7 +184,7 @@ function prepare_gpu_readout_graph(graph::PreparedGraph, device; lanes::Integer 
 end
 
 function prepare_gpu_readout_graph(path::AbstractString, device; algorithms::Tuple, kwargs...)
-    return prepare_gpu_readout_graph(prepare_graph(path; algorithms), device; kwargs...)
+    return prepare_gpu_readout_graph(_prepare_frame_graph(_load_graph(path), algorithms; fuse_blocks=false), device; kwargs...)
 end
 
 function _assert_gpu_readout_open(owner)

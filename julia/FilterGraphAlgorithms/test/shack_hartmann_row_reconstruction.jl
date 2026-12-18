@@ -249,14 +249,16 @@ end
     slopes = zeros(Float32, 4, 2)
     process!(slopes, zeros(Float32, 4), falses(4), full, image)
     dense = prepare_algorithm(
-        ShackHartmannReconstructorF32,
-        ShackHartmannReconstructorF32Configuration(
-            reconstructed_count=3,
-            subaperture_count=4,
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            output_count=3,
+            input_count=8,
+            input_schema=SHACK_HARTMANN_SLOPES_V1,
+            reconstructor_schema=SHWFS_RECONSTRUCTOR_V1,
             initial_reconstructor=Float32.(
                 FIXTURE["configuration"]["initial_reconstructor"],
             ),
-            reconstructed_schema=CONTROLLER_RESIDUAL_ERROR_V1,
+            output_schema=CONTROLLER_RESIDUAL_ERROR_V1,
         ),
     )
     expected = zeros(Float32, 3)

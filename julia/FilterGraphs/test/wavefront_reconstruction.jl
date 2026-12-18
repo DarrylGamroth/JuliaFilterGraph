@@ -4,22 +4,24 @@ filter.graph = {
         {
             type = ndarray
             name = reconstruct
-            label = shwfs-reconstructor-f32
+            label = dense-vector-reconstructor-f32
             config = {
-                reconstructed_count = 3
-                subaperture_count = 2
+                output_count = 3
+                input_count = 4
+                input_schema = pipewireao/shack-hartmann-slopes-f32/1
+                reconstructor_schema = pipewireao/shwfs-reconstructor-f32/1
                 initial_reconstructor = [
                      1.0  2.0 3.0  4.0
                     -1.0  0.0 2.0 -2.0
                      0.5 -0.5 1.5 -1.5
                 ]
-                reconstructed_schema = pipewireao/controller-residual-error-f32/1
+                output_schema = pipewireao/controller-residual-error-f32/1
             }
         }
     ]
     links = []
-    inputs = [ "reconstruct:slopes" "reconstruct:reconstructor" ]
-    outputs = [ "reconstruct:reconstructed" ]
+    inputs = [ { name = slopes endpoint = "reconstruct:ordered-input" } "reconstruct:reconstructor" ]
+    outputs = [ { name = reconstructed endpoint = "reconstruct:output" } ]
 }
 """
 
@@ -99,17 +101,19 @@ filter.graph = {
         {
             type = ndarray
             name = reconstruct
-            label = shwfs-reconstructor-f32
+            label = dense-vector-reconstructor-f32
             config = {
-                reconstructed_count = 1
-                subaperture_count = 2
+                output_count = 1
+                input_count = 4
+                input_schema = pipewireao/shack-hartmann-slopes-f32/1
+                reconstructor_schema = pipewireao/shwfs-reconstructor-f32/1
                 initial_reconstructor = [ 1.0 0.0 0.0 0.0 ]
-                reconstructed_schema = pipewireao/controller-residual-error-f32/1
+                output_schema = pipewireao/controller-residual-error-f32/1
             }
         }
     ]
     links = [
-        { output = "measure:slopes" input = "reconstruct:slopes" }
+        { output = "measure:slopes" input = "reconstruct:ordered-input" }
     ]
     inputs = [
         "measure:image"
@@ -120,7 +124,7 @@ filter.graph = {
         "measure:active"
         "reconstruct:reconstructor"
     ]
-    outputs = [ "reconstruct:reconstructed" ]
+    outputs = [ { name = reconstructed endpoint = "reconstruct:output" } ]
 }
 """
 
@@ -131,7 +135,7 @@ end
 @testset "complete-frame reconstructors prepare as Graph Nodes" begin
     shack_graph = prepare_graph_text(
         SHACK_HARTMANN_RECONSTRUCTION_GRAPH_TEXT;
-        algorithms=(ShackHartmannReconstructorF32,),
+        algorithms=(DenseVectorReconstructorF32,),
     )
     slopes = Float32[2 -1; 0.5 4]
     reconstructed = zeros(Float32, 3)
@@ -170,7 +174,7 @@ end
 @testset "Shack-Hartmann measurement and reconstruction dogfood Graph links" begin
     graph = prepare_graph_text(
         SHACK_HARTMANN_MEASURE_RECONSTRUCT_GRAPH_TEXT;
-        algorithms=(ShackHartmannImageF32, ShackHartmannReconstructorF32),
+        algorithms=(ShackHartmannImageF32, DenseVectorReconstructorF32),
     )
     @test map(node -> node.name, graph.nodes) == (:measure, :reconstruct)
     @test keys(graph.input_formats) == (:image,)
@@ -201,7 +205,7 @@ end
             )
         end
         algorithms = (ShackHartmannImageF32, ShackHartmannWeightedCentroidF32,
-            ShackHartmannReconstructorF32)
+            DenseVectorReconstructorF32)
         direct = prepare_graph_text(text; algorithms)
         ordinary = prepare_graph_text(text; algorithms, strategy=FilterGraphs.Materialized)
         tapped = prepare_graph_text(replace(text,
@@ -261,7 +265,7 @@ end
 @testset "Graph reconstructor replacement is failure-atomic" begin
     graph = prepare_graph_text(
         SHACK_HARTMANN_RECONSTRUCTION_GRAPH_TEXT;
-        algorithms=(ShackHartmannReconstructorF32,),
+        algorithms=(DenseVectorReconstructorF32,),
     )
     original = only(graph.nodes).prepared.plan
     invalid = zeros(Float32, 3, 4)

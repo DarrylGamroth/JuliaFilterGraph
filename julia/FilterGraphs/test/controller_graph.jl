@@ -18,8 +18,49 @@ end
 prepare_source(source, device, resident) = device === nothing ? source :
     prepare_captured_graph(source, device; feedback=resident ? (prior=:feedback,) : NamedTuple())
 
+function run_controller_projection_tests()
+    @testset "early command publication qualifies the pupil projection" begin
+        projection = (input_count=4, output_count=1,
+            input_schema=PYRAMID_RECONSTRUCTION_PIXELS_V1,
+            reconstructor_schema=PWFS_RECONSTRUCTOR_V1,
+            output_schema=CONTROLLER_RESIDUAL_ERROR_V1,
+            initial_reconstructor=Float32[0.5, -0.25, 0.125, -0.0625])
+        graph = F.graph(1, 1f0, 0f0; projection)
+        publisher = Publisher(0, 0)
+        owner = prepare_controller_graph(graph, publisher)
+        outputs = F.buffers(1)
+        pixels = reshape(Float32[1, 2, 3, 4], 4, 1)
+        inputs = (error=pixels, prior=zeros(Float32, 1))
+        @test all(values(process!(outputs, owner, inputs)))
+        @test outputs.demanded == Float32[0.125]
+        @test publisher.calls == 1
+
+        accepted = map(copy, outputs)
+        pixels[2] = NaN32
+        @test process!(outputs, owner, inputs) === DenseReconstructionNonFiniteInput
+        @test outputs == accepted
+        @test publisher.calls == 1
+        pixels[2] = 2f0
+        @test all(values(process!(outputs, owner, inputs)))
+        @test outputs.demanded == Float32[0.25]
+        @test publisher.calls == 2
+
+        reset!(owner)
+        @test all(values(process!(outputs, owner, inputs)))
+        @test outputs == accepted
+
+        arbitrary = merge(projection, (input_schema="org.example.vector/1",
+            reconstructor_schema="org.example.matrix/1"))
+        unsupported = F.graph(1, 1f0, 0f0; projection=arbitrary)
+        @test_throws GraphConfigurationError prepare_controller_graph(unsupported, publisher)
+    end
+end
+
 function run_controller_tests(device=nothing)
-    device === nothing && run_borrowed_buffer_tests()
+    if device === nothing
+        run_borrowed_buffer_tests()
+        run_controller_projection_tests()
+    end
     residents = device === nothing ? (false,) : (false, true)
     @testset "controller default publication trajectories" begin
         for publication in (:early, :complete), resident in residents,
