@@ -8,6 +8,8 @@ include("compact_pupil.jl")
 
 const ALGORITHM_TESTS = joinpath(@__DIR__, "..", "..", "julia", "FilterGraphAlgorithms", "test", "gpu")
 include(joinpath(ALGORITHM_TESTS, "pyramid_pupil_capture.jl"))
+include(joinpath(ALGORITHM_TESTS, "pupil_projection_capture.jl"))
+include(joinpath(ALGORITHM_TESTS, "bounded_validation_capture.jl"))
 include(joinpath(ALGORITHM_TESTS, "pupil_layout_capture.jl"))
 include(joinpath(ALGORITHM_TESTS, "pupil_mean_capture.jl"))
 include(joinpath(ALGORITHM_TESTS, "pupil_fusion_capture.jl"))

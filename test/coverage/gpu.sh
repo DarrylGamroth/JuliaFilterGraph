@@ -50,7 +50,7 @@ else
         compact_dense_vector_cuda feedback_tuning_cuda modal_lqg_cuda frame_delay_capture
         leaky_integrator_capture readout_measurement_capture validation_capture
         validation_reuse_capture identity_projection_capture identity_forwarding_capture
-        bounded_validation_capture pupil_projection_capture closed_loop_correction_capture
+        closed_loop_correction_capture
     )
     for name in "${algorithms[@]}"; do
         run_gpu_test "julia/FilterGraphAlgorithms/test/gpu/$name.jl"
