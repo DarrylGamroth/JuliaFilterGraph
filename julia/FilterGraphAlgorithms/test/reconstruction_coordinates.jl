@@ -4,9 +4,9 @@ using FilterGraphAlgorithms
 using Test
 import FilterGraphAlgorithms: process!, replace_parameter!
 
-function calibrated(input, matrix, columns=4)
-    return prepare_algorithm(DenseVectorReconstructorF32, DenseVectorReconstructorF32Configuration(
-        input_count=columns, output_count=1, input_schema=input,
+function calibrated(input, matrix, columns=4; coefficient_storage="fp32")
+    return prepare_algorithm(DenseVectorReconstructorF32, DenseVectorReconstructorF32Configuration(;
+        input_count=columns, output_count=1, input_schema=input, coefficient_storage,
         output_schema=CONTROLLER_RESIDUAL_ERROR_V1, reconstructor_schema=matrix,
         initial_reconstructor=columns == 4 ? Float32[1, 10, 100, 1000] : nothing))
 end
@@ -33,6 +33,8 @@ function cpu()
     structured_residuals()
     @testset "Calibrated measurement coordinates" begin
         @test_throws ArgumentError calibrated(PYRAMID_I4Q_SIGNAL_V1, SHWFS_RECONSTRUCTOR_V1)
+        @test_throws ArgumentError calibrated(PYRAMID_I4Q_SIGNAL_V1,
+            PYRAMID_I4Q_RECONSTRUCTOR_V1; coefficient_storage="fp16")
         @test_throws ArgumentError calibrated(SHACK_HARTMANN_SLOPES_V1, SHWFS_RECONSTRUCTOR_V1, 3)
         @test_throws ArgumentError calibrated(CONTROLLER_RESIDUAL_ERROR_V1, SCC_RECONSTRUCTOR_V1)
         check_projection() do prepared, signal, expected

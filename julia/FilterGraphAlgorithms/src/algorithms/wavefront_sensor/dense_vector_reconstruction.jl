@@ -77,6 +77,8 @@ _with_coordinates(plan::DenseReconstructorPlan{T,M}, order) where {T,M} =
 
 function _measurement_matrix(order, rows, columns, initial, storage)
     _projection_shape(order, columns)
+    order === :axis_major && storage != "fp32" &&
+        throw(ArgumentError("I4Q reconstruction requires fp32 coefficient storage"))
     plan = DenseReconstructorPlan(Float32, rows, columns, initial)
     if order === :pupil_major && storage == "fp32-row-major"
         plan = _prepare_row_major_pupil_reconstructor(plan)
@@ -316,7 +318,8 @@ so either failure withholds the previously published external output.
     2 and 1, then round to Float32 and check the result. Intermediate products
     can exceed the Float32 range and still cancel to a finite output.
     `coefficient_storage` defaults
-    to `"fp32"`. Set it to `"fp16"` for row-scaled Float16 coefficients with
+    to `"fp32"`. I4Q requires this format. For other inputs, set it to
+    `"fp16"` for row-scaled Float16 coefficients with
     Float32 ports and accumulation. On the CPU, the FP32 plan can skip exactly zero
     output rows while preserving the declared coordinate order. Rebinding the matrix
     recomputes the active rows. The packed product can change FP32 rounding on the
