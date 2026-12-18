@@ -81,7 +81,7 @@ end
     end
 end
 
-@testset "unidentified native arrival expires the pending acquisition" begin
+@testset "retire partial native acquisition on $event" for event in (:unidentified, :reset)
     owner = FilterGraphs.prepare_synchronized_inputs(prepared_synchronized_graph();
         match=:acquisition, buffer_depth=2)
     node = PipeWireNode(owner; connect=false)
@@ -97,13 +97,21 @@ end
         next = native_callback_buffer(input; header, acquisition_sequence=UInt64(2))
         GC.@preserve input output begin
             run_synchronized_callback!(node, vcat(first, absent, absent), target)
-            @test run_synchronized_callback!(node, vcat(absent, unidentified, absent), target) === nothing
-            counters = FilterGraphs.synchronized_input_counters(owner)
-            @test counters.incoherent_arrivals == counters.expired_windows == 1
+            if event === :reset
+                @test FilterGraphs.synchronized_input_counters(owner).arrivals == 1
+                node.filter.callbacks.on_reset(node.filter)
+                @test FilterGraphs.synchronized_input_counters(owner).arrivals == 0
+            else
+                @test run_synchronized_callback!(node, vcat(absent, unidentified, absent), target) === nothing
+                counters = FilterGraphs.synchronized_input_counters(owner)
+                @test counters.incoherent_arrivals == counters.expired_windows == 1
+            end
+            # Neither reset nor a late completion may resurrect the retired window.
             run_synchronized_callback!(node, vcat(absent, first, first), target)
             @test native_callback_flags(target) ==
                   PipeWireAO.LibPipeWire.PW_NDARRAY_FILTER_BUFFER_FLAG_OUTPUT_UNAVAILABLE
             @test output == fill(-1f0, 2)
+            @test FilterGraphs.synchronized_input_counters(owner).stale_arrivals == 2
 
             run_synchronized_callback!(node, vcat(next, next, next), target)
             @test native_callback_flags(target) == UInt32(0)

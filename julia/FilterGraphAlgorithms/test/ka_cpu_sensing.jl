@@ -72,3 +72,4 @@ end
     synchronize_cpu()
     @test output == vec(permutedims(image))
 end
+include("ka_cpu_chopped_residual.jl")

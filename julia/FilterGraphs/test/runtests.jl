@@ -6,6 +6,8 @@ using Test
 using TOML
 
 include("composition.jl")
+include("captured_composition.jl")
+include("captured_layouts.jl")
 include("external_aliases.jl")
 include("cpu_loans.jl")
 include("pixel_prefix.jl")

@@ -24,3 +24,20 @@
         @test readlines(path) == rows
     end
 end
+
+@testset "metrics reject unsafe destinations before loading the native sampler" begin
+    sampler = FilterGraphPipeWire.CallbackMetricsSampler.from_environment
+    mktempdir() do directory
+        path = joinpath(directory, "metrics.csv")
+        write(path, "previous session")
+        withenv("JULIA_FGPW_CALLBACK_METRICS_CAPACITY" => "8",
+                "JULIA_FGPW_CALLBACK_METRICS_PATH" => path,
+                "JULIA_FGPW_CALLBACK_METRICS_LIBRARY" => nothing) do
+            @test_throws ArgumentError sampler(1)
+            @test read(path, String) == "previous session"
+            withenv("JULIA_FGPW_CALLBACK_METRICS_PATH" => joinpath(directory, "missing", "out")) do
+                @test_throws ArgumentError sampler(1)
+            end
+        end
+    end
+end

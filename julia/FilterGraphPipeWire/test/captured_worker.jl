@@ -2,6 +2,8 @@ module CapturedWorkerNodeTests
 
 using FilterGraphAlgorithms, FilterGraphs, FilterGraphPipeWire, Test
 
+include("data/support/native_callback.jl")
+
 const FG = FilterGraphs
 const PW = FilterGraphPipeWire
 @enum Rejection LowFlux
@@ -35,14 +37,18 @@ function read_signal(ready)
     @test take!(ready) === nothing
 end
 
-@testset "PipeWire worker reservation and acceptance" begin
-    ready = Channel{Nothing}(1)
-    format = AlgorithmFormat(Float32, (2,), "test.signal.f32/1")
-    formats = (; x=format)
-    executions = ((; host_inputs=(; x=zeros(Float32, 2))), (; host_inputs=(; x=zeros(Float32, 2))))
+function worker_fixture()
+    formats = (; x=AlgorithmFormat(Float32, (2,), "test.signal.f32/1"))
+    executions = ntuple(_ -> (; host_inputs=(; x=zeros(Float32, 2))), 2)
     graph = FakeGraph(formats, formats, (; x=zeros(Float32, 2)), (; x=nothing),
         first(executions), (; x=true), nothing)
     types = FG.GraphResultTypes{typeof(graph.availability),Rejection}()
+    return graph, executions, types, formats
+end
+
+@testset "PipeWire worker reservation and acceptance" begin
+    ready = Channel{Nothing}(1)
+    graph, executions, types, formats = worker_fixture()
     frame = (; x=Float32[2, 3])
     metadata = (; x=FilterGraphAlgorithms._admitted_sample_metadata(SampleMetadata(17)))
     submission_bytes(graph, executions, types, frame, metadata)
@@ -98,6 +104,82 @@ end
         @test FG.try_take_captured!(Returns(true), out, worker) === LowFlux
         @test graph.executable === last(executions)
         @test out.x == Float32[2, 3]
+    finally
+        close(worker)
+        close(ready)
+    end
+end
+# The native callback owns these two decisions. Keep the actual worker,
+# callback buffers and metadata copies in the loop.
+mutable struct CompletionLease
+    reservations::Int
+    allowed::Bool
+end
+PipeWireAO.defer_completion!(lease::CompletionLease) = (lease.reservations += 1)
+PipeWireAO.claim_publication!(lease::CompletionLease) = lease.allowed
+FG._captured_output_metadata_admitted(::FakeGraph, metadata::NamedTuple) = metadata
+FG.reset!(graph::FakeGraph) = fill!(graph.host_outputs.x, 0)
+
+@testset "worker publishes metadata and advances feedback only on acceptance" begin
+    ready = Channel{Nothing}(1)
+    graph, executions, types, formats = worker_fixture()
+    worker = FG._captured_worker(graph, (; recorded=executions), nothing, types)
+    bindings = PW._port_bindings(formats)
+    owner = PW.CapturedWorkerOwner(worker, bindings, bindings,
+        PW._metadata_snapshots(bindings), PW._metadata_snapshots(bindings),
+        (1,), true, false, false, false)
+    lease = CompletionLease(0, false)
+    notify_ready = () -> put!(ready, nothing)
+    worker.task = Threads.@spawn FG._run_captured_worker!(worker)
+    try
+        PW._warm_worker_node!(owner)
+        worker.on_ready = notify_ready
+        PW._prepare_owner(owner)
+        data, result = Float32[4, 5], zeros(Float32, 2)
+        header = BufferHeader(UInt32(0), UInt32(0), Int64(7), Int64(0), UInt64(13))
+        src = native_callback_buffer(data; header, extra_property=Int64(91))
+        dst = native_callback_buffer(result)
+        GC.@preserve data result src dst begin
+            inputs = NdArrayFilterBuffers{false}(Ptr{Cvoid}(pointer(src)), UInt32(1))
+            outputs = NdArrayFilterBuffers{true}(Ptr{Cvoid}(pointer(dst)), UInt32(1))
+            unavailable() = !iszero(native_callback_flags(dst) &
+                PipeWireAO.LibPipeWire.PW_NDARRAY_FILTER_BUFFER_FLAG_OUTPUT_UNAVAILABLE)
+            function submit()
+                PW._set_outputs_unavailable!(values(bindings), outputs, 1)
+                PW._submit_worker_frame!(owner, lease, inputs, outputs)
+                read_signal(ready)
+                @test owner.pending
+            end
+            submit()
+            @test_throws FG.CapturedGraphBusy PW._submit_worker_frame!(owner, lease, inputs, outputs)
+            PW._complete_worker_frame!(owner, lease, outputs)
+            @test graph.executable === first(executions)
+            @test unavailable()
+            @test !owner.pending && !owner.rejected
+            lease.allowed = true
+            data .= (7, 8)
+            submit()
+            fill!(data, -1)
+            PW._complete_worker_frame!(owner, lease, outputs)
+            @test result == [7, 8]
+            @test !unavailable()
+            @test native_callback_header(dst, 1) == header
+            @test native_callback_custom_value(dst) == 91
+            @test graph.executable === last(executions)
+            submit()
+            PW._complete_worker_frame!(owner, lease, outputs)
+            @test unavailable()
+            @test owner.rejected && !owner.pending
+            @test result == [7, 8]
+            PW._submit_worker_frame!(owner, lease, inputs, outputs)
+            @test lease.reservations == 3
+            PW._reset_owner!(owner)
+            @test !owner.rejected && graph.executable === first(executions)
+            fill!(data, 2)
+            submit()
+            PW._complete_worker_frame!(owner, lease, outputs)
+            @test result == [2, 2]
+        end
     finally
         close(worker)
         close(ready)
