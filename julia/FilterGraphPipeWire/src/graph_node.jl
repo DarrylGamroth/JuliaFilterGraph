@@ -2152,7 +2152,10 @@ end
 function _recoverable_readout_rejection(graph, failure)
     graph.rejection.node == 1 || return false
     sensor = _feedback_node_declaration(first(graph.nodes))
-    if sensor === PyramidRowReconstructorF32
+    if sensor === PyramidMeasurementBlockF32
+        failure in (PyramidPixelRowNonFiniteInput, PyramidPixelRowNonFiniteMean,
+            PyramidPixelRowNonFiniteNormalizationGain, PyramidPixelRowNonFiniteOutput) || return false
+    elseif sensor === PyramidRowReconstructorF32
         failure in (PyramidRowNonFiniteInput, PyramidRowNonFiniteMean,
             PyramidRowNonFiniteNormalizationGain, PyramidRowNonFiniteOutput,
             PyramidRowNonFiniteReconstruction) || return false
@@ -2165,7 +2168,7 @@ function _recoverable_readout_rejection(graph, failure)
     end
     for (i, pending) in pairs(graph.node_inflight)
         pending[] || continue
-        i == 2 && sensor === PyramidReadoutMeasurementBlockF32 &&
+        i == 2 && sensor in (PyramidMeasurementBlockF32, PyramidReadoutMeasurementBlockF32) &&
             _feedback_node_declaration(graph.nodes[i]) === IncrementalDenseReconstructorF32 &&
             graph.input_routes[i] == (FilterGraphs.NodeOutput{1,1}(),
                 FilterGraphs.NodeOutput{1,2}(), FilterGraphs.NodeOutput{1,3}()) || return false
