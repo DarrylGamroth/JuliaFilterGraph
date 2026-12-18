@@ -30,15 +30,17 @@ struct DenseReconstructorPlan{
 
     # Choose the representation of subsequent row-major calibration bindings.
     inspect_structure::Bool
+    coordinates::Symbol
 
     DenseReconstructorPlan{T,M}(
         matrix::M,
         execution::Union{Nothing,_PackedReconstructorRows{T},_RowMajorPupilReconstruction}=nothing,
         inspect_structure::Bool=false,
+        coordinates::Symbol=:vector,
     ) where {
         T<:AbstractFloat,
         M<:AbstractMatrix{T},
-    } = new{T,M}(matrix, execution, inspect_structure)
+    } = new{T,M}(matrix, execution, inspect_structure, coordinates)
 end
 
 # Inspect stored bits so subnormal coefficients remain active even in flush-to-zero mode.

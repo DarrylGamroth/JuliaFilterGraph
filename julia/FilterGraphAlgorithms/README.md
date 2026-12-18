@@ -36,8 +36,9 @@ measurements and outputs. The standard dense product accumulates in Float32.
 The controller projections described below use Float64 accumulation with
 Float32 coefficients. Changing storage requires a graph rebuild.
 
-The option applies to `dense-vector-reconstructor-f32` and
-`scc-reconstructor-f32` on CPU and in CUDA and AMDGPU captures, and to
+The I4Q form requires `"fp32"`. The FP16 option applies to other inputs of
+`dense-vector-reconstructor-f32`, including selected SCC
+residuals, on CPU and in CUDA and AMDGPU captures, and to
 `incremental-dense-reconstructor-f32` in the CPU algorithm.
 
 For `dense-vector-reconstructor-f32`, use `coefficient_storage = "structured-fp32"`

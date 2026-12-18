@@ -29,22 +29,24 @@ filter.graph = {
         {
             type = ndarray
             name = reconstruct
-            label = pwfs-reconstructor-f32
+            label = dense-vector-reconstructor-f32
             config = {
-                reconstructed_count = 3
-                selected_coordinate_count = 2
+                output_count = 3
+                input_count = 4
+                input_schema = pipewireao/pyramid-i4q-signal-f32/1
+                reconstructor_schema = pipewireao/pyramid-i4q-reconstructor-f32/1
                 initial_reconstructor = [
                      1.0 0.0 0.0 0.0
                      0.0 1.0 1.0 0.0
                     -1.0 0.0 0.0 0.5
                 ]
-                reconstructed_schema = pipewireao/controller-residual-error-f32/1
+                output_schema = pipewireao/controller-residual-error-f32/1
             }
         }
     ]
     links = []
-    inputs = [ "reconstruct:signal" "reconstruct:reconstructor" ]
-    outputs = [ "reconstruct:reconstructed" ]
+    inputs = [ "reconstruct:ordered-input" "reconstruct:reconstructor" ]
+    outputs = [ "reconstruct:output" ]
 }
 """
 
@@ -145,17 +147,18 @@ end
 
     pyramid_graph = prepare_graph_text(
         PYRAMID_RECONSTRUCTION_GRAPH_TEXT;
-        algorithms=(PyramidReconstructorF32,),
+        algorithms=(DenseVectorReconstructorF32,),
     )
     signal = Float32[1 2; 3 4]
     fill!(reconstructed, 0.0f0)
-    input_names = (:signal,)
+    input_names = (Symbol("ordered-input"),)
+    outputs = (output=reconstructed,)
     pyramid_inputs = NamedTuple{input_names}((signal,))
     @test keys(pyramid_graph.input_formats) == input_names
     @test pyramid_graph.parameter_formats.reconstructor.schema ==
           PYRAMID_I4Q_RECONSTRUCTOR_V1
     @test process!(outputs, pyramid_graph, pyramid_inputs) ==
-          (reconstructed=true,)
+          (output=true,)
     @test reconstructed == Float32[1, 5, 1]
     @test reconstruction_graph_allocation_bytes(
         outputs,

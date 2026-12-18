@@ -85,7 +85,9 @@ function check_projections(::Type{T}, δ::T) where {T<:AbstractFloat}
     for plan in (F.DenseReconstructorPlan(Diagonal(T[gain, gain])),
                  F.DenseReconstructorPlan(T, 2, 2, gain * I),
                  F.DenseReconstructorPlan(sparse(Diagonal(T[gain, gain]))))
-        @test isnothing(F._process_scc_reconstruction!(output, plan, input))
+        @test isnothing(F._process_dense_vector_reconstruction!(
+            output, F.DenseReconstructorWorkspace(plan), plan, input,
+        ))
         @test output == T[gain, gain]
     end
 

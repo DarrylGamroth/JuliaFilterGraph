@@ -34,6 +34,120 @@ function _controller_feedback_projection(matrix, input, row)
     return Float32(sums2[1] + sums2[2])
 end
 
+# Matrix columns identify scientific coordinates independently of how the
+# producer stores them. Never infer the X/Y convention from a 2-D shape.
+function _projection_coordinates(input, calibration, output)
+    for (signal, matrix, order) in (
+            (PYRAMID_I4Q_SIGNAL_V1, PYRAMID_I4Q_RECONSTRUCTOR_V1, :axis_major),
+            (SHACK_HARTMANN_SLOPES_V1, SHWFS_RECONSTRUCTOR_V1, :interleaved),
+            (PYRAMID_RECONSTRUCTION_PIXELS_V1, PWFS_RECONSTRUCTOR_V1, :pupil_major))
+        if input == signal || calibration == matrix
+            input == signal && calibration == matrix ||
+                throw(ArgumentError("measurement and reconstructor schemas disagree"))
+            return order
+        end
+    end
+    if calibration == SCC_RECONSTRUCTOR_V1
+        input == SCC_SELECTED_PIXEL_RESIDUALS_V1 && output == CONTROLLER_RESIDUAL_ERROR_V1 ||
+            throw(ArgumentError("SCC calibration requires selected residuals and controller error"))
+        return :residuals
+    end
+    return :vector
+end
+
+function _projection_shape(order, columns)
+    if order in (:axis_major, :interleaved)
+        iseven(columns) || throw(ArgumentError("paired reconstruction needs two columns per location"))
+        return (columns ÷ 2, 2)
+    elseif order === :pupil_major
+        iszero(rem(columns, PYRAMID_PUPIL_COUNT)) ||
+            throw(ArgumentError("pupil reconstruction needs four equal pupil blocks"))
+        return (PYRAMID_PUPIL_COUNT, columns ÷ PYRAMID_PUPIL_COUNT)
+    end
+    return (columns,)
+end
+
+function _projection_input_shape(config)
+    order = _projection_coordinates(config.input_schema, config.reconstructor_schema, config.output_schema)
+    return _projection_shape(order, config.input_count)
+end
+
+_with_coordinates(plan::DenseReconstructorPlan{T,M}, order) where {T,M} =
+    DenseReconstructorPlan{T,M}(plan.matrix, plan.execution, plan.inspect_structure, order)
+
+function _measurement_matrix(order, rows, columns, initial, storage)
+    _projection_shape(order, columns)
+    order === :axis_major && storage != "fp32" &&
+        throw(ArgumentError("I4Q reconstruction requires fp32 coefficient storage"))
+    plan = DenseReconstructorPlan(Float32, rows, columns, initial)
+    if order === :pupil_major && storage == "fp32-row-major"
+        plan = _prepare_row_major_pupil_reconstructor(plan)
+    else
+        plan = _configure_dense_reconstructor_storage(plan, storage)
+        if order === :pupil_major
+            plan = _prepare_pyramid_pupil_reconstructor(plan, nothing)
+        end
+    end
+    return _with_coordinates(plan, order)
+end
+
+function _prepare_measurement_projection(order, rows, columns, initial, storage)
+    plan = _measurement_matrix(order, rows, columns, initial, storage)
+    # A replacement pupil calibration can activate any number of output rows.
+    workspace = _prepared_dense_reconstructor_workspace(
+        zeros(Float32, order === :residuals ? 0 : columns),
+        zeros(Float32, order === :pupil_major ? rows : 0),
+    )
+    return (plan=plan, workspace=workspace)
+end
+
+function _prepare_linear_reconstruction(configuration)
+    order = _projection_coordinates(configuration.input_schema,
+        configuration.reconstructor_schema, configuration.output_schema)
+    # SCC residuals already have vector order. Preserve compact selection
+    # and diagonal storage when requested on the generic declaration.
+    structured = configuration.coefficient_storage == "structured-fp32"
+    if order !== :vector && !(order === :residuals && structured)
+        return _prepare_measurement_projection(order, configuration.output_count,
+            configuration.input_count, configuration.initial_reconstructor,
+            configuration.coefficient_storage)
+    end
+    rows, columns = configuration.output_count, configuration.input_count
+    initial = configuration.initial_reconstructor
+    inspect_structure = structured
+    if inspect_structure
+        _validate_dense_reconstructor_dimensions(rows, columns, Float32)
+        plan = _initial_structured_vector_plan(rows, columns, initial)
+    else
+        plan = _configure_dense_reconstructor_storage(
+            DenseReconstructorPlan(Float32, rows, columns, initial), configuration.coefficient_storage)
+    end
+    if _requires_fp64_projection(configuration)
+        plan = _wide_vector_plan(plan.matrix)
+    end
+    # Parameter replacement keeps the workspace. Reserve space for any
+    # eligible row count of this shape, including an initially dense fit.
+    workspace = _prepared_dense_reconstructor_workspace(
+        Float32[], zeros(Float32, _vector_packing_capacity(plan)),
+    )
+    if !isnothing(configuration.initial_reconstructor)
+        plan = _prepare_vector_reconstructor(plan)
+    end
+    (plan=_bindable_vector_plan(plan, inspect_structure), workspace=workspace)
+end
+
+function _process_dense_vector_reconstruction!(output::AbstractVector, workspace, plan,
+        input::AbstractMatrix, ::Val=Val(true))
+    if plan.coordinates === :axis_major
+        return _process_pyramid_reconstruction!(output, workspace, plan, input)
+    elseif plan.coordinates === :interleaved
+        return _process_shack_hartmann_reconstruction!(output, workspace, plan, input)
+    elseif plan.coordinates === :pupil_major
+        return _process_pyramid_pupil_reconstruction!(output, workspace, plan, input)
+    end
+    throw(DimensionMismatch("vector reconstruction requires a vector input"))
+end
+
 function _requires_fp64_projection(configuration)
     configuration.coefficient_storage == "fp32" || return false
     ports = (configuration.input_schema, configuration.output_schema)
@@ -93,6 +207,12 @@ function _replace_vector_reconstructor(plan::_BindableVectorPlan, values)
 end
 
 function _replace_vector_reconstructor(plan, values)
+    order = plan.coordinates
+    if order !== :vector
+        replacement = order === :pupil_major ? _replace_pyramid_pupil_reconstructor(plan, values) :
+                      _replace_dense_reconstructor_storage(plan, values)
+        return _with_coordinates(replacement, order)
+    end
     return _prepare_vector_reconstructor(_replace_dense_reconstructor_storage(plan, values))
 end
 
@@ -129,6 +249,7 @@ function _process_dense_vector_reconstruction!(
     input::AbstractVector{T},
     check_input::Val=Val(true),
 ) where {T<:AbstractFloat}
+    plan.coordinates in (:vector, :residuals) || throw(DimensionMismatch("expected a measurement matrix"))
     execution = plan.execution
     if isnothing(execution)
         return _process_vector_matrix!(output, workspace, plan.matrix, nothing, input, check_input)
@@ -157,10 +278,10 @@ function _process_vector_matrix!(output, workspace, matrix::AbstractMatrix, exec
 end
 
 """
-Float32 dense matrix reconstruction from one explicitly ordered input vector to
-declared output coordinates. The matrix rows are output coordinates and columns
-are the input vector order. It applies no slope ordering, scale, sign, or unit
-conversion. It defaults to `NoCapture()`; a loaded CUDA or AMDGPU extension
+Project a Float32 measurement into the output coordinates of a calibration.
+The input and matrix schemas determine the column order at preparation. Other
+vectors already follow the matrix columns. No scale, sign or unit conversion
+is applied. It defaults to `NoCapture()`; a loaded CUDA or AMDGPU extension
 may qualify captured execution for a selected device.
 
 A direct [`process!`](@ref) call returns `DenseReconstructionNonFiniteInput`
@@ -175,10 +296,15 @@ so either failure withholds the previously published external output.
     operation = DenseF32Operation()
 
     """
-    Configuration for [`DenseVectorReconstructorF32`](@ref). `initial_reconstructor`
+    `input_count` counts matrix columns. The input and calibration schemas select
+    I4Q (all X then all Y), Shack–Hartmann (successive X/Y pairs), four pupil
+    blocks, SCC residuals or an ordered vector. Mismatched standard coordinates
+    reject during preparation. No sensor preprocessing is performed here.
+    `initial_reconstructor`
     accepts a flat row-major calibration, a Julia matrix with output coordinates
     in its rows, or a square `UniformScaling`. Typed diagonal and selection
-    calibrations retain compact storage. Set `coefficient_storage="structured-fp32"`
+    calibrations retain compact storage. For vector inputs, including selected
+    SCC residuals, set `coefficient_storage="structured-fp32"`
     to recognize exact diagonal, uniform scale, and one-input-per-row selections
     in ordinary FP32 calibration arrays at preparation and replacement. Compact
     operators use scalar multiplication or copying, including their signed-zero
@@ -192,7 +318,8 @@ so either failure withholds the previously published external output.
     2 and 1, then round to Float32 and check the result. Intermediate products
     can exceed the Float32 range and still cancel to a finite output.
     `coefficient_storage` defaults
-    to `"fp32"`. Set it to `"fp16"` for row-scaled Float16 coefficients with
+    to `"fp32"`. I4Q requires this format. For other inputs, set it to
+    `"fp16"` for row-scaled Float16 coefficients with
     Float32 ports and accumulation. On the CPU, the FP32 plan can skip exactly zero
     output rows while preserving the declared coordinate order. Rebinding the matrix
     recomputes the active rows. The packed product can change FP32 rounding on the
@@ -212,7 +339,7 @@ so either failure withholds the previously published external output.
         input(
             :ordered_input,
             Float32,
-            (configuration.input_count,),
+            _projection_input_shape(configuration),
             configuration.input_schema;
             name="ordered-input",
         ),
@@ -232,30 +359,7 @@ so either failure withholds the previously published external output.
         ),
     )
 
-    prepare(configuration) = begin
-        rows, columns = configuration.output_count, configuration.input_count
-        initial = configuration.initial_reconstructor
-        inspect_structure = configuration.coefficient_storage == "structured-fp32"
-        if inspect_structure
-            _validate_dense_reconstructor_dimensions(rows, columns, Float32)
-            plan = _initial_structured_vector_plan(rows, columns, initial)
-        else
-            plan = _configure_dense_reconstructor_storage(
-                DenseReconstructorPlan(Float32, rows, columns, initial), configuration.coefficient_storage)
-        end
-        if _requires_fp64_projection(configuration)
-            plan = _wide_vector_plan(plan.matrix)
-        end
-        # Parameter replacement keeps the workspace. Reserve space for any
-        # eligible row count of this shape, including an initially dense fit.
-        workspace = _prepared_dense_reconstructor_workspace(
-            Float32[], zeros(Float32, _vector_packing_capacity(plan)),
-        )
-        if !isnothing(configuration.initial_reconstructor)
-            plan = _prepare_vector_reconstructor(plan)
-        end
-        (plan=_bindable_vector_plan(plan, inspect_structure), workspace=workspace)
-    end
+    prepare(configuration) = _prepare_linear_reconstruction(configuration)
 
     process!(plan, workspace) = _process_dense_vector_reconstruction!(output, workspace, plan, ordered_input)
 end

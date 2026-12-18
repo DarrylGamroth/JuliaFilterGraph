@@ -115,10 +115,12 @@ function reset! end
     recover!(workspace) -> workspace
 
 Remove obsolete correction history at a serialized protective-recovery boundary,
-using existing prepared CPU storage. Supported Workspaces define the history
+using existing prepared storage. Supported Workspaces define the history
 they clear and the committed physical-command state they preserve. There is no
 fallback to [`reset!`](@ref) for unsupported Workspaces.
 
+The CPU and device chopped detector discard their pair while retaining the last
+acquisition identity and exposure duration. Reset clears both.
 For a CPU `LeakyIntegratorWorkspace`, recovery clears committed and candidate
 correction while preserving the initial state used by reset.
 For `ClosedLoopCorrectionWorkspace` and `BiquadCascadeWorkspace`, recovery clears

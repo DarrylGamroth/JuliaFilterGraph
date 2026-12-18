@@ -57,6 +57,8 @@ run_pyramid_pupil_capture_tests(TEST_DEVICE, AMDGPU.ROCArray, AMDGPU.zeros,
     AMDGPU.synchronize, AMDGPU.used_memory)
 include("pyramid_pupil_amdgpu.jl")
 include("dense_vector_capture.jl")
+include("../reconstruction_coordinates.jl")
+ReconstructionCoordinates.device(TEST_DEVICE, AMDGPU.ROCArray, AMDGPU.synchronize)
 include("dense_vector_captured_graph.jl")
 include("compact_dense_vector_capture.jl")
 run_compact_dense_vector_capture_tests(TEST_DEVICE,

@@ -4,7 +4,6 @@ import FilterGraphAlgorithms:
     DenseReconstructorPlan,
     DenseVectorReconstructorF32,
     PreparedAlgorithm,
-    SccReconstructorF32,
     _supports_validation_reuse,
     complete!,
     enqueue!,
@@ -128,7 +127,7 @@ _finalize_reconstruction(device, matrix, captured) = captured
 function _prepare_capture(
     ::CompleteTransition,
     device,
-    prepared::PreparedAlgorithm{<:Union{SccReconstructorF32,DenseVectorReconstructorF32},
+    prepared::PreparedAlgorithm{DenseVectorReconstructorF32,
         <:DenseReconstructorPlan},
     outputs::Tuple,
     inputs::Tuple,

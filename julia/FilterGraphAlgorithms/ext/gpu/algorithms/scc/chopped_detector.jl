@@ -35,14 +35,21 @@ function reset!(ws::DeviceChoppedDetector)
     return ws
 end
 
+# Stale pixels cannot contribute until a new exposure has primed the pair.
+# Preserve the admission watermark without transferring or clearing images.
+function FilterGraphAlgorithms.recover!(ws::DeviceChoppedDetector)
+    FilterGraphAlgorithms.recover!(ws.state)
+    return ws
+end
+
 @kernel function _chopped_detector!(difference, candidate, history, image, paired, fringed)
     i = @index(Global, Linear)
     @inbounds begin
         x = image[i]
         value = NaN32
         if paired && isfinite(x) && isfinite(history[i])
-            delta = fringed ? x - history[i] : history[i] - x
-            isfinite(delta) && (value = delta)
+            delta = FilterGraphAlgorithms._chopped_delta(x, history[i], fringed)
+            value = FilterGraphAlgorithms._detector_difference(delta, isfinite(delta))
         end
         candidate[i] = x
         difference[i] = value
@@ -68,10 +75,11 @@ function FilterGraphAlgorithms._process_admitted!(difference::AbstractArray, pai
     flags isa ChoppedImageDifferenceFailure && return flags
     paired, fringed = flags
     kernel = _chopped_detector!(KernelAbstractions.get_backend(image),128)
-    kernel(ws.difference, ws.candidate, ws.committed, image,
+    # Only overlapping views need a separate image to protect unread pixels.
+    target = _capture_arrays_overlap(difference, image) ? ws.difference : difference
+    kernel(target, ws.candidate, ws.committed, image,
         !iszero(paired), !iszero(fringed); ndrange=length(image))
-    copyto!(difference, ws.difference)
+    target === difference || copyto!(difference, target)
     fill!(pair_status, UInt8(iszero(paired) ? ChoppedImagePriming : ChoppedImageComplete))
-    return AlgorithmProcessComplete(SampleMetadata(sample; trigger_high=nothing,
-        chopped_image_kind=nothing, exposure_start=nothing, reference_timestamp=nothing, corrupted=false))
+    return FilterGraphAlgorithms._detector_pair_result(sample)
 end

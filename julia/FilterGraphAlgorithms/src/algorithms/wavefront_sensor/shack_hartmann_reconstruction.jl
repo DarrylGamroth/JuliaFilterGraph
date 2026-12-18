@@ -81,28 +81,17 @@ schema establish its coordinate basis and units.
                 Base.Checked.checked_mul(configuration.subaperture_count, 2),
             ),
             SHWFS_RECONSTRUCTOR_V1;
-            replace=_replace_dense_reconstructor_storage,
+            replace=_replace_vector_reconstructor,
         ),
     )
 
-    prepare(configuration) = begin
-        slope_count = Base.Checked.checked_mul(configuration.subaperture_count, 2)
-        plan = DenseReconstructorPlan(
-            Float32,
-            configuration.reconstructed_count,
-            slope_count,
-            configuration.initial_reconstructor,
-        )
-        plan = _configure_dense_reconstructor_storage(plan, configuration.coefficient_storage)
-        (plan=plan, workspace=DenseReconstructorWorkspace(plan))
-    end
+    prepare(configuration) = _prepare_measurement_projection(
+        :interleaved, configuration.reconstructed_count,
+        Base.Checked.checked_mul(configuration.subaperture_count, 2),
+        configuration.initial_reconstructor, configuration.coefficient_storage,
+    )
 
-    process!(plan, workspace) = begin
-        _process_shack_hartmann_reconstruction!(
-            reconstructed,
-            workspace,
-            plan,
-            slopes,
-        )
-    end
+    process!(plan, workspace) = _process_dense_vector_reconstruction!(
+        reconstructed, workspace, plan, slopes,
+    )
 end

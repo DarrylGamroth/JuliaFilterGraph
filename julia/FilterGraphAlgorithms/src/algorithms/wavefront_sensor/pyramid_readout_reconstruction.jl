@@ -7,7 +7,7 @@ column is accumulated; caller-owned outputs remain unpublished until the
 terminal readout block.
 """
 struct PyramidReadoutReconstructionPlan{
-    Reconstructor<:DenseReconstructorPlan{Float32},
+    Reconstructor<:Union{Nothing,DenseReconstructorPlan{Float32}},
 } <: AbstractAlgorithmPlan
     regions::RegionExtractionPlan
     normalization::PyramidPixelPlan{
@@ -31,7 +31,7 @@ struct PyramidReadoutReconstructionPlan{
             Vector{Int},
             Nothing,
         },
-        reconstructor::DenseReconstructorPlan{Float32},
+        reconstructor::Union{Nothing,DenseReconstructorPlan{Float32}},
         readout::DetectorReadoutPlan,
     )
         regions.image_size == readout.detector_size || throw(
@@ -47,7 +47,7 @@ struct PyramidReadoutReconstructionPlan{
             DimensionMismatch("pyramid mask and pupil-region extents must match"),
         )
         pixel_count = normalization.output_pixel_count
-        size(reconstructor.matrix, 2) == pixel_count || throw(
+        isnothing(reconstructor) || size(reconstructor.matrix, 2) == pixel_count || throw(
             DimensionMismatch(
                 "reconstructor columns must match pupil-major reconstruction pixels",
             ),
@@ -114,7 +114,7 @@ function PyramidReadoutReconstructionWorkspace(
     return PyramidReadoutReconstructionWorkspace(
         zeros(Float32, plan.readout.detector_size),
         zeros(Float32, PYRAMID_PUPIL_COUNT, selected),
-        zeros(Float32, size(plan.reconstructor.matrix, 1)),
+        zeros(Float32, isnothing(plan.reconstructor) ? 0 : size(plan.reconstructor.matrix, 1)),
         0.0f0,
         0.0f0,
         0.0f0,
@@ -224,18 +224,6 @@ function _validate_pyramid_readout_storage(
     length(reconstructed) == size(plan.reconstructor.matrix, 1) || throw(
         DimensionMismatch("reconstructed output has an incompatible extent"),
     )
-    size(readout_block) == detector_readout_block_shape(plan.readout) || throw(
-        DimensionMismatch("readout block has an incompatible detector shape"),
-    )
-    size(workspace.detector) == plan.readout.detector_size || throw(
-        DimensionMismatch("pyramid readout Workspace has an invalid detector"),
-    )
-    size(workspace.candidate_reconstruction_pixels) ==
-        (PYRAMID_PUPIL_COUNT, selected) || throw(
-        DimensionMismatch(
-            "pyramid readout Workspace has an invalid pixel extent",
-        ),
-    )
     length(workspace.candidate_reconstructed) ==
         size(plan.reconstructor.matrix, 1) || throw(
         DimensionMismatch(
@@ -276,8 +264,6 @@ function _validate_pyramid_readout_storage(
         throw(ArgumentError("pyramid output must not alias Workspace storage"))
     _pyramid_readout_aliases_workspace(reconstructed, workspace) &&
         throw(ArgumentError("pyramid output must not alias Workspace storage"))
-    _pyramid_readout_aliases_workspace(readout_block, workspace) &&
-        throw(ArgumentError("readout input must not alias Workspace storage"))
     return nothing
 end
 
@@ -288,7 +274,6 @@ function _accumulate_pyramid_readout_group!(
 )
     selected = length(plan.normalization.selected_pixel_offsets)
     gain = workspace.committed_gain
-    matrix = plan.reconstructor.matrix
     candidate = workspace.candidate_reconstructed
     for canonical_pixel in canonical_pixels
         input = workspace.detector[
@@ -302,9 +287,12 @@ function _accumulate_pyramid_readout_group!(
         selected_pixel = rem(canonical_pixel - 1, selected) + 1
         workspace.candidate_reconstruction_pixels[pupil, selected_pixel] =
             normalized
-        _accumulate_incremental_dense_reconstruction_rows!(
-            candidate, matrix, canonical_pixel, normalized, eachindex(candidate),
-        )
+        if !isnothing(plan.reconstructor)
+            _accumulate_incremental_dense_reconstruction_rows!(
+                candidate, plan.reconstructor.matrix, canonical_pixel, normalized,
+                eachindex(candidate),
+            )
+        end
     end
     return _reconstructor_all_finite(candidate) ? nothing : PyramidReadoutNonFiniteReconstruction
 end
@@ -355,6 +343,35 @@ function _process_pyramid_readout_reconstruction!(
         plan,
         readout_block,
     )
+    result = _stage_pyramid_readout!(workspace, plan, readout_block, sample)
+    result isa AlgorithmProcessResult && result.complete || return result
+    copyto!(
+        reconstruction_pixels,
+        workspace.candidate_reconstruction_pixels,
+    )
+    mean_pupil_intensity[1] = workspace.candidate_mean
+    copyto!(reconstructed, workspace.candidate_reconstructed)
+    return result
+end
+
+# Both the sparse publisher and the terminal projection stage the same frame.
+# Only a successfully published terminal block can commit its normalization.
+function _stage_pyramid_readout!(workspace, plan, readout_block, sample)
+    selected = length(plan.normalization.selected_pixel_offsets)
+    size(readout_block) == detector_readout_block_shape(plan.readout) || throw(
+        DimensionMismatch("readout block has an incompatible detector shape"),
+    )
+    size(workspace.detector) == plan.readout.detector_size || throw(
+        DimensionMismatch("pyramid readout Workspace has an invalid detector"),
+    )
+    size(workspace.candidate_reconstruction_pixels) ==
+        (PYRAMID_PUPIL_COUNT, selected) || throw(
+        DimensionMismatch(
+            "pyramid readout Workspace has an invalid pixel extent",
+        ),
+    )
+    _pyramid_readout_aliases_workspace(readout_block, workspace) &&
+        throw(ArgumentError("readout input must not alias Workspace storage"))
     UInt64(sample.offset) <= UInt64(typemax(Int)) ||
         return PyramidReadoutOffsetOverflow
     ordinal = Int(sample.offset)
@@ -391,12 +408,6 @@ function _process_pyramid_readout_reconstruction!(
         _abandon_pyramid_readout!(workspace)
         return failure
     end
-    copyto!(
-        reconstruction_pixels,
-        workspace.candidate_reconstruction_pixels,
-    )
-    mean_pupil_intensity[1] = workspace.candidate_mean
-    copyto!(reconstructed, workspace.candidate_reconstructed)
     return AlgorithmProcessComplete(
         SampleMetadata(
             sample;

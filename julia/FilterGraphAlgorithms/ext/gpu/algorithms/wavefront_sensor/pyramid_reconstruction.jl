@@ -4,7 +4,7 @@ import FilterGraphAlgorithms:
     DenseReconstructorPlan,
     DenseReconstructorWorkspace,
     PreparedAlgorithm,
-    PyramidReconstructorF32,
+    DenseVectorReconstructorF32,
     complete!,
     enqueue!,
     preflight,
@@ -90,11 +90,11 @@ struct PyramidReconstruction{
     output_failure::Int32
 end
 
-function _prepare_capture(
+function _prepare_i4q_capture(
     ::CompleteTransition,
     device,
     prepared::PreparedAlgorithm{
-        PyramidReconstructorF32,
+        DenseVectorReconstructorF32,
         <:DenseReconstructorPlan,
         <:DenseReconstructorWorkspace,
     },
@@ -105,19 +105,19 @@ function _prepare_capture(
     workgroups=nothing,
 )
     length(outputs) == 1 || throw(
-        ArgumentError("PyramidReconstructorF32 capture requires one output"),
+        ArgumentError("DenseVectorReconstructorF32 capture requires one output"),
     )
     length(inputs) == 1 || throw(
-        ArgumentError("PyramidReconstructorF32 capture requires one input"),
+        ArgumentError("DenseVectorReconstructorF32 capture requires one input"),
     )
     output = only(outputs)
     input = only(inputs)
     FilterGraphAlgorithms._validate_declared_array(
-        FilterGraphAlgorithms.algorithm_format(prepared, :signal),
+        FilterGraphAlgorithms.algorithm_format(prepared, Symbol("ordered-input")),
         input,
     )
     FilterGraphAlgorithms._validate_declared_array(
-        FilterGraphAlgorithms.algorithm_format(prepared, :reconstructed),
+        FilterGraphAlgorithms.algorithm_format(prepared, :output),
         output,
     )
     _require_capture_array("pyramid I4Q signal input", input, device)
