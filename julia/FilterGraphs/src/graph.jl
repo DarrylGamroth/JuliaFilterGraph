@@ -710,6 +710,29 @@ function _node_output_buffers(nodes::Tuple, routes, outputs, formats)
     return map(node -> map(_allocate_port_buffer, node.output_formats), nodes)
 end
 
+# A private slope edge can borrow the original allocation in the column
+# order required by the reconstructor. Keep external taps and fan-out dense.
+function _select_slope_layouts(buffers, nodes, routes, outputs)
+    isdefined(FilterGraphAlgorithms, :_interleaved_slopes) || return buffers
+    return ntuple(length(nodes)) do i
+        ports = buffers[i]
+        nodes[i] isa Union{
+            PreparedNode{FilterGraphAlgorithms.ShackHartmannImageF32},
+            PreparedNode{FilterGraphAlgorithms.ShackHartmannWeightedCentroidF32},
+        } || return ports
+        edge = NodeOutput{i,1}()
+        edge in outputs && return ports
+        consumer = findfirst(route -> edge in route, routes)
+        isnothing(consumer) && return ports
+        nodes[consumer] isa PreparedNode{FilterGraphAlgorithms.ShackHartmannReconstructorF32} &&
+            routes[consumer] === (edge,) || return ports
+        any(j -> j != consumer && edge in routes[j], eachindex(routes)) && return ports
+        first(ports) isa Matrix{Float32} || return ports
+        slopes = FilterGraphAlgorithms._interleaved_slopes(first(ports))
+        return (slopes, Base.tail(ports)...)
+    end
+end
+
 function _node_output_availability(nodes::Tuple)
     return map(node -> map(format -> Ref(false), node.output_formats), nodes)
 end
@@ -785,10 +808,14 @@ function _prepare_graph(spec::GraphSpec; algorithms::Tuple, buffers=_node_output
         authored_to_prepared,
     )
     node_failure_types = map(_node_failure_type, nodes)
+    storage = buffers(nodes, input_routes, output_routes, input_formats)
+    if strategy == Auto
+        storage = _select_slope_layouts(storage, nodes, input_routes, output_routes)
+    end
     graph = PreparedGraph(
         nodes,
         node_failure_types,
-        buffers(nodes, input_routes, output_routes, input_formats),
+        storage,
         _node_output_availability(nodes),
         _node_output_metadata(nodes),
         _node_inflight(nodes),

@@ -106,7 +106,10 @@ adoption remain separate Nodes in the optical-gain Filter Graph.
     label = "optical-gain-correction-f32"
     failure = OpticalGainCorrectionFailure
 
-    """Configuration for [`OpticalGainCorrectionF32`](@ref)."""
+    """
+    Match each optical gain to its calibrated mode. Keep the gain vector in signal order when
+    updating the correction.
+    """
     @configuration OpticalGainCorrectionF32Configuration begin
         optical_gains::Vector{Float32} => construction
     end

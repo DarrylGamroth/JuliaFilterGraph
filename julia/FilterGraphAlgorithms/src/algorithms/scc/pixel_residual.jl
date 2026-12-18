@@ -8,8 +8,8 @@ the simplified SCC measurement.
 selected residual order is the increasing linear order of the `true` mask
 entries and must match the columns of the prepared SCC reconstructor. Invalid
 or non-finite selected pixels contribute zero. A complete chopped pair is
-accepted only when at least `minimum_valid_fraction` of the selected pixels
-remain valid.
+accepted only when the valid count reaches the ceiling of the stored fraction
+widened to Float64 times the selection length.
 
 Full- and half-dark-hole operation use separate coherent Plans; there is no
 runtime dark-hole switch.
@@ -203,8 +203,8 @@ end
 Form one ordered SCC selected-pixel residual vector. `pair_status` must contain
 `UInt8(ChoppedImageComplete)`. Upstream-invalid, non-finite, or overflowing
 selected pixels are written as zero with false selected validity. The valid
-fraction is always calculated for a complete pair; a fraction below the
-prepared minimum returns [`SccPixelResidualInsufficientValidPixels`](@ref).
+fraction is rounded separately for a complete pair. A valid count below the
+prepared integer minimum returns [`SccPixelResidualInsufficientValidPixels`](@ref).
 """
 function process!(
     selected_residuals::AbstractVector{T},
@@ -274,12 +274,22 @@ Float32 simplified SCC pixel-residual formation. The Node subtracts a
 prepared reference from a complete chopped-image difference, gathers one
 prepared dark-hole profile, publishes selected validity and valid fraction,
 and rejects unusable pairs before downstream controller state advances.
+
+A complete pair requires at least ceil(Float64(minimum_valid_fraction) × selected_count) valid
+pixels, using the stored threshold. With Float32 0.8 and ten selected pixels, nine are
+required. Eight can report 0.8 and still fail. Check processing status before consuming
+outputs.
 """
 @algorithm SccPixelResidualF32 begin
     label = "scc-pixel-residual-f32"
     failure = SccPixelResidualFailure
 
-    """Configuration for [`SccPixelResidualF32`](@ref)."""
+    """
+    A complete pair requires at least ceil(Float64(minimum_valid_fraction) × selected_count)
+    valid pixels, using the stored threshold. With Float32 0.8 and ten selected pixels, nine
+    are required. Eight can report 0.8 and still fail. Check processing status before
+    consuming outputs.
+    """
     @configuration SccPixelResidualF32Configuration begin
         pixel_count::Int => graph_rebuild
         mask::Vector{Bool} => graph_rebuild

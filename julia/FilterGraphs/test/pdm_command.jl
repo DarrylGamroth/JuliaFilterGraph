@@ -1,10 +1,4 @@
-const LEGACY_DAC_SETTINGS = """
-    quantization_origin = null
-    quantization_step = null
-    dither_seed = null
-    """
-
-function pdm_command_graph_text(slew_limit::String; dac_settings=LEGACY_DAC_SETTINGS)
+function pdm_command_graph_text(slew_limit::String; dac_settings="")
     return """
     filter.graph = {
         nodes = [
@@ -28,35 +22,11 @@ function pdm_command_graph_text(slew_limit::String; dac_settings=LEGACY_DAC_SETT
     """
 end
 
-@testset "PDM conditioning accepts disabled legacy DAC settings" begin
-    prepare_conditioning(dac_settings) = prepare_graph_text(
-        pdm_command_graph_text("[0.2 0.1]"; dac_settings); algorithms=(PdmCommandF32,))
-
-    for settings in (LEGACY_DAC_SETTINGS, "", "dither_seed = 42", "dither_seed = 0")
-        graph = prepare_conditioning(settings)
-        demanded, feedback = zeros(Float32, 2), zeros(Float32, 2)
-        outputs = (demanded=demanded, var"constraint-feedback"=feedback)
-        requested = Float32[1.3, -0.08]
-        @test process!(outputs, graph, (; requested)) ==
-            (demanded=true, var"constraint-feedback"=true)
-        @test demanded == Float32[0.2, -0.08]
-        @test feedback == requested - demanded
-    end
-
-    for settings in (
-        "quantization_origin = 0.0 quantization_step = 0.125",
-        "quantization_origin = 0.0 quantization_step = 0.125 dither_seed = 42",
-        "quantization_origin = 0.0",
-        "quantization_step = 0.125",
-    )
-        failure = try
-            prepare_conditioning(settings)
-            nothing
-        catch exception
-            exception
-        end
-        @test failure isa GraphConfigurationError
-        @test occursin("driver", lowercase(sprint(showerror, failure)))
+@testset "PDM graphs reject DAC settings before execution" begin
+    for settings in ("quantization_origin = null", "quantization_step = 0.125",
+            "dither_seed = 42")
+        text = pdm_command_graph_text("[0.2 0.1]"; dac_settings=settings)
+        @test_throws GraphConfigurationError prepare_graph_text(text; algorithms=(PdmCommandF32,))
     end
 end
 

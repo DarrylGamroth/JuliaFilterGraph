@@ -444,7 +444,7 @@ constant = "ML_LLOWFS_PARAMETERS_V1"
 name = "ml-llowfs-parameters"
 element_type = "Float32"
 version = 1
-definition = "Finite F32 parameters in the legacy LLOWFS model order, for downstream compatibility. This is a sparse prepared artifact rather than a per-frame input."
+definition = "Finite F32 parameters in the declared LLOWFS model’s SimpleChains order. This is a sparse prepared artifact rather than a per-frame input."
 
 [[schemas]]
 constant = "PHYSICAL_OPTICAL_GAIN_V1"

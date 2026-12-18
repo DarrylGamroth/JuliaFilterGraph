@@ -479,11 +479,18 @@ function _replace_hadamard_amplitudes(
     return HadamardPushPullPlan(amplitudes)
 end
 
-"""Float32 arbitrary modal positive/negative calibration source."""
+"""Float32 arbitrary modal positive/negative calibration source.
+
+Supply positive command vectors in modal probe order. Each negative probe reverses the
+corresponding vector.
+"""
 @algorithm ModalPushPullF32 begin
     label = "modal-push-pull-f32"
 
-    """Configuration for [`ModalPushPullF32`](@ref)."""
+    """
+    Supply positive command vectors in modal probe order. Each negative probe reverses the
+    corresponding vector.
+    """
     @configuration ModalPushPullF32Configuration begin
         mode_count::Int => graph_rebuild
         corrector_coordinate_count::Int => graph_rebuild
@@ -532,11 +539,18 @@ end
     )
 end
 
-"""Float32 exact single-coordinate positive/negative calibration source."""
+"""Float32 exact single-coordinate positive/negative calibration source.
+
+Use one amplitude per corrector coordinate. Each push and pull excites the same single
+coordinate with opposite signs.
+"""
 @algorithm ZonalPushPullF32 begin
     label = "zonal-push-pull-f32"
 
-    """Configuration for [`ZonalPushPullF32`](@ref)."""
+    """
+    Use one amplitude per corrector coordinate. Each push and pull excites the same single
+    coordinate with opposite signs.
+    """
     @configuration ZonalPushPullF32Configuration begin
         amplitudes::Vector{Float32} => graph_rebuild
         excitation_schema::String => graph_rebuild
@@ -578,11 +592,17 @@ end
     )
 end
 
-"""Float32 balanced Sylvester-Hadamard positive/negative calibration source."""
+"""Float32 balanced Sylvester-Hadamard positive/negative calibration source.
+
+Use the same coordinate amplitudes and Sylvester ordering for probe generation and decoding.
+"""
 @algorithm HadamardPushPullF32 begin
     label = "hadamard-push-pull-f32"
 
-    """Configuration for [`HadamardPushPullF32`](@ref)."""
+    """
+    Use the same coordinate amplitudes and Sylvester ordering for probe generation and
+    decoding.
+    """
     @configuration HadamardPushPullF32Configuration begin
         amplitudes::Vector{Float32} => graph_rebuild
         excitation_schema::String => graph_rebuild

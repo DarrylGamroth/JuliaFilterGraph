@@ -260,7 +260,7 @@ modes-to-controlled-VDM projection.
 const LLOWFS_MODES_V1 = "pipewireao/llowfs-modes-f32/1"
 
 """
-Finite F32 parameters in the legacy LLOWFS model order, for downstream compatibility.
+Finite F32 parameters in the declared LLOWFS model’s SimpleChains order.
 This is a sparse prepared artifact rather than a per-frame input.
 """
 const ML_LLOWFS_PARAMETERS_V1 = "pipewireao/ml-llowfs-parameters-f32/1"

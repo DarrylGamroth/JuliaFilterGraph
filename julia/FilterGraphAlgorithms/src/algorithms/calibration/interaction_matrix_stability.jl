@@ -576,7 +576,10 @@ coordinates while the direct Julia diagnostics API remains one-based.
     label = "interaction-matrix-stability-f32"
     failure = InteractionMatrixStabilityFailure
 
-    """Configuration for [`InteractionMatrixStabilityF32`](@ref)."""
+    """
+    Compare independently estimated matrices with identical column ordering. Use the minimum
+    column norm to guard relative diagnostics on weak responses.
+    """
     @configuration InteractionMatrixStabilityF32Configuration begin
         measurement_count::Int => graph_rebuild
         corrector_coordinate_count::Int => graph_rebuild

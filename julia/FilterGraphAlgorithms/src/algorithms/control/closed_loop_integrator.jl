@@ -61,6 +61,10 @@ valid update; skipped-frame feedback is neither accumulated nor replayed.
     label = "validity-gated-closed-loop-integrator-f32"
     failure = ClosedLoopCorrectionFailure
 
+    """
+    Size the validity vector independently of the controller state. A false entry gates the
+    whole measurement update, even when the other entries are true.
+    """
     @configuration ValidityGatedClosedLoopIntegratorF32Configuration begin
         state_length::Int => graph_rebuild
         validity_length::Int => graph_rebuild

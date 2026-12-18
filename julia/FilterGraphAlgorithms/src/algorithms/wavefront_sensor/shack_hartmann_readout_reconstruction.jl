@@ -203,22 +203,12 @@ function _accumulate_shack_hartmann_readout_group!(
             workspace.detector,
             subaperture:subaperture,
         )
-        x_column = 2 * subaperture - 1
-        x_slope = workspace.slopes[subaperture, 1]
-        _accumulate_incremental_dense_reconstruction_rows!(
-            candidate, matrix, x_column, x_slope, eachindex(candidate),
-        )
-        y_column = x_column + 1
-        y_slope = workspace.slopes[subaperture, 2]
-        _accumulate_incremental_dense_reconstruction_rows!(
-            candidate, matrix, y_column, y_slope, eachindex(candidate),
+        _accumulate_shack_hartmann_reconstruction_rows!(
+            candidate, matrix, workspace.slopes, subaperture:subaperture, eachindex(candidate),
         )
         workspace.measured_subapertures += 1
     end
-    for value in candidate
-        isfinite(value) || return ShackHartmannReadoutNonFiniteReconstruction
-    end
-    return nothing
+    return _reconstructor_all_finite(candidate) ? nothing : ShackHartmannReadoutNonFiniteReconstruction
 end
 
 function _process_shack_hartmann_readout!(

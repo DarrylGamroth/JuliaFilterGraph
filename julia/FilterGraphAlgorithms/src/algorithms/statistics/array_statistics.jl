@@ -350,6 +350,10 @@ committed history. A later Graph node failure does not undo a successful local
 adoption. Non-finite inputs and unrepresentable Float32 outputs reject atomically.
 A completed finite window republishes frozen results and ignores further inputs
 until reset. The Algorithm performs no I/O and has no live-control side effects.
+
+Match the array shape to each complete sample. Mean and standard deviation retain the input
+units. Variance has squared units. Sample count (UInt64), completion and variance validity
+(Bool) each occupy one element. Check variance validity before using the spread.
 """
 @algorithm ArrayStatisticsF32 begin
     label = "array-statistics-f32"

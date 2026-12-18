@@ -399,6 +399,21 @@ end
     return true
 end
 
+function _stage_docrime_mean!(delta, candidate, committed, sample, count)
+    finite = true
+    for i in eachindex(sample, committed, candidate, delta)
+        d = sample[i] - committed[i]
+        next = committed[i] + d / count
+        finite &= isfinite(d) & isfinite(next)
+        delta[i] = d
+        candidate[i] = next
+    end
+    return finite
+end
+
+@inline _docrime_covariance_update(weight, left, right, previous) =
+    fma(weight * left, right, previous)
+
 # Only the Boolean finiteness check is reduced across lanes. Each covariance
 # element retains its FMA update order. Ordinary @simd allows the compiler
 # to check for memory dependencies before vectorizing.
@@ -410,8 +425,8 @@ function _stage_docrime_cross_covariance!(
         corrector_delta = workspace.corrector_sample_delta[corrector]
         finite_column = true
         for measurement in axes(workspace.candidate_cross_covariance_sum, 1)
-            candidate = fma(
-                weight * workspace.measurement_delta[measurement],
+            candidate = _docrime_covariance_update(
+                weight, workspace.measurement_delta[measurement],
                 corrector_delta,
                 workspace.committed_cross_covariance_sum[measurement, corrector],
             )
@@ -433,8 +448,8 @@ function _stage_docrime_cross_covariance!(
     for corrector in axes(workspace.candidate_cross_covariance_sum, 2)
         corrector_delta = workspace.corrector_sample_delta[corrector]
         @simd for measurement in axes(workspace.candidate_cross_covariance_sum, 1)
-            candidate = fma(
-                weight * workspace.measurement_delta[measurement],
+            candidate = _docrime_covariance_update(
+                weight, workspace.measurement_delta[measurement],
                 corrector_delta,
                 workspace.committed_cross_covariance_sum[measurement, corrector],
             )
@@ -486,37 +501,14 @@ function process!(
     weight = (count - one(T)) / count
 
     # Complete each disposable candidate stage, then reject before its dependents.
-    finite_measurement = true
-    for index in eachindex(
-        measurements,
-        workspace.committed_measurement_mean,
-        workspace.candidate_measurement_mean,
-        workspace.measurement_delta,
-    )
-        delta = measurements[index] - workspace.committed_measurement_mean[index]
-        candidate_mean =
-            workspace.committed_measurement_mean[index] + delta / count
-        finite_measurement = finite_measurement & (isfinite(delta) & isfinite(candidate_mean))
-        workspace.measurement_delta[index] = delta
-        workspace.candidate_measurement_mean[index] = candidate_mean
-    end
-    finite_measurement || return DocrimeCovarianceNonFiniteCalculation
-    finite_corrector = true
-    for index in eachindex(
-        corrector_sample,
-        workspace.committed_corrector_sample_mean,
-        workspace.candidate_corrector_sample_mean,
-        workspace.corrector_sample_delta,
-    )
-        delta = corrector_sample[index] -
-                workspace.committed_corrector_sample_mean[index]
-        candidate_mean =
-            workspace.committed_corrector_sample_mean[index] + delta / count
-        finite_corrector = finite_corrector & (isfinite(delta) & isfinite(candidate_mean))
-        workspace.corrector_sample_delta[index] = delta
-        workspace.candidate_corrector_sample_mean[index] = candidate_mean
-    end
-    finite_corrector || return DocrimeCovarianceNonFiniteCalculation
+    _stage_docrime_mean!(
+        workspace.measurement_delta, workspace.candidate_measurement_mean,
+        workspace.committed_measurement_mean, measurements, count,
+    ) || return DocrimeCovarianceNonFiniteCalculation
+    _stage_docrime_mean!(
+        workspace.corrector_sample_delta, workspace.candidate_corrector_sample_mean,
+        workspace.committed_corrector_sample_mean, corrector_sample, count,
+    ) || return DocrimeCovarianceNonFiniteCalculation
 
     _stage_docrime_cross_covariance!(workspace, weight) ||
         return DocrimeCovarianceNonFiniteCalculation
@@ -538,8 +530,8 @@ function process!(
                 workspace.candidate_corrector_covariance_sum,
                 1,
             ):column
-                candidate = fma(
-                    weight * workspace.corrector_sample_delta[row],
+                candidate = _docrime_covariance_update(
+                    weight, workspace.corrector_sample_delta[row],
                     workspace.corrector_sample_delta[column],
                     workspace.committed_corrector_covariance_sum[row, column],
                 )
@@ -559,7 +551,9 @@ function process!(
             for column in column_start:column_end
                 finite_column = true
                 for row in firstindex(covariance, 1):column
-                    candidate = fma(weight * delta[row], delta[column], committed[row, column])
+                    candidate = _docrime_covariance_update(
+                        weight, delta[row], delta[column], committed[row, column],
+                    )
                     finite_column = finite_column & isfinite(candidate)
                     covariance[row, column] = candidate
                 end
@@ -587,12 +581,19 @@ function process!(
     return nothing
 end
 
-"""Float32 centered DO-CRIME covariance accumulation."""
+"""Float32 centered DO-CRIME covariance accumulation.
+
+Accumulate centered measurement and corrector pairs over the configured sample budget.
+Preserve corrector ordering on both covariance axes.
+"""
 @algorithm DocrimeCovarianceF32 begin
     label = "docrime-covariance-f32"
     failure = DocrimeCovarianceFailure
 
-    """Configuration for [`DocrimeCovarianceF32`](@ref)."""
+    """
+    Accumulate centered measurement and corrector pairs over the configured sample budget.
+    Preserve corrector ordering on both covariance axes.
+    """
     @configuration DocrimeCovarianceF32Configuration begin
         measurement_count::Int => graph_rebuild
         corrector_coordinate_count::Int => graph_rebuild

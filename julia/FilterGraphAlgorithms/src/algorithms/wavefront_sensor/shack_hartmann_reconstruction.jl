@@ -1,14 +1,23 @@
+# Keep logical [subaperture, axis] indexing while storing each X/Y pair
+# together. Only private CPU edges select this at graph preparation.
+_interleaved_slopes(buffer::Matrix{Float32}) = transpose(reshape(buffer, 2, size(buffer, 1)))
+
+function _pack_shack_hartmann_slopes!(::Vector{T}, slopes::Transpose{T,Matrix{T}}) where {T}
+    ordered = Base.ReshapedArray(parent(slopes), (length(slopes),), ())
+    return _reconstructor_all_finite(ordered) ? ordered : nothing
+end
+
 function _pack_shack_hartmann_slopes!(ordered, slopes)
     for subaperture in 1:size(slopes, 1)
         input_index = 2 * subaperture - 1
         x_slope = slopes[subaperture, 1]
         y_slope = slopes[subaperture, 2]
         isfinite(x_slope) && isfinite(y_slope) ||
-            return false
+            return nothing
         ordered[input_index] = x_slope
         ordered[input_index + 1] = y_slope
     end
-    return true
+    return ordered
 end
 
 # The caller has checked both extents and excluded overlapping storage.
@@ -20,34 +29,11 @@ function _pack_shack_hartmann_slopes!(ordered::Vector{T}, slopes::Matrix{T}) whe
         ordered[2i] = y
         finite &= isfinite(x) & isfinite(y)
     end
-    return finite
+    return finite ? ordered : nothing
 end
 
-function _process_shack_hartmann_reconstruction!(
-    reconstructed::AbstractVector{T},
-    workspace::DenseReconstructorWorkspace{T},
-    plan::DenseReconstructorPlan{T},
-    slopes::AbstractMatrix{T},
-) where {T}
-    _validate_dense_reconstruction_storage(
-        reconstructed,
-        workspace,
-        plan,
-        slopes,
-    )
-    slope_count = size(plan.matrix, 2)
-    iseven(slope_count) || throw(
-        DimensionMismatch("Shack-Hartmann reconstructor must contain X/Y pairs"),
-    )
-    subaperture_count = div(slope_count, 2)
-    size(slopes) == (subaperture_count, 2) || throw(
-        DimensionMismatch("Shack-Hartmann slope input has an incompatible shape"),
-    )
-
-    _pack_shack_hartmann_slopes!(workspace.ordered_input, slopes) ||
-        return DenseReconstructionNonFiniteInput
-    return _multiply_dense_reconstructor!(reconstructed, workspace, plan)
-end
+_process_shack_hartmann_reconstruction!(reconstructed, workspace, plan, slopes) =
+    _reconstruct_pairs!(_pack_shack_hartmann_slopes!, reconstructed, workspace, plan, slopes)
 
 """
 Multiply complete-image Shack-Hartmann X/Y slopes by a dense reconstructor to

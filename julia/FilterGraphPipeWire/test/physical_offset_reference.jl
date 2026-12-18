@@ -21,7 +21,7 @@ function graph_fixture()
          config={extent=1 left_scale=1 right_scale=1 schema="$(REQUESTED_PDM_COMMAND_V1)"}}
         {type=ndarray name=command label=pdm-command-f32
          config={actuator_count=1 command_limits=[-0.8,0.8] slew_limit=0.1
-          initial_current=[0.6] quantization_origin=null quantization_step=null dither_seed=null}}
+          initial_current=[0.6]}}
         {type=ndarray name=feedback label=dense-vector-reconstructor-f32
          config={input_count=1 output_count=1 initial_reconstructor=[1]
           input_schema="$(PDM_CONSTRAINT_FEEDBACK_V1)" output_schema="$(CONTROLLER_CONSTRAINT_FEEDBACK_V1)"

@@ -469,7 +469,11 @@ end
     plan,
 ) = failure
 
-"""Float32 image-backed pyramid pupil normalization."""
+"""Float32 image-backed pyramid pupil normalization.
+
+Select at most one of ordered and parallel summation. When configured, a mean pupil intensity
+at or below the minimum rejects the frame and preserves the previous normalization.
+"""
 @algorithm PyramidPupilImageF32 begin
     label = "pyramid-pupil-image-f32"
     failure = PyramidPixelImageFailure

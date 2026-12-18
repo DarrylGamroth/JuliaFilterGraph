@@ -170,7 +170,11 @@ tensors, and output on the selected device.
     label = "ml-llowfs-f32"
     failure = MlLlowfsFailure
 
-    """Construction configuration for [`MlLlowfsF32`](@ref)."""
+    """
+    See [`MlLlowfsModel`](@ref) for supported layers and input shape. Supply parameters
+    in the flat order used by the model's SimpleChains chain. Explicit mode and parameter
+    schemas identify the output basis and the matching coefficient layout. Both schemas are required.
+    """
     @configuration MlLlowfsF32Configuration begin
         model::MlLlowfsModel => graph_rebuild
         modes_schema::String => graph_rebuild

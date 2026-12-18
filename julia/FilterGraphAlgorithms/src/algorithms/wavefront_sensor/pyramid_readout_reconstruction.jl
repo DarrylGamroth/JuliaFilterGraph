@@ -306,10 +306,7 @@ function _accumulate_pyramid_readout_group!(
             candidate, matrix, canonical_pixel, normalized, eachindex(candidate),
         )
     end
-    for value in candidate
-        isfinite(value) || return PyramidReadoutNonFiniteReconstruction
-    end
-    return nothing
+    return _reconstructor_all_finite(candidate) ? nothing : PyramidReadoutNonFiniteReconstruction
 end
 
 function _finish_pyramid_readout_frame!(
@@ -422,7 +419,10 @@ dense reconstruction at the terminal block.
     label = "pwfs-readout-reconstructor-f32"
     failure = PyramidReadoutReconstructionFailure
 
-    """Configuration for [`PyramidReadoutReconstructorF32`](@ref)."""
+    """
+    Use detector origins and steps to locate the four pupils in the readout stream. Apply
+    matrix columns in the calibrated pupil selection order.
+    """
     @configuration PyramidReadoutReconstructorF32Configuration begin
         detector_size::NTuple{2,Int} => graph_rebuild
         region_lines::Int => graph_rebuild

@@ -19,7 +19,7 @@ function prepared_coupled_feedback_recovery_graph(; demanded=false)
           config = { extent = 1 schema = $(REQUESTED_PDM_COMMAND_V1) } }
         { type = ndarray name = woofer-command label = pdm-command-f32
           config = { actuator_count = 1 command_limits = [-0.8, 0.8] slew_limit = 0.1
-            initial_current = [0.6] quantization_origin = null quantization_step = null dither_seed = null } }
+            initial_current = [0.6] } }
     """
     links = """
         { output = "command:$port" input = "feedback-map:ordered-input" }

@@ -446,8 +446,14 @@ function process!(
 end
 
 """
-Dynamic weighted regularized SCC reconstruction (the method called 9.5 in the
-exploration note).
+Solve the weighted regularized system by preconditioned conjugate gradients. Match operator
+columns to controller coordinates and set the iteration budget independently of the relative
+tolerance.
+
+For interaction matrix A, diagonal measurement weights W and regularizer L, solve (AᵀWA +
+λLᵀL)x = AᵀWy for controller coordinates x. A zero weight removes a measurement. Check the
+residual norm against the relative tolerance times the right-hand-side norm. Exhausting
+the iteration budget without convergence is a failure.
 """
 @algorithm SccWeightedRegularizedReconstructorF32 begin
     label = "scc-weighted-regularized-reconstructor-f32"
@@ -455,7 +461,9 @@ exploration note).
     operation = SccWeightedRegularizedReconstructionF32Operation()
 
     """
-    Configuration for [`SccWeightedRegularizedReconstructorF32`](@ref).
+    Solve the weighted regularized system by preconditioned conjugate gradients. Match
+    operator columns to controller coordinates and set the iteration budget independently of
+    the relative tolerance.
     """
     @configuration SccWeightedRegularizedReconstructorF32Configuration begin
         measurement_count::Int => graph_rebuild

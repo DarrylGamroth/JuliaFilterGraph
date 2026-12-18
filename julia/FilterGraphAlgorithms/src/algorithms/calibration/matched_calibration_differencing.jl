@@ -218,6 +218,16 @@ function _validate_matched_calibration_storage(
     return nothing
 end
 
+function _stage_matched_difference!(candidate, current, previous)
+    finite = true
+    for i in eachindex(candidate, current, previous)
+        difference = current[i] - previous[i]
+        candidate[i] = difference
+        finite &= isfinite(difference)
+    end
+    return finite
+end
+
 function process!(
     filtered_measurements::AbstractVector{T},
     filtered_corrector_sample::AbstractVector{T},
@@ -245,30 +255,12 @@ function process!(
 
     primed = workspace.committed_primed
     if primed
-        for index in eachindex(
-            workspace.staged_measurements,
-            measurements,
-            workspace.committed_measurements,
-        )
-            difference =
-                measurements[index] - workspace.committed_measurements[index]
-            workspace.staged_measurements[index] = difference
-        end
-        for difference in workspace.staged_measurements
-            isfinite(difference) || return MatchedCalibrationNonFiniteDifference
-        end
-        for index in eachindex(
-            workspace.staged_corrector_sample,
-            corrector_sample,
-            workspace.committed_corrector_sample,
-        )
-            difference = corrector_sample[index] -
-                         workspace.committed_corrector_sample[index]
-            workspace.staged_corrector_sample[index] = difference
-        end
-        for difference in workspace.staged_corrector_sample
-            isfinite(difference) || return MatchedCalibrationNonFiniteDifference
-        end
+        _stage_matched_difference!(
+            workspace.staged_measurements, measurements, workspace.committed_measurements,
+        ) || return MatchedCalibrationNonFiniteDifference
+        _stage_matched_difference!(
+            workspace.staged_corrector_sample, corrector_sample, workspace.committed_corrector_sample,
+        ) || return MatchedCalibrationNonFiniteDifference
     else
         fill!(workspace.staged_measurements, zero(T))
         fill!(workspace.staged_corrector_sample, zero(T))
@@ -293,7 +285,10 @@ Algorithm transition commits.
     label = "matched-calibration-differencing-f32"
     failure = MatchedCalibrationDifferencingFailure
 
-    """Configuration for [`MatchedCalibrationDifferencingF32`](@ref)."""
+    """
+    Difference both streams over the same interval. The first pair establishes history for
+    subsequent measurement and corrector differences.
+    """
     @configuration MatchedCalibrationDifferencingF32Configuration begin
         measurement_count::Int => graph_rebuild
         corrector_coordinate_count::Int => graph_rebuild

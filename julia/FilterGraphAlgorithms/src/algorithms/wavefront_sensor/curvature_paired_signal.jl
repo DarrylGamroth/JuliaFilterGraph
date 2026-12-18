@@ -450,12 +450,19 @@ function _configured_curvature_scales(values::Union{Nothing,Vector{Float32}})
     return (values[1], values[2])
 end
 
-"""Float32 paired-branch curvature signal reduced from one complete detector image."""
+"""Float32 paired-branch curvature signal reduced from one complete detector image.
+
+Place both branch rectangles in detector coordinates. Swapping the positive and negative
+origins reverses the differential convention.
+"""
 @algorithm CurvaturePairedImageF32 begin
     label = "curvature-paired-image-f32"
     failure = CurvaturePairedSignalFailure
 
-    """Configuration for CurvaturePairedImageF32."""
+    """
+    Place both branch rectangles in detector coordinates. Swapping the positive and negative
+    origins reverses the differential convention.
+    """
     @configuration CurvaturePairedImageF32Configuration begin
         image_size::NTuple{2,Int} => graph_rebuild
         signal_size::NTuple{2,Int} => graph_rebuild
@@ -495,12 +502,19 @@ end
     process!(plan, workspace) = process!(signal, workspace, plan, image, frame_calibration_signature)
 end
 
-"""Float32 paired-branch curvature signal unpacked from one complete branch-by-channel matrix."""
+"""Float32 paired-branch curvature signal unpacked from one complete branch-by-channel matrix.
+
+Select positive and negative rows in the channel layout before applying branch scales. Keep
+channel offsets aligned with the support.
+"""
 @algorithm CurvaturePairedChannelF32 begin
     label = "curvature-paired-channel-f32"
     failure = CurvaturePairedSignalFailure
 
-    """Configuration for CurvaturePairedChannelF32."""
+    """
+    Select positive and negative rows in the channel layout before applying branch scales.
+    Keep channel offsets aligned with the support.
+    """
     @configuration CurvaturePairedChannelF32Configuration begin
         input_branch_rows::Int => graph_rebuild
         input_channels::Int => graph_rebuild

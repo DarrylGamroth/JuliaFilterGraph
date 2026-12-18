@@ -98,7 +98,10 @@ Connect requested-with-offset to the existing PDM command limiter.
     label = "pdm-engineering-offset-f32"
     failure = PdmEngineeringOffsetFailure
 
-    """Configuration for [`PdmEngineeringOffsetF32`](@ref)."""
+    """
+    Use physical actuator coordinates for engineering offsets and preserve their order when
+    updating the offset.
+    """
     @configuration PdmEngineeringOffsetF32Configuration begin
         actuator_count::Int => construction
     end

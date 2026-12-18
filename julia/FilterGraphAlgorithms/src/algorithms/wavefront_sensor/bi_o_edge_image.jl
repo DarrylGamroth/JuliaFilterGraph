@@ -379,12 +379,19 @@ function process!(
     return _publish_bi_o_edge_image!(signal, normalization_divisor, workspace)
 end
 
-"""Float32 complete-frame calibrated Bi-O-edge differential signal."""
+"""Float32 complete-frame calibrated Bi-O-edge differential signal.
+
+Align pupil origins and support with the calibrated reference signal. Use the same flux
+normalization for calibration and measurement.
+"""
 @algorithm BiOEdgeImageF32 begin
     label = "bi-o-edge-image-f32"
     failure = BiOEdgeImageFailure
 
-    """Configuration for BiOEdgeImageF32."""
+    """
+    Align pupil origins and support with the calibrated reference signal. Use the same flux
+    normalization for calibration and measurement.
+    """
     @configuration BiOEdgeImageF32Configuration begin
         image_size::NTuple{2,Int} => graph_rebuild
         pupil_size::NTuple{2,Int} => graph_rebuild

@@ -193,6 +193,10 @@ metadata. Rejection preserves both outputs; reset retains the adopted parameter.
 @algorithm VectorOffsetF32 begin
     label = "vector-offset-f32"
     failure = VectorLinearCombinationFailure
+    """
+    Choose one extent and schema for the input and additive offset. Keep offset updates in
+    input units and coordinate order.
+    """
     @configuration VectorOffsetF32Configuration begin
         extent::Int => graph_rebuild
         schema::String => graph_rebuild

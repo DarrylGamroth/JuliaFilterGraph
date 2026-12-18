@@ -267,12 +267,19 @@ function process!(
     return _publish_zernike_pupil_signal!(signal, normalization_divisor, workspace)
 end
 
-"""Float32 complete-frame calibrated Zernike normalized pupil signal."""
+"""Float32 complete-frame calibrated Zernike normalized pupil signal.
+
+Normalize the supported pupil against the reference pupil image. Use an incidence flux
+consistent with the calibration when selecting that normalization.
+"""
 @algorithm ZernikePupilSignalF32 begin
     label = "zernike-pupil-signal-f32"
     failure = ZernikePupilSignalFailure
 
-    """Configuration for ZernikePupilSignalF32."""
+    """
+    Normalize the supported pupil against the reference pupil image. Use an incidence flux
+    consistent with the calibration when selecting that normalization.
+    """
     @configuration ZernikePupilSignalF32Configuration begin
         image_size::NTuple{2,Int} => graph_rebuild
         zernike_pupil_support::Union{Nothing,Vector{Bool}} => construction

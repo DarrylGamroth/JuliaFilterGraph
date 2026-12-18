@@ -2,7 +2,10 @@
     ExecutionStrategy
 
 Choose storage at graph preparation. `FilterGraphs.Auto` permits qualified
-fusion and reuse of private intermediates. `FilterGraphs.Materialized` keeps
+fusion and reuse of private intermediates. On CPU, a private Shack–Hartmann
+centroid output feeding only a full-frame reconstructor stores X/Y pairs
+together while retaining logical `[subaperture, axis]` indexing. A tap or
+additional reader preserves ordinary storage. `FilterGraphs.Materialized` keeps
 the ordinary node buffers and bypasses optional cross-node fusion. Public
 ports, numerical order, failure handling and feedback are unchanged.
 The strategy follows the prepared graph or composition into device capture.

@@ -12,7 +12,7 @@ function graph(n, pole, aw; slew=false, flat=0f0, offset=0f0)
         (name=:offset, label="pdm-engineering-offset-f32", config=(actuator_count=n,)),
         (name=:command, label="pdm-command-f32",
             config=(actuator_count=n, command_limits=(-1f0,1f0), slew_limit=slew ? 0.25f0 : nothing,
-                initial_current=nothing, quantization_origin=nothing, quantization_step=nothing, dither_seed=nothing)),
+                initial_current=nothing)),
         (name=:pv, label="pdm-feedback-to-vdm-f32", config=(active_vdm_count=n, full_vdm_count=n, physical_actuator_count=n)),
         (name=:vc, label="vdm-feedback-to-controller-f32", config=(active_vdm_count=n, controller_command_count=n)))
     links = (

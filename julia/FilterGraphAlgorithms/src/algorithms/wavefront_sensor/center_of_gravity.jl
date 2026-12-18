@@ -182,7 +182,9 @@ function property_schema(::Type{CenterOfGravityPlan})
     )
 end
 
-function property_values(plan::CenterOfGravityPlan)
+property_values(plan::CenterOfGravityPlan) = _centroid_properties(plan)
+
+function _centroid_properties(plan)
     return NamedTuple{_COG_PROPERTY_NAMES}((
         plan.reference_x,
         plan.reference_y,
@@ -192,19 +194,21 @@ function property_values(plan::CenterOfGravityPlan)
     ))
 end
 
-function replace_properties(plan::CenterOfGravityPlan, values::NamedTuple)
+function _centroid_settings(values)
     reference = (
         getproperty(values, _COG_PROPERTY_NAMES[1]),
         getproperty(values, _COG_PROPERTY_NAMES[2]),
     )
-    return CenterOfGravityPlan(
-        plan.x_coordinates,
-        plan.y_coordinates,
+    return (
         reference,
         getproperty(values, _COG_PROPERTY_NAMES[3]) ?
             getproperty(values, _COG_PROPERTY_NAMES[4]) : nothing,
         getproperty(values, _COG_PROPERTY_NAMES[5]),
     )
+end
+
+function replace_properties(plan::CenterOfGravityPlan, values::NamedTuple)
+    return CenterOfGravityPlan(plan.x_coordinates, plan.y_coordinates, _centroid_settings(values)...)
 end
 
 @inline _center_of_gravity_aliases_plan(array, plan::CenterOfGravityPlan) =
@@ -214,7 +218,7 @@ function _check_centroid_outputs(centroid_offset, flux, validity, plan, pixels)
     (_center_of_gravity_aliases_plan(centroid_offset, plan) ||
         _center_of_gravity_aliases_plan(flux, plan) ||
         _center_of_gravity_aliases_plan(validity, plan)) && throw(
-        ArgumentError("center-of-gravity output must not alias prepared coordinates"),
+        ArgumentError("center-of-gravity output must not alias prepared calibration"),
     )
     Base.mightalias(centroid_offset, pixels) && throw(
         ArgumentError("centroid-offset output must not alias input pixels"),
@@ -236,15 +240,23 @@ function _check_centroid_outputs(centroid_offset, flux, validity, plan, pixels)
     return nothing
 end
 
-@inline function _centroid_sample(plan, moments, value, pixel)
-    x, y, total = moments
-    # Retain nonfinite samples for the validity gate even below threshold.
-    if !plan.pixel_threshold_enabled || !isfinite(value) || value >= plan.pixel_threshold
-        x += value * plan.x_coordinates[pixel]
-        y += value * plan.y_coordinates[pixel]
-        total += value
+# Threshold the original pixel, including nonfinite samples in the validity gate.
+@inline function _centroid_sample(plan, moments, value, pixel, weights=nothing)
+    if plan.pixel_threshold_enabled && isfinite(value) && value < plan.pixel_threshold
+        return moments
     end
-    return x, y, total
+    return _add_centroid_sample(moments, value, plan.x_coordinates[pixel],
+        plan.y_coordinates[pixel], weights, pixel)
+end
+
+@inline function _add_centroid_sample((x, y, total), value, px, py, ::Nothing, pixel)
+    return x + value * px, y + value * py, total + value
+end
+
+@inline function _add_centroid_sample((x, y, total), value, px, py, weights, pixel)
+    # Round weighting before the two fused moment updates, even for unit weights.
+    weighted = value * weights[pixel]
+    return fma(weighted, px, x), fma(weighted, py, y), total + weighted
 end
 
 @inline function _store_centroid!(centroid_offset, flux, validity, plan, moments)
@@ -262,6 +274,16 @@ end
     flux[1] = measured_flux
     validity[1] = valid
     nothing
+end
+
+function _centroid_pixels!(offset, flux, validity, plan, pixels, weights)
+    xs, ys = plan.x_coordinates, plan.y_coordinates
+    indices = isnothing(weights) ? eachindex(pixels, xs, ys) : eachindex(pixels, xs, ys, weights)
+    moments = (0f0, 0f0, 0f0)
+    for pixel in indices
+        moments = _centroid_sample(plan, moments, pixels[pixel], pixel, weights)
+    end
+    return _store_centroid!(offset, flux, validity, plan, moments)
 end
 
 # A private detector selection can feed the ordered moments directly. Only
@@ -363,10 +385,6 @@ insufficient-flux region is invalid instead of contributing a centroid.
 
     process!(plan) = begin
         _check_centroid_outputs(centroid_offset, flux, validity, plan, pixels)
-        moments = (0f0, 0f0, 0f0)
-        @inbounds for pixel in eachindex(pixels, plan.x_coordinates, plan.y_coordinates)
-            moments = _centroid_sample(plan, moments, pixels[pixel], pixel)
-        end
-        _store_centroid!(centroid_offset, flux, validity, plan, moments)
+        _centroid_pixels!(centroid_offset, flux, validity, plan, pixels, nothing)
     end
 end

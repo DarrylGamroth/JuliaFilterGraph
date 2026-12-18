@@ -78,6 +78,8 @@ end
 
 """
 Float32 addition of a configured physical-DM system flat to a requested command.
+
+Keep the flat in the physical actuator order and units of the requested command.
 """
 @algorithm PdmSystemFlatF32 begin
     label = "pdm-system-flat-f32"

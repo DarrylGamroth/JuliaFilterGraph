@@ -544,7 +544,10 @@ demodulates one shared dither schedule; Graph commit owns accumulation advance.
     label = "optical-gain-estimator-f32"
     failure = OpticalGainEstimatorFailure
 
-    """Configuration for [`OpticalGainEstimatorF32`](@ref)."""
+    """
+    Match calibration responses to the dither mode order. Interpret the demodulated estimate
+    at the corresponding window boundary.
+    """
     @configuration OpticalGainEstimatorF32Configuration begin
         modes::Vector{OpticalGainDitherMode{Float32}} => graph_rebuild
         initial_calibration_responses::Vector{Float32} => construction

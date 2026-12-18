@@ -3,51 +3,23 @@ function _pack_pyramid_signal!(ordered, signal)
     for component in 1:2
         for coordinate in 1:size(signal, 1)
             value = signal[coordinate, component]
-            isfinite(value) || return false
+            isfinite(value) || return nothing
             ordered[input_index] = value
             input_index += 1
         end
     end
-    return true
+    return ordered
 end
 
-# The caller has checked both extents and excluded overlapping storage.
-function _pack_pyramid_signal!(ordered::Vector{T}, signal::Matrix{T}) where {T}
-    # The signal's two columns already follow the reconstructor's X/Y block order.
-    finite = true
-    @inbounds @simd for i in eachindex(signal)
-        value = signal[i]
-        ordered[i] = value
-        finite &= isfinite(value)
-    end
-    return finite
+# A contiguous Julia matrix already stores the X column followed by Y.
+# Use an immutable vector wrapper. vec(::Matrix) allocates a new array header.
+function _pack_pyramid_signal!(::Vector{T}, signal::Matrix{T}) where {T}
+    ordered = Base.ReshapedArray(signal, (length(signal),), ())
+    return _reconstructor_all_finite(ordered) ? ordered : nothing
 end
 
-function _process_pyramid_reconstruction!(
-    reconstructed::AbstractVector{T},
-    workspace::DenseReconstructorWorkspace{T},
-    plan::DenseReconstructorPlan{T},
-    signal::AbstractMatrix{T},
-) where {T}
-    _validate_dense_reconstruction_storage(
-        reconstructed,
-        workspace,
-        plan,
-        signal,
-    )
-    signal_count = size(plan.matrix, 2)
-    rem(signal_count, 2) == 0 || throw(
-        DimensionMismatch("pyramid I4Q reconstructor must contain X and Y blocks"),
-    )
-    selected_coordinate_count = div(signal_count, 2)
-    size(signal) == (selected_coordinate_count, 2) || throw(
-        DimensionMismatch("pyramid reconstruction input has an incompatible shape"),
-    )
-
-    _pack_pyramid_signal!(workspace.ordered_input, signal) ||
-        return DenseReconstructionNonFiniteInput
-    return _multiply_dense_reconstructor!(reconstructed, workspace, plan)
-end
+_process_pyramid_reconstruction!(reconstructed, workspace, plan, signal) =
+    _reconstruct_pairs!(_pack_pyramid_signal!, reconstructed, workspace, plan, signal)
 
 """
 Map a selected two-coordinate pyramid differential signal through a dense

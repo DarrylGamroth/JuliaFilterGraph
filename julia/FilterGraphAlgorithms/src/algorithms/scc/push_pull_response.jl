@@ -188,7 +188,10 @@ double difference is finite.
     label = "scc-push-pull-response-f32"
     failure = SccPushPullResponseFailure
 
-    """Configuration for [`SccPushPullResponseF32`](@ref)."""
+    """
+    Use the same pixel count and detector ordering in all four exposures. Preserve both the
+    fringe labels and the push versus pull polarity.
+    """
     @configuration SccPushPullResponseF32Configuration begin
         pixel_count::Int => graph_rebuild
     end

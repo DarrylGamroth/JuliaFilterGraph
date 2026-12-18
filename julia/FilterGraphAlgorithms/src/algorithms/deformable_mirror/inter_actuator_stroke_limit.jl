@@ -542,7 +542,10 @@ retains the requested-command schema for subsequent conditioning.
     label = "inter-actuator-stroke-limit-f32"
     failure = InterActuatorStrokeLimitFailure
 
-    """Configuration for [`InterActuatorStrokeLimitF32`](@ref)."""
+    """
+    Specify actuator pairs as edges and assign each pair its maximum absolute command
+    difference in stroke units.
+    """
     @configuration InterActuatorStrokeLimitF32Configuration begin
         actuator_count::Int => graph_rebuild
         edges::Vector{Vector{Int}} => graph_rebuild

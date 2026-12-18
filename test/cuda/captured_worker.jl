@@ -108,8 +108,7 @@ end
 function check_command(n; agent_thread=nothing, idle_strategy=nothing, expected_cpu=nothing)
     node = (name=:limit, label="pdm-command-f32",
         config=(actuator_count=n, command_limits=(-1f0, 1f0), slew_limit=0.25f0,
-            initial_current=nothing, quantization_origin=nothing,
-            quantization_step=nothing, dither_seed=nothing))
+            initial_current=nothing))
     graph = prepare_graph((; nodes=(node,), links=(), inputs=(input="limit:requested",),
         outputs=(demanded="limit:demanded", feedback="limit:constraint-feedback"));
         algorithms=(PdmCommandF32,))
@@ -211,8 +210,7 @@ end
             (name=:physical, label="vdm-to-pdm-f32", config=config),
             (name=:limit, label="pdm-command-f32",
                 config=(actuator_count=5, command_limits=(-1f0, 1f0), slew_limit=0.25f0,
-                    initial_current=nothing, quantization_origin=nothing,
-                    quantization_step=nothing, dither_seed=nothing)))
+                    initial_current=nothing)))
         inputs = (request="shape:requested", offset="shape:shape-offset",
             completion="shape:active-to-full", inverse="shape:pdm-to-vdm",
             active="physical:active-to-full", project="physical:vdm-to-pdm")

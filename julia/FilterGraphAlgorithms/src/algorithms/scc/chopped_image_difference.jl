@@ -529,7 +529,8 @@ Float32 rolling SCC chopped-image difference. The Node emits a fixed-sign
 `fringed - unfringed` difference for each adjacent opposite-labeled pair and
 advances retained history after its own successful transition. An explicit
 optical role takes precedence over the configured raw-trigger mapping; a mixed
-role returns `ChoppedImageTriggerMissing` in legacy mode. Acquisition-aware mode
+role returns `ChoppedImageTriggerMissing` when the host supervises the sequence.
+Acquisition-aware mode
 consumes mixed identities and clears retained history. No exposure-command
 compensation is inferred.
 """
@@ -537,7 +538,10 @@ compensation is inferred.
     label = "chopped-image-difference-f32"
     failure = ChoppedImageDifferenceFailure
 
-    """Configuration for [`ChoppedImageDifferenceF32`](@ref)."""
+    """
+    Map trigger polarity to the fringed role consistently. For adjacent opposite roles the
+    difference is fringed minus unfringed regardless of arrival order.
+    """
     @configuration ChoppedImageDifferenceF32Configuration begin
         pixel_count::Int => graph_rebuild
         trigger_high_is_fringed::Bool => construction

@@ -1,16 +1,12 @@
 include("pdm_command_policies.jl")
 
 """
-    PdmCommandPlan(lower_limits, upper_limits, slew_limits=nothing;
-                   quantization_origin=nothing, quantization_step=nothing,
-                   dither_seed=nothing)
+    PdmCommandPlan(lower_limits, upper_limits, slew_limits=nothing)
 
 Prepare physical-deformable-mirror (PDM) range and optional per-tick slew
 conditioning. Each actuator moves as close to its target as the configured
 slew limit and command representation allow.
-Set the legacy quantization keywords to `nothing` or omit them. The legacy
-`dither_seed` keyword is accepted for compatibility and has no effect. Configure
-DAC quantization and dither in the device driver.
+Configure DAC quantization and dither in the device driver.
 
 All prepared arrays are copied into dense Julia storage. Limits must be
 nonempty, finite, and compatible. Plan arrays are logically read-only. Rebuild
@@ -27,20 +23,8 @@ end
 function PdmCommandPlan(
     lower_limits::AbstractVector{T},
     upper_limits::AbstractVector{T},
-    slew_limits::Union{Nothing,AbstractVector{T}}=nothing;
-    quantization_origin=nothing,
-    quantization_step=nothing,
-    dither_seed::Union{Nothing,Integer}=nothing,
+    slew_limits::Union{Nothing,AbstractVector{T}}=nothing,
 ) where {T<:Union{Float32,Float64}}
-    if !(isnothing(quantization_origin) && isnothing(quantization_step))
-        throw(ArgumentError(
-            "Configure DAC quantization and dither in the device driver. " *
-            "Omit quantization_origin and quantization_step or set both to null.",
-        ))
-    end
-    if !isnothing(dither_seed) && !(0 <= dither_seed <= typemax(UInt64))
-        throw(ArgumentError("PDM dither seed must fit UInt64"))
-    end
     extent = length(lower_limits)
     extent > 0 || throw(ArgumentError("PDM actuator extent must be nonempty"))
     length(upper_limits) == extent ||
@@ -210,23 +194,23 @@ function _process_pdm_command!(
         end
     end
 
-    return _process_pdm_command!(
-        demanded, constraint_feedback, workspace, plan, requested,
-        _pdm_cpu_slew(plan.slew), Val(CheckInput), check_output,
-    )
+    # The two declarations share the same transactional boundary. No output is
+    # published until all coordinates and feedback have passed validation.
+    slew = _pdm_cpu_slew(plan.slew)
+    failure = _stage_pdm_command!(workspace, plan, requested, slew, check_output)
+    isnothing(failure) || return failure
+    staged = slew isa NoSlew ? workspace.candidate_current : workspace.candidate_demanded
+    copyto!(demanded, staged)
+    copyto!(constraint_feedback, workspace.candidate_constraint_feedback)
+    return nothing
 end
 
-_pdm_slew_limit(::NoSlew, plan, index) = zero(eltype(plan.lower_limits))
-_pdm_slew_limit(::Union{IndependentSlew,_FlushedSlew}, plan, index) =
-    (plan.slew_limits::Vector)[index]
-
-function _process_pdm_command!(
-    demanded::Vector{T}, constraint_feedback::Vector{T},
-    workspace::PdmCommandWorkspace{T,Vector{T}}, plan::PdmCommandPlan{T},
-    requested::Vector{T}, ::NoSlew, ::Val{false}, ::Val{CheckOutput},
+# With no slew the clamped request is already the candidate current. Both
+# checked and producer-validated requests can use the same single-pass loop.
+function _stage_pdm_command!(
+    workspace::PdmCommandWorkspace{T}, plan::PdmCommandPlan{T},
+    requested, ::NoSlew, ::Val{CheckOutput},
 ) where {T,CheckOutput}
-    # The admitted composition owns these buffers. Without slew, the staged
-    # current is already the demanded command.
     current = workspace.candidate_current
     feedback = workspace.candidate_constraint_feedback
     lower, upper = plan.lower_limits, plan.upper_limits
@@ -241,17 +225,14 @@ function _process_pdm_command!(
         current[index] = value
         feedback[index] = difference
     end
-    valid || return PdmCommandNonFiniteOutput
-
-    copyto!(demanded, current)
-    copyto!(constraint_feedback, feedback)
-    return nothing
+    return valid ? nothing : PdmCommandNonFiniteOutput
 end
 
-function _process_pdm_command!(
-    demanded, constraint_feedback, workspace::PdmCommandWorkspace{T},
-    plan::PdmCommandPlan{T}, requested, slew::S, ::Val, ::Val,
-) where {T,S}
+function _stage_pdm_command!(
+    workspace::PdmCommandWorkspace{T}, plan::PdmCommandPlan{T},
+    requested, slew::Union{IndependentSlew,_FlushedSlew}, ::Val,
+) where {T}
+    limits = plan.slew_limits::Vector{T}
     for index in eachindex(
         requested,
         plan.lower_limits,
@@ -269,7 +250,7 @@ function _process_pdm_command!(
         )
         current = _pdm_current(
             slew, workspace.committed_current[index], safe_target,
-            _pdm_slew_limit(slew, plan, index),
+            limits[index],
         )
         isfinite(current) || return PdmCommandNonFiniteOutput
         workspace.candidate_current[index] = current
@@ -282,8 +263,6 @@ function _process_pdm_command!(
         workspace.candidate_constraint_feedback[index] = feedback
     end
 
-    copyto!(demanded, workspace.candidate_demanded)
-    copyto!(constraint_feedback, workspace.candidate_constraint_feedback)
     return nothing
 end
 
@@ -314,11 +293,11 @@ function _validate_pdm_command_extent(actuator_count::Int)
     return nothing
 end
 
-function _prepare_command_limits(count, limits, slew, initial; kwargs...)
+function _prepare_command_limits(count, limits, slew, initial)
     lower = _expand_command_limit(limits[1], count, "lower command limit")
     upper = _expand_command_limit(limits[2], count, "upper command limit")
     slew_limits = isnothing(slew) ? nothing : _expand_command_limit(slew, count, "slew limit")
-    plan = PdmCommandPlan(lower, upper, slew_limits; kwargs...)
+    plan = PdmCommandPlan(lower, upper, slew_limits)
     current = isnothing(initial) ? zeros(Float32, count) : initial
     return (plan=plan, workspace=PdmCommandWorkspace(plan, current))
 end
@@ -382,18 +361,13 @@ Publishes constraint feedback as `requested - demanded`, in command units.
     and matching schemas for all three ports: µm wavefront OPD (default),
     metres wavefront OPD, or native actuator units. Connect a projection with
     the appropriate conversion coefficients when adjacent stages use different
-    units. Omit the legacy quantization fields or set
-    them to `nothing` (`null` in graph configuration). The legacy `dither_seed`
-    field is accepted for compatibility and has no effect.
+    units. Configure DAC quantization and dither in the device driver.
     """
     @configuration PdmCommandF32Configuration begin
         actuator_count::Int => graph_rebuild
         command_limits::NTuple{2,Union{Float32,Vector{Float32}}} => construction
         slew_limit::Union{Nothing,Float32,Vector{Float32}} => construction
         initial_current::Union{Nothing,Vector{Float32}} => construction
-        (quantization_origin::Union{Nothing,Float32} = nothing) => construction
-        (quantization_step::Union{Nothing,Float32} = nothing) => construction
-        (dither_seed::Union{Nothing,UInt64} = nothing) => construction
         (demanded_schema::String = "pipewireao/dm-command-opd-um-f32/1") => graph_rebuild
     end
 
@@ -406,9 +380,7 @@ Publishes constraint feedback as `requested - demanded`, in command units.
 
     prepare(c) = begin
         _validate_pdm_command_extent(c.actuator_count)
-        _prepare_command_limits(c.actuator_count, c.command_limits, c.slew_limit, c.initial_current;
-            quantization_origin=c.quantization_origin, quantization_step=c.quantization_step,
-            dither_seed=c.dither_seed)
+        _prepare_command_limits(c.actuator_count, c.command_limits, c.slew_limit, c.initial_current)
     end
 
     process!(plan, workspace) = process!(
@@ -419,10 +391,6 @@ Publishes constraint feedback as `requested - demanded`, in command units.
         requested,
     )
 end
-
-# Preserve the positional constructor from before the demanded schema was selectable.
-PdmCommandF32Configuration(count, limits, slew, initial, origin, step, seed) =
-    PdmCommandF32Configuration(count, limits, slew, initial, origin, step, seed, DEMANDED_PDM_COMMAND_V1)
 
 """Limit the two normalized-pupil (X, Y) tip/tilt OPD coefficients in metres.
 The constraint feedback is requested minus demanded in the same coefficient basis.

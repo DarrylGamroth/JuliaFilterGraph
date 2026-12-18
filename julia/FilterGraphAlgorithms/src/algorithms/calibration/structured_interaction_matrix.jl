@@ -197,21 +197,6 @@ discard!(workspace::StructuredInteractionMatrixWorkspace) = workspace
 
 reset!(workspace::StructuredInteractionMatrixWorkspace) = workspace
 
-@inline function _process_structured!(
-    output::AbstractMatrix{T},
-    workspace::StructuredInteractionMatrixWorkspace{T},
-    plan::Union{ZonalInteractionMatrixPlan{T},HadamardInteractionMatrixPlan{T}},
-    responses::AbstractMatrix{T},
-) where {T<:AbstractFloat}
-    status = AdaptiveOpticsCalibration.process!(
-        output,
-        workspace.calibration_workspace,
-        plan.calibration_plan,
-        responses,
-    )
-    return CalibrationAdapters.process_result(status)
-end
-
 """
     process!(output, workspace, plan::ZonalInteractionMatrixPlan, responses)
     process!(output, workspace, plan::HadamardInteractionMatrixPlan, responses)
@@ -224,22 +209,19 @@ non-finite input or calculation returns
 alias contracts throw. The numerical owner stages before publication, so every
 rejected cycle preserves `output`.
 """
-function process!(
+@inline function process!(
     output::AbstractMatrix{T},
     workspace::StructuredInteractionMatrixWorkspace{T},
-    plan::ZonalInteractionMatrixPlan{T},
+    plan::Union{ZonalInteractionMatrixPlan{T},HadamardInteractionMatrixPlan{T}},
     responses::AbstractMatrix{T},
 ) where {T<:AbstractFloat}
-    return _process_structured!(output, workspace, plan, responses)
-end
-
-function process!(
-    output::AbstractMatrix{T},
-    workspace::StructuredInteractionMatrixWorkspace{T},
-    plan::HadamardInteractionMatrixPlan{T},
-    responses::AbstractMatrix{T},
-) where {T<:AbstractFloat}
-    return _process_structured!(output, workspace, plan, responses)
+    status = AdaptiveOpticsCalibration.process!(
+        output,
+        workspace.calibration_workspace,
+        plan.calibration_plan,
+        responses,
+    )
+    return CalibrationAdapters.process_result(status)
 end
 
 function _replace_zonal_estimator_amplitudes(
@@ -256,12 +238,19 @@ function _replace_hadamard_estimator_amplitudes(
     return HadamardInteractionMatrixPlan(plan.measurement_count, amplitudes)
 end
 
-"""Float32 estimator for one complete zonal push-pull response cycle."""
+"""Float32 estimator for one complete zonal push-pull response cycle.
+
+Match response pairs to the zonal probe order and amplitudes. Each decoded column corresponds
+to one corrector coordinate.
+"""
 @algorithm ZonalInteractionMatrixF32 begin
     label = "zonal-interaction-matrix-f32"
     failure = StructuredInteractionMatrixFailure
 
-    """Configuration for [`ZonalInteractionMatrixF32`](@ref)."""
+    """
+    Match response pairs to the zonal probe order and amplitudes. Each decoded column
+    corresponds to one corrector coordinate.
+    """
     @configuration ZonalInteractionMatrixF32Configuration begin
         measurement_count::Int => graph_rebuild
         amplitudes::Vector{Float32} => graph_rebuild
@@ -309,12 +298,19 @@ end
     )
 end
 
-"""Float32 estimator for one complete Hadamard push-pull response cycle."""
+"""Float32 estimator for one complete Hadamard push-pull response cycle.
+
+Decode a complete pattern cycle with the same Hadamard ordering and coordinate amplitudes used
+for excitation.
+"""
 @algorithm HadamardInteractionMatrixF32 begin
     label = "hadamard-interaction-matrix-f32"
     failure = StructuredInteractionMatrixFailure
 
-    """Configuration for [`HadamardInteractionMatrixF32`](@ref)."""
+    """
+    Decode a complete pattern cycle with the same Hadamard ordering and coordinate amplitudes
+    used for excitation.
+    """
     @configuration HadamardInteractionMatrixF32Configuration begin
         measurement_count::Int => graph_rebuild
         amplitudes::Vector{Float32} => graph_rebuild
