@@ -40,7 +40,7 @@ example(name) = joinpath(@__DIR__, "data", "examples", name, "readout.conf")
         ("shack-hartmann", ShackHartmannReadoutMeasurementBlockF32,
             ShackHartmannReadoutMeasurementBlockMetadataMissing),
     )
-        algorithms = (wfs, IncrementalDenseReconstructorF32)
+        algorithms = (wfs, DenseVectorReconstructorF32)
         path = example(name)
         @test_throws ArgumentError prepare_gpu_readout_graph(path, HostDevice(); algorithms, lanes=33)
         @test_throws FG.GraphConfigurationError prepare_gpu_readout_graph(path, nothing; algorithms)
@@ -104,7 +104,7 @@ example(name) = joinpath(@__DIR__, "data", "examples", name, "readout.conf")
 end
 
 @testset "raw readout requires contiguous row blocks and aligned offsets" begin
-    algorithms = (PyramidReadoutMeasurementBlockF32, IncrementalDenseReconstructorF32)
+    algorithms = (PyramidReadoutMeasurementBlockF32, DenseVectorReconstructorF32)
     calibration = FilterGraphAlgorithms.PixelCalibrationPlan(ones(Float32, 8, 4), zeros(Float32, 8, 4))
     path = example("pyramid")
     @test_throws FG.GraphConfigurationError prepare_gpu_readout_graph(

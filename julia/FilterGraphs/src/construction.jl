@@ -202,6 +202,10 @@ function prepare_graph(description::Union{NamedTuple,AbstractDict}; algorithms::
         strategy::ExecutionStrategy=Auto)
     boundaries = GraphSpec[]
     spec = _construction_graph(deepcopy(description), "", Base.IdSet{Any}(), 1, boundaries)
-    graph = _prepare_frame_graph(spec, algorithms, strategy)
-    return _validate_construction_boundaries(graph, boundaries)
+    isempty(boundaries) && return _prepare_frame_graph(spec, algorithms, strategy)
+    # Subgraph exports are observable even when the parent does not use them.
+    # Preserve their nodes while validating both sides of every boundary.
+    graph = _prepare_frame_graph(spec, algorithms, strategy; fuse_blocks=false)
+    resolved = [first(_select_reconstruction(child, algorithms, false)) for child in boundaries]
+    return _validate_construction_boundaries(graph, resolved)
 end

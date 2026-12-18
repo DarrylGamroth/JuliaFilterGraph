@@ -8,7 +8,11 @@ together while retaining logical `[subaperture, axis]` indexing. A tap or
 additional reader preserves ordinary storage. `FilterGraphs.Materialized` keeps
 the ordinary node buffers and bypasses optional cross-node fusion. Public
 ports, numerical order, failure handling and feedback are unchanged.
-The strategy follows the prepared graph or composition into device capture.
+For a progressive measurement link, preparation selects a private row or
+readout projection when eligible. `Materialized` binds the matching measurement,
+column and count ports to an incremental projection instead. Inspect the
+prepared nodes for this choice. The strategy follows the prepared graph or
+composition into device capture.
 """
 @enum ExecutionStrategy::UInt8 Auto Materialized
 

@@ -26,14 +26,16 @@ end
 function prepared_fixture(; coefficient_storage="fp32")
     configuration = FIXTURE["configuration"]
     return prepare_algorithm(
-        ShackHartmannReconstructorF32,
-        ShackHartmannReconstructorF32Configuration(
-            reconstructed_count=configuration["actuator_count"],
-            subaperture_count=configuration["subaperture_count"],
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            output_count=configuration["actuator_count"],
+            input_count=2 * configuration["subaperture_count"],
+            input_schema=SHACK_HARTMANN_SLOPES_V1,
+            reconstructor_schema=SHWFS_RECONSTRUCTOR_V1,
             initial_reconstructor=Float32.(
                 configuration["initial_reconstructor"],
             ),
-            reconstructed_schema=configuration["reconstructed_schema"],
+            output_schema=configuration["reconstructed_schema"],
             coefficient_storage=coefficient_storage,
         ),
     )
@@ -56,36 +58,10 @@ workspace_commit_allocation_bytes(workspace) = @allocated commit!(workspace)
 workspace_discard_allocation_bytes(workspace) = @allocated discard!(workspace)
 workspace_reset_allocation_bytes(workspace) = @allocated reset!(workspace)
 
-@testset "Shack-Hartmann reconstruction preserves the FGN declaration" begin
+@testset "Shack-Hartmann slope reconstruction port formats" begin
     prepared = prepared_fixture()
     configuration = FIXTURE["configuration"]
 
-    @test algorithm_label(ShackHartmannReconstructorF32) ==
-          "shwfs-reconstructor-f32"
-    @test FilterGraphAlgorithms.algorithm_failure_type(
-        ShackHartmannReconstructorF32,
-    ) === DenseReconstructionFailure
-    @test algorithm_property_policy(ShackHartmannReconstructorF32) isa
-          FilterGraphAlgorithms.NoDeclaredProperties
-    fields = algorithm_configuration(ShackHartmannReconstructorF32)
-    @test map(field -> field.name, fields) == (
-        :reconstructed_count,
-        :subaperture_count,
-        :initial_reconstructor,
-        :reconstructed_schema,
-        :coefficient_storage,
-    )
-    @test all(
-        field -> field.update isa GraphRebuildConfiguration,
-        (fields[1], fields[2], fields[4], fields[5]),
-    )
-    @test fields[3].update isa ConstructionConfiguration
-
-    ports = algorithm_ports(ShackHartmannReconstructorF32)
-    @test map(port -> port.name, ports) ==
-          (:slopes, :reconstructed, :reconstructor)
-    @test ports[2].metadata_source === :slopes
-    @test ports[3].role isa FilterGraphAlgorithms.SparseParameter
     formats = algorithm_formats(prepared)
     @test getproperty.(formats, :shape) == ((2, 2), (3,), (3, 4))
     @test getproperty.(formats, :schema) == (
@@ -122,21 +98,25 @@ end
 @testset "construction and replacement reject invalid matrices atomically" begin
     configuration = FIXTURE["configuration"]
     @test_throws ArgumentError prepare_algorithm(
-        ShackHartmannReconstructorF32,
-        ShackHartmannReconstructorF32Configuration(
-            reconstructed_count=0,
-            subaperture_count=2,
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            output_count=0,
+            input_count=4,
+            input_schema=SHACK_HARTMANN_SLOPES_V1,
+            reconstructor_schema=SHWFS_RECONSTRUCTOR_V1,
             initial_reconstructor=nothing,
-            reconstructed_schema=configuration["reconstructed_schema"],
+            output_schema=configuration["reconstructed_schema"],
         ),
     )
     @test_throws DimensionMismatch prepare_algorithm(
-        ShackHartmannReconstructorF32,
-        ShackHartmannReconstructorF32Configuration(
-            reconstructed_count=3,
-            subaperture_count=2,
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            output_count=3,
+            input_count=4,
+            input_schema=SHACK_HARTMANN_SLOPES_V1,
+            reconstructor_schema=SHWFS_RECONSTRUCTOR_V1,
             initial_reconstructor=zeros(Float32, 11),
-            reconstructed_schema=configuration["reconstructed_schema"],
+            output_schema=configuration["reconstructed_schema"],
         ),
     )
 
@@ -194,12 +174,14 @@ end
         matrix[coordinate, mod1(37 * coordinate + 1, slope_count)] = -0.005f0
     end
     prepared = prepare_algorithm(
-        ShackHartmannReconstructorF32,
-        ShackHartmannReconstructorF32Configuration(
-            reconstructed_count=reconstructed_count,
-            subaperture_count=subaperture_count,
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            output_count=reconstructed_count,
+            input_count=2 * subaperture_count,
+            input_schema=SHACK_HARTMANN_SLOPES_V1,
+            reconstructor_schema=SHWFS_RECONSTRUCTOR_V1,
             initial_reconstructor=nothing,
-            reconstructed_schema=CONTROLLER_RESIDUAL_ERROR_V1,
+            output_schema=CONTROLLER_RESIDUAL_ERROR_V1,
         ),
     )
     replace_parameter!(prepared, :reconstructor, matrix)

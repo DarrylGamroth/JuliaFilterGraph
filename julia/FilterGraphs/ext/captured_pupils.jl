@@ -1,4 +1,4 @@
-using FilterGraphAlgorithms: PyramidPupilImageF32, PyramidPupilReconstructorF32
+using FilterGraphAlgorithms: DenseVectorReconstructorF32, PyramidPupilImageF32
 import FilterGraphAlgorithms
 
 function _pupil_reconstructor_consumer(nodes, routes, source)
@@ -6,13 +6,8 @@ function _pupil_reconstructor_consumer(nodes, routes, source)
     length(consumers) == 1 || return nothing
     consumer = only(consumers)
     node = nodes[consumer]
-    if node isa FilterGraphs.CapturedNode{FilterGraphAlgorithms.DenseVectorReconstructorF32}
-        extension = Base.get_extension(FilterGraphAlgorithms, algorithm_extension)
-        extension !== nothing && node.adapter isa extension.PyramidPupilReconstruction ||
-            return nothing
-    elseif !(node isa FilterGraphs.CapturedNode{PyramidPupilReconstructorF32})
-        return nothing
-    end
+    node isa FilterGraphs.CapturedNode{DenseVectorReconstructorF32} &&
+        FilterGraphAlgorithms._is_pupil_projection(node.adapter) || return nothing
     routes[consumer] == (source,) || return nothing
     return consumer
 end

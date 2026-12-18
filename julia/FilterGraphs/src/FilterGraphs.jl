@@ -17,6 +17,7 @@ import FilterGraphAlgorithms: commit!, discard!, process!, reset!
 include("configuration.jl")
 include("execution_strategy.jl")
 include("graph.jl")
+include("reconstruction.jl")
 include("cpu_loans.jl")
 include("cpu_progressive_graph.jl")
 include("captured_graph.jl")

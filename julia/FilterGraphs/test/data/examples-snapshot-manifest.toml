@@ -29,7 +29,7 @@ generated_header_lines = 2
 [[snapshot]]
 source = "examples/pyramid/progressive.conf"
 path = "examples/pyramid/progressive.conf"
-sha256 = "61973dcf818922f5ddb45d8a06b86433246882a9e35ee257c4bada57b6fc5196"
+sha256 = "dfd2412465b1de6ec801caa3e93121374e0ecb04056955cd9d7fb62ac74461cc"
 generated_header_lines = 2
 
 [[snapshot]]
@@ -47,13 +47,13 @@ generated_header_lines = 2
 [[snapshot]]
 source = "examples/shack-hartmann/progressive.conf"
 path = "examples/shack-hartmann/progressive.conf"
-sha256 = "1da0ddcf099d581baa7bbc44afc85091da12935566b55dca1baae6b5a1487961"
+sha256 = "1dea185504c9b474727adcf13252a90c4f227f7284924a95bd773e89e4a8149c"
 generated_header_lines = 2
 
 [[snapshot]]
 source = "examples/shack-hartmann/scao.conf"
 path = "examples/shack-hartmann/scao.conf"
-sha256 = "bbc4af7be2fe970045aeb7de83168e33eff0fc5adf582a5bd0d3879fe353a2c2"
+sha256 = "d55fa4119cfc68777ea609df5ce33a64963d1c3d2c0c04a05d070bc276a054c9"
 generated_header_lines = 2
 
 [[snapshot]]
@@ -113,13 +113,13 @@ generated_header_lines = 2
 [[snapshot]]
 source = "examples/pyramid/readout.conf"
 path = "examples/pyramid/readout.conf"
-sha256 = "9a11dd6a43069de9089d4518c9534aac40c2176b1190b891eb942e3490ee0255"
+sha256 = "5007e55edc3c4ce51f52dda964983ce4d266b2884b78514308795764e99a68f3"
 generated_header_lines = 2
 
 [[snapshot]]
 source = "examples/shack-hartmann/readout.conf"
 path = "examples/shack-hartmann/readout.conf"
-sha256 = "1af5b3ecfb6b2708b97acf03fb24c3fb70a9d87db70e6ca82ce444428d40e737"
+sha256 = "00335b4b10a9e6e94c7547c51b9f513c3bc5e93458378a130a69f139f37618f1"
 generated_header_lines = 2
 
 [[snapshot]]

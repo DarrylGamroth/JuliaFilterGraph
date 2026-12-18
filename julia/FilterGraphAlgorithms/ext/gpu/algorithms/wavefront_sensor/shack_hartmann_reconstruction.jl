@@ -1,10 +1,6 @@
 import FilterGraphAlgorithms:
     DenseReconstructionNonFiniteInput,
     DenseReconstructionNonFiniteOutput,
-    DenseReconstructorPlan,
-    DenseReconstructorWorkspace,
-    PreparedAlgorithm,
-    ShackHartmannReconstructorF32,
     complete!,
     enqueue!,
     preflight,
@@ -96,14 +92,10 @@ struct ShackHartmannReconstruction{
     output_failure::Int32
 end
 
-function _prepare_capture(
+function _prepare_shack_hartmann_capture(
     ::CompleteTransition,
     device,
-    prepared::PreparedAlgorithm{
-        ShackHartmannReconstructorF32,
-        <:DenseReconstructorPlan,
-        <:DenseReconstructorWorkspace,
-    },
+    prepared,
     outputs::Tuple,
     inputs::Tuple,
     frame_status,
@@ -112,22 +104,22 @@ function _prepare_capture(
 )
     length(outputs) == 1 || throw(
         ArgumentError(
-            "ShackHartmannReconstructorF32 capture requires one output",
+            "Shack–Hartmann reconstruction capture requires one output",
         ),
     )
     length(inputs) == 1 || throw(
         ArgumentError(
-            "ShackHartmannReconstructorF32 capture requires one input",
+            "Shack–Hartmann reconstruction capture requires one input",
         ),
     )
     output = only(outputs)
     slopes = only(inputs)
     FilterGraphAlgorithms._validate_declared_array(
-        FilterGraphAlgorithms.algorithm_format(prepared, :slopes),
+        FilterGraphAlgorithms.algorithm_format(prepared, Symbol("ordered-input")),
         slopes,
     )
     FilterGraphAlgorithms._validate_declared_array(
-        FilterGraphAlgorithms.algorithm_format(prepared, :reconstructed),
+        FilterGraphAlgorithms.algorithm_format(prepared, :output),
         output,
     )
     _require_capture_array("Shack-Hartmann slope input", slopes, device)

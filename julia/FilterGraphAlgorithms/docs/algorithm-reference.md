@@ -77,12 +77,10 @@ Select by the physical sensing model. For ML-LLOWFS graphs specify the model top
 
 ### Linear reconstruction
 
-Use `dense-vector-reconstructor-f32` for a complete measurement. Set `input_count` to the number of matrix columns. Matching input and calibration schemas select N × 2 I4Q (all X then all Y), N × 2 Shack–Hartmann (successive X/Y pairs), 4 × N pupil pixels (one pupil at a time) or selected SCC residuals in controller calibration order. Other vectors follow matrix column order. For I4Q and SCC connect the measurement to `ordered-input` and read `output`. For progressive input, connect measurements, columns and count to `incremental-dense-reconstructor-f32`. The fused sensor declarations also expose sensor outputs. Pseudo-open-loop reconstruction additionally needs the applied mirror shape for the exposure.
+Use `dense-vector-reconstructor-f32` for a complete measurement. Set `input_count` to the number of matrix columns. Matching input and calibration schemas select N × 2 I4Q (all X then all Y), N × 2 Shack–Hartmann (successive X/Y pairs), 4 × N pupil pixels (one pupil at a time) or selected SCC residuals in controller calibration order. Other vectors follow matrix column order. Connect the measurement to `ordered-input` and read `output`. For progressive input, connect the WFS block’s `measurements` to `ordered-input` with the same full measurement and calibration schemas. Graph preparation binds columns, count and block rate and can fuse a private pair. Use `incremental-dense-reconstructor-f32` directly for external indexed packets. Pseudo-open-loop reconstruction additionally needs the applied mirror shape for the exposure.
 
 - [dense-vector-reconstructor-f32](#dense-vector-reconstructor-f32)
 - [incremental-dense-reconstructor-f32](#incremental-dense-reconstructor-f32)
-- [pwfs-pupil-reconstructor-f32](#pwfs-pupil-reconstructor-f32)
-- [shwfs-reconstructor-f32](#shwfs-reconstructor-f32)
 - [pseudo-open-loop-reconstruction-f32](#pseudo-open-loop-reconstruction-f32)
 
 ### SCC sensing and control
@@ -1132,24 +1130,6 @@ Use a linear combination for multiple scaled inputs and an offset for an additiv
 | `reconstructor` | parameter input | Float32 | — | no |
 | `corrector-to-error` | parameter input | Float32 | — | no |
 
-## pwfs-pupil-reconstructor-f32
-
-[`PyramidPupilReconstructorF32`](../src/algorithms/wavefront_sensor/pyramid_pupil_reconstruction.jl) · `PyramidPupilReconstructorF32Configuration` · Runtime properties — no
-
-| Field | Default | Update |
-|---|---|---|
-| `reconstructed_count` | **required** | rebuild |
-| `selected_pixel_count` | **required** | rebuild |
-| `initial_reconstructor` | **required** | construction |
-| `reconstructed_schema` | **required** | rebuild |
-| `coefficient_storage` | `"fp32"` | rebuild |
-
-| Port | Role | Element | Metadata | Conditional |
-|---|---|---|---|---|
-| `reconstruction-pixels` | input | Float32 | — | no |
-| `reconstructed` | output | Float32 | reconstruction-pixels | no |
-| `reconstructor` | parameter input | Float32 | — | no |
-
 ## pwfs-readout-reconstructor-f32
 
 [`PyramidReadoutReconstructorF32`](../src/algorithms/wavefront_sensor/pyramid_readout_reconstruction.jl) · `PyramidReadoutReconstructorF32Configuration` · Runtime properties — no
@@ -1681,24 +1661,6 @@ Use a linear combination for multiple scaled inputs and an offset for an additiv
 |---|---|---|---|---|
 | `readout-block` | input | Float32 | — | no |
 | `reconstructed` | output | Float32 | readout-block | yes |
-
-## shwfs-reconstructor-f32
-
-[`ShackHartmannReconstructorF32`](../src/algorithms/wavefront_sensor/shack_hartmann_reconstruction.jl) · `ShackHartmannReconstructorF32Configuration` · Runtime properties — no
-
-| Field | Default | Update |
-|---|---|---|
-| `reconstructed_count` | **required** | rebuild |
-| `subaperture_count` | **required** | rebuild |
-| `initial_reconstructor` | **required** | construction |
-| `reconstructed_schema` | **required** | rebuild |
-| `coefficient_storage` | `"fp32"` | rebuild |
-
-| Port | Role | Element | Metadata | Conditional |
-|---|---|---|---|---|
-| `slopes` | input | Float32 | — | no |
-| `reconstructed` | output | Float32 | slopes | no |
-| `reconstructor` | parameter input | Float32 | — | no |
 
 ## shwfs-row-reconstructor-f32
 

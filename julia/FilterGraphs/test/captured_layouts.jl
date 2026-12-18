@@ -14,12 +14,13 @@ node(D, adapter) = FG.CapturedNode{D,typeof(adapter)}(adapter)
 # kernel tests exercise the numerical operations on the resulting layouts.
 struct PupilPass end
 FGA.preserves_inputs(::PupilPass) = true
+FGA._is_pupil_projection(::PupilPass) = true
 const _PupilMajorPixels = PermutedDimsArray
 _prepare_ordered_pupil_output(::PupilPass, ::PupilPass) = (:ordered, :consume_ordered)
 
 @testset "pupil-major storage requires one private reconstruction edge" begin
     image = node(FGA.PyramidPupilImageF32, PupilPass())
-    reconstruct = node(FGA.PyramidPupilReconstructorF32, PupilPass())
+    reconstruct = node(FGA.DenseVectorReconstructorF32, PupilPass())
     nodes = (image, reconstruct)
     pixels = FG.NodeOutput{1,1}()
     routes = ((), (pixels,))
@@ -29,6 +30,8 @@ _prepare_ordered_pupil_output(::PupilPass, ::PupilPass) = (:ordered, :consume_or
         roots; extension=@__MODULE__)
     @test layout((pixels,)) === outputs
     @test isempty(roots)
+    ordinary = (image, node(FGA.DenseVectorReconstructorF32, nothing))
+    @test isnothing(_pupil_reconstructor_consumer(ordinary, routes, pixels))
     staged = layout(())
     values = Float32[1 2 3; 4 5 6; 7 8 9; 10 11 12]
     copyto!(staged[1][1], values)

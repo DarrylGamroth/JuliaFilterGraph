@@ -54,6 +54,21 @@ readiness, through `publisher(command, metadata)`. Ordinary
 `process!(outputs, controller, inputs, metadata)` still completes feedback before
 returning or accepting another frame. Generic Graph processing is unchanged.
 
+For a progressive projection, connect a Shack–Hartmann or pyramid measurement
+block's `measurements` to `ordered-input` on `dense-vector-reconstructor-f32`.
+Keep the full measurement column count and the corresponding measurement
+and calibration schemas. Read `output`. The examples in
+[shack-hartmann](../../examples/shack-hartmann/readout.conf) and
+[pyramid](../../examples/pyramid/readout.conf) name this export `reconstructed`.
+
+`prepare_graph` binds the producer's columns, count and rate. `FilterGraphs.Auto`
+may combine adjacent private nodes for fixed FP32 coefficients. Taps, fan-out,
+weights and replaceable parameters keep separate nodes. For pyramid sensing,
+fusion also requires at most 2²⁰ columns and a sum of absolute coefficients
+≤ 7/8 in each row. This protects the gain update if projection could overflow.
+`FilterGraphs.Materialized` keeps the counted measurement block explicit.
+Use `incremental-dense-reconstructor-f32` directly for external indexed inputs.
+
 For a Graph fed by detector row or region blocks, choose the CPU execution
 layout at the Graph level. The Algorithm `config` objects continue to describe
 scientific preparation; `execution.cpu` belongs to deployment:

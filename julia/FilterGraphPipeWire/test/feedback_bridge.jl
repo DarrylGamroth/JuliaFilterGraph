@@ -378,15 +378,17 @@ function prepared_pupil_feedback_graph(; stateful_prefix=false)
           config = { image_size = [1 4] pupil_size = [1 1]
                      pupil_origins = [[0 0] [0 1] [0 2] [0 3]]
                      pupil_mask = null parallel_sum = true minimum_mean_pupil_intensity = 1.0 } }
-        { type = ndarray name = reconstruct label = pwfs-pupil-reconstructor-f32
-          config = { reconstructed_count = 1 selected_pixel_count = 1
+        { type = ndarray name = reconstruct label = dense-vector-reconstructor-f32
+          config = { output_count = 1 input_count = 4
+                     input_schema = pipewireao/pyramid-reconstruction-pixels-f32/1
+                     reconstructor_schema = pipewireao/pwfs-reconstructor-f32/1
                      initial_reconstructor = [1.0 0.0 0.0 0.0]
-                     reconstructed_schema = $CONTROLLER_RESIDUAL_ERROR_V1 } }
+                     output_schema = $CONTROLLER_RESIDUAL_ERROR_V1 } }
         """
     links = """
         { output = "calibrate:calibrated" input = "pupil:image" }
-        { output = "pupil:reconstruction-pixels" input = "reconstruct:reconstruction-pixels" }
-        { output = "reconstruct:reconstructed" input = "correction:residual-error" }
+        { output = "pupil:reconstruction-pixels" input = "reconstruct:ordered-input" }
+        { output = "reconstruct:output" input = "correction:residual-error" }
         """
     history_input = stateful_prefix ? "\"history:input\"" : ""
     graph_text = replace(CALLBACK_FEEDBACK_GRAPH,

@@ -290,12 +290,14 @@ end
     slopes = zeros(Float32, length(origins), 2)
     process!(slopes, zeros(Float32, length(origins)), falses(length(origins)), sensing, image)
     reconstructor = prepare_algorithm(
-        ShackHartmannReconstructorF32,
-        ShackHartmannReconstructorF32Configuration(
-            reconstructed_count=3,
-            subaperture_count=length(origins),
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            output_count=3,
+            input_count=2 * length(origins),
+            input_schema=SHACK_HARTMANN_SLOPES_V1,
+            reconstructor_schema=SHWFS_RECONSTRUCTOR_V1,
             initial_reconstructor=vec(permutedims(matrix)),
-            reconstructed_schema=CONTROLLER_RESIDUAL_ERROR_V1,
+            output_schema=CONTROLLER_RESIDUAL_ERROR_V1,
         ),
     )
     expected = zeros(Float32, 3)

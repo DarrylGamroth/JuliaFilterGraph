@@ -53,13 +53,13 @@ generated_header_lines = 2
 [[snapshot]]
 source = "examples/pyramid/readout.conf"
 path = "examples/pyramid/readout.conf"
-sha256 = "9a11dd6a43069de9089d4518c9534aac40c2176b1190b891eb942e3490ee0255"
+sha256 = "5007e55edc3c4ce51f52dda964983ce4d266b2884b78514308795764e99a68f3"
 generated_header_lines = 2
 
 [[snapshot]]
 source = "examples/shack-hartmann/readout.conf"
 path = "examples/shack-hartmann/readout.conf"
-sha256 = "1af5b3ecfb6b2708b97acf03fb24c3fb70a9d87db70e6ca82ce444428d40e737"
+sha256 = "00335b4b10a9e6e94c7547c51b9f513c3bc5e93458378a130a69f139f37618f1"
 generated_header_lines = 2
 
 [[snapshot]]

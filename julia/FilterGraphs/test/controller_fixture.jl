@@ -1,7 +1,7 @@
 module ControllerFixture
 using FilterGraphAlgorithms, FilterGraphs, LinearAlgebra
 
-function graph(n, pole, aw; slew=false, flat=0f0, offset=0f0)
+function graph(n, pole, aw; slew=false, flat=0f0, offset=0f0, projection=nothing)
     nodes = (
         (name=:controller, label="closed-loop-correction-f32",
             config=(state_length=n, hidden_mode_count=1),
@@ -30,6 +30,11 @@ function graph(n, pole, aw; slew=false, flat=0f0, offset=0f0)
         full="pv:full-to-active", pv="pv:pdm-to-vdm", vc="vc:vdm-to-controller")
     outputs = (correction="controller:correction", state="controller:controller-state",
         demanded="command:demanded", feedback="vc:controller-constraint-feedback")
+    if projection !== nothing
+        nodes = ((name=:project, label="dense-vector-reconstructor-f32", config=projection), nodes...)
+        links = ((output="project:output", input=inputs.error), links...)
+        inputs = merge(inputs, (error="project:ordered-input",))
+    end
     prepared = prepare_graph((;nodes, links, inputs, outputs); algorithms=algorithms())
     identity = Matrix{Float32}(I,n,n)
     replace_parameters!(prepared, :hidden=>zeros(Float32,1,n), :expansion=>zeros(Float32,n,1),

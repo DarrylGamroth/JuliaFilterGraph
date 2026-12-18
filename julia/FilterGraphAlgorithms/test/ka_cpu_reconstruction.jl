@@ -130,22 +130,23 @@ end
     end
 
     @testset "reconstruction input refinement retains output rejection" begin
-        for (declaration, configuration) in (
-            (DenseVectorReconstructorF32, DenseVectorReconstructorF32Configuration(
+        for (capture, configuration) in (
+            (_prepare_i4q_capture, DenseVectorReconstructorF32Configuration(
                 input_schema=PYRAMID_I4Q_SIGNAL_V1, reconstructor_schema=PYRAMID_I4Q_RECONSTRUCTOR_V1,
                 output_count=1, input_count=2,
                 initial_reconstructor=fill(floatmax(Float32), 2),
                 output_schema="org.example.reconstructed/1",
             )),
-            (ShackHartmannReconstructorF32, ShackHartmannReconstructorF32Configuration(
-                reconstructed_count=1, subaperture_count=1,
+            (_prepare_shack_hartmann_capture, DenseVectorReconstructorF32Configuration(
+                output_count=1, input_count=2,
+                input_schema=SHACK_HARTMANN_SLOPES_V1,
+                reconstructor_schema=SHWFS_RECONSTRUCTOR_V1,
                 initial_reconstructor=fill(floatmax(Float32), 2),
-                reconstructed_schema="org.example.reconstructed/1",
+                output_schema="org.example.reconstructed/1",
             )),
         )
-            prepared = prepare_algorithm(declaration, configuration)
+            prepared = prepare_algorithm(DenseVectorReconstructorF32, configuration)
             input, output, status = fill(0.125f0, 1, 2), Float32[71], zeros(Int32, 1)
-            capture = declaration === DenseVectorReconstructorF32 ? _prepare_i4q_capture : _prepare_capture
             ordinary = capture(CompleteTransition(), TEST_DEVICE, prepared,
                 (output,), (input,), status, Int32(2))
             @test FilterGraphAlgorithms.validation_bindings(ordinary) ===

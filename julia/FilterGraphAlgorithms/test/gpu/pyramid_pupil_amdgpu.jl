@@ -28,7 +28,7 @@ function pupil_graph(columns; public_pixels=true, coefficient=nothing)
         fill!(coefficients, 0f0)
         coefficients[1] = coefficient
     end
-    outputs = (reconstructed="reconstruct:reconstructed", mean="measure:mean-pupil-intensity")
+    outputs = (reconstructed="reconstruct:output", mean="measure:mean-pupil-intensity")
     if public_pixels
         outputs = (; outputs..., pixels="measure:reconstruction-pixels")
     end
@@ -38,14 +38,16 @@ function pupil_graph(columns; public_pixels=true, coefficient=nothing)
                 image_size=(2, 2columns), pupil_size=(1, columns),
                 pupil_origins=[[0, 0], [1, 0], [0, columns], [1, columns]],
                 pupil_mask=mask)),
-            (name=:reconstruct, label="pwfs-pupil-reconstructor-f32", config=(
-                reconstructed_count=1, selected_pixel_count=selected,
+            (name=:reconstruct, label="dense-vector-reconstructor-f32", config=(
+                output_count=1, input_count=4 * selected,
+                input_schema=PYRAMID_RECONSTRUCTION_PIXELS_V1,
+                reconstructor_schema=PWFS_RECONSTRUCTOR_V1,
                 initial_reconstructor=coefficients,
-                reconstructed_schema="org.example.ao.pupil-reconstruction/1")),
+                output_schema="org.example.ao.pupil-reconstruction/1")),
         ),
-        links=((output="measure:reconstruction-pixels", input="reconstruct:reconstruction-pixels"),),
+        links=((output="measure:reconstruction-pixels", input="reconstruct:ordered-input"),),
         inputs=(image="measure:image",), outputs,
-    ); algorithms=(PyramidPupilImageF32, PyramidPupilReconstructorF32))
+    ); algorithms=(PyramidPupilImageF32, DenseVectorReconstructorF32))
 end
 
 host_outputs(graph) = map(format -> zeros(Float32, format.shape), graph.output_formats)

@@ -125,7 +125,7 @@ end
 _finalize_reconstruction(device, matrix, captured) = captured
 
 function _prepare_capture(
-    ::CompleteTransition,
+    protocol::CompleteTransition,
     device,
     prepared::PreparedAlgorithm{DenseVectorReconstructorF32,
         <:DenseReconstructorPlan},
@@ -135,6 +135,18 @@ function _prepare_capture(
     node_index::Int32,
     workgroups=nothing,
 )
+    # The prepared measurement coordinates select the same reduction on every replay.
+    order = prepared.plan.coordinates
+    if order === :axis_major
+        return _prepare_i4q_capture(protocol, device, prepared, outputs, inputs,
+            frame_status, node_index, workgroups)
+    elseif order === :interleaved
+        return _prepare_shack_hartmann_capture(protocol, device, prepared, outputs, inputs,
+            frame_status, node_index, workgroups)
+    elseif order === :pupil_major
+        return _prepare_pupil_capture(protocol, device, prepared, outputs, inputs,
+            frame_status, node_index, workgroups)
+    end
     backend = _check_capture_ports(device, prepared, outputs, inputs, frame_status)
     output = only(outputs)
     input = only(inputs)

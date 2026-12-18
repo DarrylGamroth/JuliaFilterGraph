@@ -208,7 +208,6 @@ import FilterGraphAlgorithms:
                               PyramidPixelImageNonFiniteNormalizationGain,
                               PyramidPixelImageNonFiniteOutput,
                               PyramidPixelImageInsufficientFlux,
-                              PyramidPupilReconstructorF32,
                               DenseReconstructorPlan,
                               DenseReconstructorWorkspace,
                               DenseReconstructionNonFiniteInput,

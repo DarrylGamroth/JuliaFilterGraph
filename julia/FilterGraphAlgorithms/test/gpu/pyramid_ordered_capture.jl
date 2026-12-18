@@ -170,7 +170,9 @@ function calibrated_ordered_graph(columns, coefficient; public_pixels=false, fil
     shape = (2, 2columns)
     matrix = zeros(Float32, 4columns)
     matrix[1] = coefficient
-    outputs = ["reconstruct:reconstructed", "measure:mean-pupil-intensity"]
+    outputs = Union{String,Pair{Symbol,String}}[
+        :reconstructed => "reconstruct:output", "measure:mean-pupil-intensity",
+    ]
     public_pixels && push!(outputs, "measure:reconstruction-pixels")
     description = (
         nodes=[
@@ -182,13 +184,15 @@ function calibrated_ordered_graph(columns, coefficient; public_pixels=false, fil
                     pupil_origins=[[0, 0], [1, 0], [0, columns], [1, columns]],
                     pupil_mask=nothing, ordered_sum=!parallel_sum, parallel_sum,
                     minimum_mean_pupil_intensity)),
-            (name="reconstruct", label="pwfs-pupil-reconstructor-f32",
-                config=(reconstructed_count=1, selected_pixel_count=columns,
+            (name="reconstruct", label="dense-vector-reconstructor-f32",
+                config=(output_count=1, input_count=4 * columns,
+                    input_schema=PYRAMID_RECONSTRUCTION_PIXELS_V1,
+                    reconstructor_schema=PWFS_RECONSTRUCTOR_V1,
                     initial_reconstructor=matrix,
-                    reconstructed_schema="org.example.ao.pupil-reconstruction/1")),
+                    output_schema="org.example.ao.pupil-reconstruction/1")),
         ],
         links=["calibrate:calibrated" => "measure:image",
-               "measure:reconstruction-pixels" => "reconstruct:reconstruction-pixels"],
+               "measure:reconstruction-pixels" => "reconstruct:ordered-input"],
         inputs=["calibrate:raw"],
         outputs,
     )
@@ -200,11 +204,11 @@ function calibrated_ordered_graph(columns, coefficient; public_pixels=false, fil
             config=(extent=1, section_count=1, per_mode=false,
                 initial_coefficients=Float32[1, 0.25, 0, 0, 0],
                 input_schema=schema, output_schema=schema)))
-        push!(description.links, "reconstruct:reconstructed" => "filter:input")
+        push!(description.links, "reconstruct:output" => "filter:input")
         push!(outputs, "filter:output")
     end
     return prepare_graph(description; algorithms=(PixelCalibrationU16F32,
-        PyramidPupilImageF32, PyramidPupilReconstructorF32, BiquadCascadeF32))
+        PyramidPupilImageF32, DenseVectorReconstructorF32, BiquadCascadeF32))
 end
 
 function has_dependency_fork(graph)

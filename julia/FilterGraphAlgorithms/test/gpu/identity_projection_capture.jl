@@ -57,9 +57,11 @@ replay_bytes(executable) = @allocated CUDA.launch(executable)
         @test CUDAX._prepare_projection(Val(:ka), CUDA.device(),
             ones(Float32, 1, 2), output, input, lanes) isa CUDAX.KAProjection
     end
-    sh = prepare_algorithm(ShackHartmannReconstructorF32,
-        ShackHartmannReconstructorF32Configuration(reconstructed_count=1, subaperture_count=1,
-            initial_reconstructor=nothing, reconstructed_schema=CONTROLLER_RESIDUAL_ERROR_V1))
+    sh = prepare_algorithm(DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(output_count=1, input_count=2,
+            input_schema=SHACK_HARTMANN_SLOPES_V1,
+            reconstructor_schema=SHWFS_RECONSTRUCTOR_V1,
+            initial_reconstructor=nothing, output_schema=CONTROLLER_RESIDUAL_ERROR_V1))
     pyramid = prepare_algorithm(DenseVectorReconstructorF32,
         DenseVectorReconstructorF32Configuration(
             input_schema=PYRAMID_I4Q_SIGNAL_V1, reconstructor_schema=PYRAMID_I4Q_RECONSTRUCTOR_V1,

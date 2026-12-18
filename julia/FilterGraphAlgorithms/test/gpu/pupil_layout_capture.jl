@@ -124,20 +124,22 @@ end
 function pupil_graph(; public_pixels=false, feedback_input=false, fanout=false, coefficient=0.25f0)
     text = replace(Fixtures.CAPTURED_PYRAMID_PUPIL_GRAPH_TEXT, "3.0e38" => string(coefficient))
     if public_pixels
-        text = replace(text, "\"reconstruct:reconstructed\" ]" =>
-            "\"reconstruct:reconstructed\" \"measure:reconstruction-pixels\" \"measure:mean-pupil-intensity\" ]")
+        text = replace(text, "{ name = reconstructed endpoint = \"reconstruct:output\" } ]" =>
+            "{ name = reconstructed endpoint = \"reconstruct:output\" } \"measure:reconstruction-pixels\" \"measure:mean-pupil-intensity\" ]")
     end
     if feedback_input
         text = replace(text, "    ]\n    links = [" => """
                 {
                     type = ndarray
                     name = delay
-                    label = pwfs-pupil-reconstructor-f32
+                    label = dense-vector-reconstructor-f32
                     config = {
-                        reconstructed_count = 1
-                        selected_pixel_count = 2
+                        output_count = 1
+                        input_count = 8
+                        input_schema = pipewireao/pyramid-reconstruction-pixels-f32/1
+                        reconstructor_schema = pipewireao/pwfs-reconstructor-f32/1
                         initial_reconstructor = null
-                        reconstructed_schema = org.example.ao.pupil-reconstruction/1
+                        output_schema = org.example.ao.pupil-reconstruction/1
                     }
                 }
             ]
@@ -145,7 +147,7 @@ function pupil_graph(; public_pixels=false, feedback_input=false, fanout=false, 
             """,
             "inputs = [ \"measure:image\" ]" => """
                 inputs = [ "measure:image"
-                    { name = previous_pixels endpoint = "delay:reconstruction-pixels" } ]
+                    { name = previous_pixels endpoint = "delay:ordered-input" } ]
                 """)
     end
     if fanout
@@ -154,16 +156,16 @@ function pupil_graph(; public_pixels=false, feedback_input=false, fanout=false, 
         secondary["name"] = "secondary"
         push!(graph["nodes"], secondary)
         push!(graph["links"], Dict("output" => "measure:reconstruction-pixels",
-            "input" => "secondary:reconstruction-pixels"))
+            "input" => "secondary:ordered-input"))
         push!(graph["outputs"], Dict("name" => "secondary-result",
-            "endpoint" => "secondary:reconstructed"))
+            "endpoint" => "secondary:output"))
         return FilterGraphs._prepare_graph(FilterGraphs._graph_spec(graph);
-            algorithms=(PyramidPupilImageF32, PyramidPupilReconstructorF32))
+            algorithms=(PyramidPupilImageF32, DenseVectorReconstructorF32))
     end
     return mktemp() do path, io
         write(io, text)
         flush(io)
-        prepare_graph(path; algorithms=(PyramidPupilImageF32, PyramidPupilReconstructorF32))
+        prepare_graph(path; algorithms=(PyramidPupilImageF32, DenseVectorReconstructorF32))
     end
 end
 

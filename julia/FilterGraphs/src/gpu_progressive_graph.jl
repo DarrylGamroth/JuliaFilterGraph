@@ -271,7 +271,7 @@ function prepare_gpu_progressive_graph(
     lanes::Integer = 128,
 )
     lanes in (32, 64, 128, 256) || throw(ArgumentError("lanes must be 32, 64, 128, or 256"))
-    graph = prepare_graph(path; algorithms)
+    graph = _prepare_frame_graph(_load_graph(path), algorithms; fuse_blocks=false)
     count(
         node ->
             node isa PreparedNode{FilterGraphAlgorithms.IncrementalDenseReconstructorF32},
