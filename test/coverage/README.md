@@ -39,7 +39,10 @@ For each available backend set `GPU_ENV` to the absolute path of its
 Run the matching command from the repository root. The AMDGPU suite needs
 AMDGPU.jl and runs the native release tests, diagnostic snapshots and
 the device algorithm suite. The CUDA suite needs CUDA.jl and cuTile for
-the tuning checks.
+the tuning checks. Include Agent.jl in the CUDA environment to exercise the
+optional worker wait strategies. Both backends run diagnostic snapshots.
+CUDA also checks the optimized pupil mean against the portable GPU kernel,
+along with stateful controller, projection and validation replays.
 
 ```sh
 bash test/coverage/gpu.sh amdgpu

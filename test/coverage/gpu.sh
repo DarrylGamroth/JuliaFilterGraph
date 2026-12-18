@@ -38,14 +38,21 @@ run_gpu_test() {
 }
 
 run_gpu_test test/native_gpu_release.jl "$backend"
+run_gpu_test test/diagnostic_capture.jl "$backend"
 if [[ $backend == amdgpu ]]; then
-    run_gpu_test test/diagnostic_capture.jl amdgpu
     run_gpu_test julia/FilterGraphAlgorithms/test/gpu/runtests.jl
 else
     for name in control_and_readout pyramid_pupil selected_pixels captured_worker controller_graph; do
         run_gpu_test "test/cuda/$name.jl"
     done
-    for name in pdm_command_capture sparse_feedback_capture weighted_scc_capture compact_dense_vector_cuda feedback_tuning_cuda; do
+    algorithms=(
+        pdm_command_capture pdm_offsets_capture sparse_feedback_capture weighted_scc_capture
+        compact_dense_vector_cuda feedback_tuning_cuda modal_lqg_cuda frame_delay_capture
+        leaky_integrator_capture readout_measurement_capture validation_capture
+        validation_reuse_capture identity_projection_capture identity_forwarding_capture
+        bounded_validation_capture pupil_projection_capture closed_loop_correction_capture
+    )
+    for name in "${algorithms[@]}"; do
         run_gpu_test "julia/FilterGraphAlgorithms/test/gpu/$name.jl"
     done
 fi
