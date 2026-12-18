@@ -1,7 +1,7 @@
 name = "FilterGraphs"
 uuid = "8053475d-7091-4a8a-adbc-8ed688b6da8d"
 authors = ["Darryl Gamroth <dgamroth@rubus.ca>"]
-version = "0.11.9"
+version = "0.12.0"
 
 [deps]
 FilterGraphAlgorithms = "8914fa96-dfe6-4d3c-aced-40e6da1f6420"
@@ -23,7 +23,7 @@ FilterGraphsCUDAExt = ["CUDA", "KernelAbstractions"]
 Agent = "0.4.1"
 AMDGPU = "2"
 CUDA = "6"
-FilterGraphAlgorithms = "0.13.14"
+FilterGraphAlgorithms = "0.14"
 ThreadPinning = "1"
 UUIDs = "1"
 KernelAbstractions = "0.10"
