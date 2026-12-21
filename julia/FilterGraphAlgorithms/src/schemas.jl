@@ -763,6 +763,56 @@ bins are zero.
 """
 const WELCH_PSD_F64_V1 = "pipewireao/welch-psd-f64/1"
 
+"""
+Flat groups of four satellite orders, each ordered +90 degrees from its predecessor. Ten
+values per order: status (0 valid, 1 nonfinite, 2 saturated, 3 weak, 4 outside search, 5
+unresolved, 6 undersized, 7 unavailable), one-based column and row, signed
+background-subtracted aperture sum and background error in input units, major and minor RMS
+widths in pixels, fringe status (0 valid, 1 nonfinite, 2 saturated, 5 unresolved, 7 invalid
+order, 8 unpaired), real and imaginary parts of the dimensionless normalized signed carrier.
+Unavailable measurements are NaN.
+"""
+const SATELLITE_ORDERS_V1 = "pipewireao/satellite-orders-f64/1"
+
+"""
+Satellite exposure disposition. 0 retained fringed, 1 unpaired unfringed, 2 paired
+unfringed, 3 mixed or corrupt. Each publication describes the latest exposure.
+"""
+const SATELLITE_EVENT_V1 = "pipewireao/satellite-event-u8/1"
+
+"""
+Nine values per set of four satellite orders. Status (0 valid, 1 invalid orders, 2
+inconsistent), one-based center column and row, pixels per lambda/D, angle from column
+toward row in degrees, RMS residual in pixels, mean order flux and inferred stellar flux in
+input units, mas per pixel. Unavailable measurements are NaN.
+"""
+const SATELLITE_GRID_V1 = "pipewireao/satellite-grid-f64/1"
+
+"""
+Empirical SCC reference from the first satellite grid. Status (0 unavailable, 1 nominal, 2
+anomaly, 3 ambiguous), gain, phase in radians, relative residual, contraction bound, field
+excursion, field and residual upper-tail probabilities. Unavailable measurements are NaN.
+"""
+const SATELLITE_REFERENCE_V1 = "pipewireao/satellite-reference-f64/1"
+
+"""
+Seven values per calibrated aperture in prediction order. Status (0 valid, 1 nonfinite, 2
+saturated, 3 weak, 4 outside search, 5 unresolved, 6 undersized), one-based detector column
+and row, background-subtracted flux and background uncertainty in input units, major and
+minor RMS widths in pixels. Failed apertures have NaN measurements.
+"""
+const APERTURE_PHOTOMETRY_V1 = "pipewireao/aperture-photometry-f64/1"
+
+"""
+Orientation-preserving similarity fit of calibrated reference positions in lambda/D to
+measured detector coordinates. Nine values give status (0 valid, 1 invalid measurements, 2
+excessive residual), one-based detector column and row of the reference origin, pixels per
+lambda/D, angle in degrees from column toward row, radial RMS residual in pixels, mean
+aperture flux and estimated stellar flux in input units, and mas per pixel. Unavailable
+measurements are NaN.
+"""
+const FOCAL_PLANE_REGISTRATION_V1 = "pipewireao/focal-plane-registration-f64/1"
+
 const _SCHEMA_ELEMENT_TYPES = Dict{String,DataType}(
     BIQUAD_COEFFICIENTS_V1 => Float32,
     MODAL_LQG_COEFFICIENTS_V1 => Float32,
@@ -940,6 +990,12 @@ const _SCHEMA_ELEMENT_TYPES = Dict{String,DataType}(
     CONTROLLER_TO_TIP_TILT_V1 => Float32,
     TIP_TILT_TO_ACTUATORS_V1 => Float32,
     WELCH_PSD_F64_V1 => Float64,
+    SATELLITE_ORDERS_V1 => Float64,
+    SATELLITE_EVENT_V1 => UInt8,
+    SATELLITE_GRID_V1 => Float64,
+    SATELLITE_REFERENCE_V1 => Float64,
+    APERTURE_PHOTOMETRY_V1 => Float64,
+    FOCAL_PLANE_REGISTRATION_V1 => Float64,
 )
 
 """
