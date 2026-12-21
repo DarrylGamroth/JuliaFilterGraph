@@ -41,6 +41,9 @@ include("declarations/catalog.jl")
 include("capture.jl")
 include("splitmix64.jl")
 include("algorithms/scc/chopped_image_difference.jl")
+include("algorithms/image/aperture_photometry.jl")
+include("algorithms/image/focal_plane_registration.jl")
+include("algorithms/scc/satellite_spots.jl")
 include("algorithms/scc/pixel_residual.jl")
 include("algorithms/scc/spatial_carrier_demodulation.jl")
 include("algorithms/scc/weighted_regularized_reconstruction.jl")
@@ -167,6 +170,13 @@ algorithms() = (
     SccPushPullResponseF32,
     ChoppedImageDifferenceF32,
     ChoppedDetectorDifferenceF32,
+    AperturePhotometryF32,
+    AperturePhotometryU16,
+    FocalPlaneRegistrationF64,
+    SatelliteOrdersF32,
+    SatelliteOrdersU16,
+    SatelliteGridF64,
+    SatelliteReferenceF64,
     SccPixelResidualF32,
     SccSpatialCarrierDemodulationF32,
     SccWeightedRegularizedReconstructorF32,
@@ -349,6 +359,14 @@ export ChoppedImageDifferenceF32
 export ChoppedImageDifferenceF32Configuration
 export ChoppedDetectorDifferenceF32
 export ChoppedDetectorDifferenceF32Configuration
+export AperturePhotometryF32, AperturePhotometryF32Configuration
+export AperturePhotometryU16, AperturePhotometryU16Configuration
+export FocalPlaneRegistrationF64, FocalPlaneRegistrationF64Configuration
+export AperturePhotometryPlan, measure_apertures!
+export SatelliteOrdersF32, SatelliteOrdersF32Configuration
+export SatelliteOrdersU16, SatelliteOrdersU16Configuration
+export SatelliteGridF64, SatelliteGridF64Configuration
+export SatelliteReferenceF64, SatelliteReferenceF64Configuration
 export ChoppedImageDifferenceFailure
 export ChoppedImageDifferencePlan
 export ChoppedImageDifferenceWorkspace

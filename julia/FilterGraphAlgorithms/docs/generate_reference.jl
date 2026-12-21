@@ -34,7 +34,14 @@ function sources()
         for file in files
             endswith(file, ".jl") || continue
             path = joinpath(dir, file)
-            for m in eachmatch(r"^@algorithm (\w+) begin"m, read(path, String))
+            source = read(path, String)
+            # The detector declarations generate both pixel types from one definition.
+            for m in eachmatch(r"declaration = Symbol\(:(\w+), suffix\)", source)
+                for suffix in ("F32", "U16")
+                    paths[m[1] * suffix] = relpath(path, @__DIR__)
+                end
+            end
+            for m in eachmatch(r"^@algorithm (\w+) begin"m, source)
                 paths[m[1]] = relpath(path, @__DIR__)
             end
         end
