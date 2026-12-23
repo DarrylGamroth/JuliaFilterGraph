@@ -182,3 +182,33 @@ floor for any reduction mode. A finite mean at or below the floor returns
 `PyramidPixelImageInsufficientFlux` before forming the next normalization
 gain. Published outputs and the previous accepted gain are retained through
 the rejection. The default `nothing` disables this rejection.
+
+## Correcting a mirror increment
+
+Feed the raw, unscaled correction y to `neighbour-regularization-f32`
+along with u, the realized command active during the sensor exposure.
+Both use the same actuator order and units. Form t = u + y, compute
+dᵢ = tᵢ − Σⱼ wᵢⱼ tⱼ and return yᵢ − (dᵢ − clamp(dᵢ, −bᵢ, bᵢ)).
+Use one positive gather width per site. Concatenate zero-based indices
+in actuator order. Exclude self and pack the normalized, nonnegative row
+weights followed by all nonnegative bounds b as a single calibration.
+A deviation exactly on either bound passes unchanged. All rows use
+the unchanged target, so updates never feed subsequent rows.
+
+Pass this guarded vector v and the same exposure's ordered sensor vector
+x to `differential-piston-f32`. Pack column-major E (modes × measurements),
+L (modes × actuators) and U (actuators × modes) together. E x is a
+differential measurement in the units of L v. Ensure L U ≈ I in calibration.
+The result v + U(E x − L v) replaces only the measured components when
+that condition holds. Apply gain, integration and physical limits downstream.
+Both nodes propagate metadata from `increment`. The caller must align
+the second input. Neither stage needs a previous sample.
+
+The reference accumulates each row in order with fused multiply-add.
+CUDA uses 32 groups of 256 lanes per mode, with a fixed tree for each
+projection before subtraction. The lift accumulates in mode order starting
+from v. Both stages reject nonfinite inputs and nonfinite results.
+Discard all candidate ports on frame failure. Changing either calibration
+requires preparing a matching device capture. Fitting and selection of
+the feature map, trusted neighbours, thresholds and physical basis
+belong to AdaptiveOpticsCalibration and the instrument.

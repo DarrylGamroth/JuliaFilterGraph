@@ -108,5 +108,7 @@ include("gpu/algorithms/image/crop_normalization.jl")
 include("gpu/algorithms/wavefront_sensor/ml_llowfs.jl")
 include("FilterGraphAlgorithmsCUDAExt/algorithms/wavefront_sensor/ml_llowfs.jl")
 include("FilterGraphAlgorithmsCUDAExt/paired_state.jl")
+include("FilterGraphAlgorithmsCUDAExt/algorithms/wavefront_sensor/compact_reconstruction.jl")
+include("FilterGraphAlgorithmsCUDAExt/algorithms/wavefront_sensor/piston_correction.jl")
 
 end
