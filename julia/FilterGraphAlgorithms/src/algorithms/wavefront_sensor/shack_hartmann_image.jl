@@ -254,26 +254,40 @@ function _replace_shack_hartmann_coordinates(
     )
 end
 
+# The declared (subaperture, axis) matrix becomes pair-interleaved X/Y.
+function _pack_shack_references!(dest, plan, source)
+    size(source, 2) == 2 || throw(DimensionMismatch("expected X/Y pairs"))
+    for i in axes(source, 1)
+        dest[2i - 1] = source[i, 1]
+        dest[2i] = source[i, 2]
+    end
+    return dest
+end
+
+_shack_references(plan::ShackHartmannImagePlan) = plan.reference_slopes
+_shack_references(plan) = _shack_references(plan.sensing)
+
+function _shack_reference_storage(replace)
+    return (storage=_shack_references, pack! = _pack_shack_references!, prepare=replace)
+end
+
+function _replace_shack_hartmann_reference_slopes(
+    plan::ShackHartmannImagePlan, references::Vector{Float32},
+)
+    return ShackHartmannImagePlan(
+        plan.regions, plan.x_coordinates, plan.y_coordinates, references,
+        plan.pixel_thresholds, plan.flux_thresholds, plan.active,
+    )
+end
+
 function _replace_shack_hartmann_reference_slopes(
     plan::ShackHartmannImagePlan,
     values,
 )
     subaperture_count = length(plan.regions.origins)
     references = Vector{Float32}(undef, 2 * subaperture_count)
-    for subaperture in 1:subaperture_count
-        reference = 2 * subaperture - 1
-        references[reference] = values[subaperture, 1]
-        references[reference + 1] = values[subaperture, 2]
-    end
-    return ShackHartmannImagePlan(
-        plan.regions,
-        plan.x_coordinates,
-        plan.y_coordinates,
-        references,
-        plan.pixel_thresholds,
-        plan.flux_thresholds,
-        plan.active,
-    )
+    _pack_shack_references!(references, plan, values)
+    return _replace_shack_hartmann_reference_slopes(plan, references)
 end
 
 function _replace_shack_hartmann_thresholds(
@@ -558,6 +572,7 @@ units), summed subaperture flux (input-pixel units), and validity per lenslet.
             (configuration.subaperture_count, 2),
             SHACK_HARTMANN_REFERENCE_SLOPES_V1;
             name="reference-slopes",
+            reuse=_shack_reference_storage(_replace_shack_hartmann_reference_slopes),
             replace=(plan, values) ->
                 _replace_shack_hartmann_reference_slopes(plan, values),
         ),

@@ -216,6 +216,13 @@ function _replace_pyramid_image_support(
     )
 end
 
+function _reuse_pyramid_reference(plan::PyramidImagePlan, reference)
+    return PyramidImagePlan(
+        plan.image_size, plan.pupil_size, plan.origins, plan.support, plan.selected_offsets,
+        reference, plan.optical_gain, plan.normalization, plan.incidence_flux,
+    )
+end
+
 function _replace_pyramid_image_reference(
     plan::PyramidImagePlan{T},
     values::AbstractMatrix{T},
@@ -500,6 +507,7 @@ must describe the same differential signal.
             ),
             PYRAMID_REFERENCE_SIGNAL_V1;
             name="reference-signal",
+            reuse=(storage=plan -> plan.reference_signal, prepare=_reuse_pyramid_reference),
             replace=(plan, values) ->
                 _replace_pyramid_image_reference(plan, values),
         ),

@@ -246,6 +246,20 @@ function _replace_curvature_paired_signal_support(plan, values::AbstractMatrix{B
     )
 end
 
+function _reuse_curvature_reference(plan::CurvaturePairedImagePlan, reference)
+    return CurvaturePairedImagePlan(
+        plan.image_size, plan.signal_size, plan.branch_size, plan.branch_origins,
+        plan.support, reference, plan.branch_scales, plan.calibration_signature, Val(:owned),
+    )
+end
+
+function _reuse_curvature_reference(plan::CurvaturePairedChannelPlan, reference)
+    return CurvaturePairedChannelPlan(
+        plan.input_size, plan.signal_size, plan.branch_rows, plan.channel_offsets,
+        plan.support, reference, plan.branch_scales, plan.calibration_signature, Val(:owned),
+    )
+end
+
 function _replace_curvature_paired_signal_reference(plan::P, values::AbstractMatrix{T}) where {
     T<:AbstractFloat,P<:Union{CurvaturePairedImagePlan{T},CurvaturePairedChannelPlan{T}},
 }
@@ -480,7 +494,9 @@ origins reverses the differential convention.
         input(:frame_calibration_signature, schema_element_type(CURVATURE_PAIRED_FRAME_CALIBRATION_SIGNATURE_V1), (1,), CURVATURE_PAIRED_FRAME_CALIBRATION_SIGNATURE_V1; name="frame-calibration-signature"),
         output(:signal, schema_element_type(CURVATURE_PAIRED_SIGNAL_V1), (Base.checked_mul(configuration.signal_size...),), CURVATURE_PAIRED_SIGNAL_V1; metadata_from=:image),
         parameter(:curvature_support, schema_element_type(CURVATURE_PAIRED_SUPPORT_V1), configuration.signal_size, CURVATURE_PAIRED_SUPPORT_V1; name="curvature-support", replace=(plan, values) -> _replace_curvature_paired_signal_support(plan, values)),
-        parameter(:reference_signal, schema_element_type(CURVATURE_PAIRED_REFERENCE_SIGNAL_V1), configuration.signal_size, CURVATURE_PAIRED_REFERENCE_SIGNAL_V1; name="reference-signal", replace=(plan, values) -> _replace_curvature_paired_signal_reference(plan, values)),
+        parameter(:reference_signal, schema_element_type(CURVATURE_PAIRED_REFERENCE_SIGNAL_V1), configuration.signal_size, CURVATURE_PAIRED_REFERENCE_SIGNAL_V1; name="reference-signal",
+            replace=_replace_curvature_paired_signal_reference,
+            reuse=(storage=plan -> plan.reference_signal, prepare=_reuse_curvature_reference)),
         parameter(:branch_scales, schema_element_type(CURVATURE_PAIRED_BRANCH_SCALES_V1), (2,), CURVATURE_PAIRED_BRANCH_SCALES_V1; name="branch-scales", replace=(plan, values) -> _replace_curvature_paired_signal_scales(plan, values)),
         parameter(:calibration_signature, schema_element_type(CURVATURE_PAIRED_CALIBRATION_SIGNATURE_V1), (1,), CURVATURE_PAIRED_CALIBRATION_SIGNATURE_V1; name="calibration-signature", replace=(plan, values) -> _replace_curvature_paired_signal_signature(plan, values)),
     )
@@ -533,7 +549,9 @@ channel offsets aligned with the support.
         input(:frame_calibration_signature, schema_element_type(CURVATURE_PAIRED_FRAME_CALIBRATION_SIGNATURE_V1), (1,), CURVATURE_PAIRED_FRAME_CALIBRATION_SIGNATURE_V1; name="frame-calibration-signature"),
         output(:signal, schema_element_type(CURVATURE_PAIRED_SIGNAL_V1), (Base.checked_mul(configuration.signal_size...),), CURVATURE_PAIRED_SIGNAL_V1; metadata_from=:channels),
         parameter(:curvature_support, schema_element_type(CURVATURE_PAIRED_SUPPORT_V1), configuration.signal_size, CURVATURE_PAIRED_SUPPORT_V1; name="curvature-support", replace=(plan, values) -> _replace_curvature_paired_signal_support(plan, values)),
-        parameter(:reference_signal, schema_element_type(CURVATURE_PAIRED_REFERENCE_SIGNAL_V1), configuration.signal_size, CURVATURE_PAIRED_REFERENCE_SIGNAL_V1; name="reference-signal", replace=(plan, values) -> _replace_curvature_paired_signal_reference(plan, values)),
+        parameter(:reference_signal, schema_element_type(CURVATURE_PAIRED_REFERENCE_SIGNAL_V1), configuration.signal_size, CURVATURE_PAIRED_REFERENCE_SIGNAL_V1; name="reference-signal",
+            replace=_replace_curvature_paired_signal_reference,
+            reuse=(storage=plan -> plan.reference_signal, prepare=_reuse_curvature_reference)),
         parameter(:branch_scales, schema_element_type(CURVATURE_PAIRED_BRANCH_SCALES_V1), (2,), CURVATURE_PAIRED_BRANCH_SCALES_V1; name="branch-scales", replace=(plan, values) -> _replace_curvature_paired_signal_scales(plan, values)),
         parameter(:calibration_signature, schema_element_type(CURVATURE_PAIRED_CALIBRATION_SIGNATURE_V1), (1,), CURVATURE_PAIRED_CALIBRATION_SIGNATURE_V1; name="calibration-signature", replace=(plan, values) -> _replace_curvature_paired_signal_signature(plan, values)),
     )

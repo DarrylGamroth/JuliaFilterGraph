@@ -651,7 +651,7 @@ function _synchronized_acquisition_callback(join, input_records, match::FilterGr
         Vector{FilterGraphAlgorithms.AdmittedSampleMetadata}(undef, ports), Vector{Int}(undef, ports))
 end
 
-include("reconstructor_storage.jl")
+include("parameter_storage.jl")
 
 # The token has identity but holds no Plans. At most one snapshot is retained
 # by the owner. Its successor is the exact snapshot published on adoption.
@@ -690,7 +690,7 @@ mutable struct PreparedGraphOwner{G,J,MS,IB,PB,OB,WI,WO,DM,PT,RT,ST,FB,CM,IG,RF,
     parameter_trace::Union{Nothing,GraphParameterTrace}
     parameter_transaction::PT
     retained_parameters::Union{Nothing,RetainedParameters{ST}}
-    reconstructors::Dict{Symbol,ReconstructorStorage}
+    parameter_storage::Dict{Symbol,ParameterStorage}
     parameter_state::Threads.Atomic{UInt8}
     property_transaction::RT
     recovery_transaction::RT
@@ -877,7 +877,7 @@ function PreparedGraphOwner(
             GraphParameterTrace(length(graph.nodes)),
         parameter_transaction,
         nothing,
-        Dict{Symbol,ReconstructorStorage}(),
+        Dict{Symbol,ParameterStorage}(),
         Threads.Atomic{UInt8}(_PARAMETER_SLOT_AVAILABLE),
         property_transaction,
         property_transaction,
@@ -1037,10 +1037,12 @@ function _precompile_parameter_preparation!(owner::PreparedGraphOwner)
         route = getproperty(owner.graph.parameter_routes, name)
         array_type = _parameter_array_type(binding)
         _precompile_parameter_route!(owner, route, array_type)
-        if haskey(owner.reconstructors, name)
-            _precompile_parameter_route!(owner, route, InactiveReconstructor{array_type})
-            precompile(_copy_reconstructor!, (Matrix{Float32}, array_type))
-            precompile(_reconstructor_transaction,
+        if haskey(owner.parameter_storage, name)
+            destination = typeof(owner.parameter_storage[name].first)
+            candidate = FilterGraphAlgorithms._InactiveParameter{ndims(array_type),array_type,destination}
+            _precompile_parameter_route!(owner, route, candidate)
+            precompile(FilterGraphAlgorithms._copy_parameter!, (destination, array_type))
+            precompile(_storage_transaction,
                 (typeof(owner), typeof(@atomic :acquire owner.control_snapshot),
                     Tuple{Pair{Symbol,array_type}}))
         end
@@ -1458,8 +1460,8 @@ end
         end
         transaction = if updates isa ParameterCheckpoint
             _rollback_transaction(owner, updates, snapshot)
-        elseif !isempty(owner.reconstructors) && !supersede
-            candidate = _reconstructor_transaction(owner, snapshot, updates)
+        elseif !isempty(owner.parameter_storage) && !supersede
+            candidate = _storage_transaction(owner, snapshot, updates)
             if candidate === nothing
                 owner.parameter_state[] = _PARAMETER_SLOT_AVAILABLE
                 owner.control_state[] = _CONTROL_SLOT_AVAILABLE
@@ -3158,7 +3160,7 @@ function _pipewire_graph_node(
         nothing : GraphParameterCallback(owner)
     if parameter_callback !== nothing && recovery === nothing &&
             progressive === nothing && staged_rdma === nothing && device_rdma === nothing
-        _reserve_reconstructors!(owner)
+        _reserve_parameters!(owner)
     end
     return _pipewire_owned_graph_node(
         owner;

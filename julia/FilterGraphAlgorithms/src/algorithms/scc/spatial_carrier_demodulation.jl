@@ -153,6 +153,16 @@ function SccSpatialCarrierDemodulationPlan(
     )
 end
 
+function _reuse_scc_difference(plan, reference)
+    # The normal replacement renormalizes the FIR. Keep that rounding boundary.
+    fir = _scc_spatial_carrier_fir(eltype(reference), length(plan.fir), plan.fir)
+    return SccSpatialCarrierDemodulationPlan(
+        plan.image_size, reference, plan.static_validity, plan.roi, plan.carrier_phase,
+        plan.carrier_conjugate, fir, plan.selected_indices, plan.minimum_support,
+        plan.minimum_valid_fraction, plan.minimum_valid_count,
+    )
+end
+
 function _replace_scc_spatial_carrier_plan(
     plan::SccSpatialCarrierDemodulationPlan{T};
     reference_difference=plan.reference_difference,
@@ -505,6 +515,7 @@ unusable location has zero weight in both halves.
             (configuration.image_size[1] * configuration.image_size[2],),
             SCC_REFERENCE_IMAGE_V1;
             name="reference-difference",
+            reuse=(storage=plan -> plan.reference_difference, prepare=_reuse_scc_difference),
             replace=(plan, values) -> _replace_scc_spatial_carrier_plan(
                 plan;
                 reference_difference=values,

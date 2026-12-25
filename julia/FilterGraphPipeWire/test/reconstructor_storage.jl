@@ -24,7 +24,7 @@ end
         node = PipeWireNode(storage_graph(; storage); parameter_ports=live,
             defer_first_input=deferred, connect=false)
         try
-            @test isempty(node.owner.reconstructors)
+            @test isempty(node.owner.parameter_storage)
         finally
             close(node)
         end
@@ -37,7 +37,7 @@ end
     adopt!() = api._adopt_pending_parameters!(owner)
     update!(m) = replace_parameters!(node, :matrix => m)
     try
-        spare = owner.reconstructors[:matrix].first
+        spare = owner.parameter_storage[:matrix].first
         @test size(spare) == size(initial)
         @test !Base.mightalias(spare, initial)
         @test_throws DimensionMismatch update!(zeros(Float32, 5, 3))
@@ -56,7 +56,7 @@ end
         @test adopt!()
         @test active() === spare && spare == a
         @test_throws InvalidStateException update!(b)
-        @test isnothing(owner.reconstructors[:matrix].second)
+        @test isnothing(owner.parameter_storage[:matrix].second)
         @test api.rollback_parameters!(node, saved) === node
         @test adopt!()
         @test active() === initial
@@ -111,7 +111,7 @@ end
             @test plan.matrix == m
             @test (plan.execution !== nothing) == (m === partial)
         end
-        @test only(graph.nodes).prepared.plan.matrix === node.owner.reconstructors[:matrix].first
+        @test only(graph.nodes).prepared.plan.matrix === node.owner.parameter_storage[:matrix].first
     finally
         close(node)
     end

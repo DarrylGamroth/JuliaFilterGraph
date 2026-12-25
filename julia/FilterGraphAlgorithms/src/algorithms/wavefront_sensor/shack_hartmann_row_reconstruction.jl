@@ -475,6 +475,9 @@ reconstruction is published. Its metadata comes from the row block that complete
             (configuration.subaperture_count, 2),
             SHACK_HARTMANN_REFERENCE_SLOPES_V1;
             name="reference-slopes",
+            reuse=_shack_reference_storage(
+                _replace_shack_hartmann_row_reference_slopes,
+            ),
             replace=(plan, values) ->
                 _replace_shack_hartmann_row_reference_slopes(plan, values),
         ),

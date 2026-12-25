@@ -29,29 +29,32 @@ Preparation accepts owned initial Parameter arrays or a callback receiving
 parameter formats. Row-block execution and GPU capture are explicit keyword
 selections. Validation and parameter adoption precede capture and publication.
 
-## Reusing live reconstructor storage
+## Reusing live parameter storage
 
-An ordinary complete-frame CPU node automatically reserves an inactive
-matrix for each live `dense-vector-reconstructor-f32` parameter with plain
-FP32 vector storage. The graph route identifies the parameter even when
-its external port is renamed. A fixed graph with `parameter_ports=false`
-reserves nothing. Structured, half-precision and special-coordinate plans,
-joins, deferred input, recovery, progressive execution and RDMA use their
-existing preparation paths. No instrument name or byte threshold is involved.
+A CPU graph with live parameter ports checks the
+[algorithm declaration](../FilterGraphAlgorithms/README.md#declaring-reusable-coefficients)
+for each external route. This works with renamed ports. Reuse is automatic
+for eligible FP32 reconstructor matrices, detector flats and backgrounds,
+SCC references, Shack–Hartmann reference slopes and pupil reference
+signals. A fixed graph with `parameter_ports=false` reserves nothing.
+Joins, deferred input, recovery, progressive execution owners, RDMA and
+device execution retain their existing preparation paths.
 
-The serial parameter worker validates the format and fills the inactive
-matrix during the PipeWire loan. It checks finiteness and rebuilds the
-execution plan, including any packed rows. The callback returns the loan
-after preparation. The process loop adopts the plan at a graph boundary.
-Only graph-owned coefficient storage is reused. The initial matrix supplied
-by the caller is never overwritten.
+The serial worker validates the format, fills the inactive array, checks
+finiteness and prepares the new plan during the PipeWire loan. The worker
+returns the loan after preparation. The frame loop adopts the entire
+transaction at a graph boundary. Failure can dirty an inactive array.
+The next attempt refills it completely. Flat and background have separate
+lifetimes. A row-major pixel plan keeps the canonical and transposed copies
+of each plane together through preparation, adoption and rollback.
 
-Returning to the startup plan needs one reusable matrix. Continuing
-forward from the first replacement provisions a second private matrix
-on demand. Budget up to two private matrices per eligible port in addition
-to any retained startup storage and derived data. A retired private matrix
-can be overwritten by a later preparation. Keep a checkpoint for rollback,
-and never retain private plan internals as an independent calibration.
+Budget one spare per eligible port at preparation. The first forward
+update from private storage provisions a second spare on demand. Future
+updates alternate between those two arrays. Returning repeatedly to the
+startup plan requires only the first spare. The caller's startup storage
+remains untouched. Account separately for it, packed rows and other
+derived data. Retired private arrays may be overwritten on later updates.
+Keep a checkpoint when the previous calibration must remain available.
 
 ## Retaining a parameter update for rollback
 
@@ -64,7 +67,7 @@ original plans for the affected nodes. Confirm the new active sequences
 after the next graph boundary. Workspaces and feedback history continue
 from the current frame.
 
-While a checkpoint protects the previous matrix, a further update of that
+While a checkpoint protects the previous array, a further update of that
 port reports busy. The native worker can retry. Restore the checkpoint or
 call `retain_parameters!` again to make the current plan the new rollback
 target before publishing another update.

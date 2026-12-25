@@ -343,10 +343,15 @@ end
         @test snapshot().active_parameter_sequences == (UInt64(2),)
         @test_throws InvalidStateException api.rollback_parameters!(node, checkpoint)
         stale = api.retain_parameters!(node)
-        for value in (2.0f0, 3.0f0)
-            replace_parameters!(node, :flat => fill(value, 3, 5))
-            @test api._adopt_pending_parameters!(node.owner)
-        end
+        replace_parameters!(node, :flat => fill(2.0f0, 3, 5))
+        @test api._adopt_pending_parameters!(node.owner)
+        @test_throws InvalidStateException replace_parameters!(node, :flat => fill(3.0f0, 3, 5))
+        # A different parameter can still advance the snapshot and retire the token.
+        replace_parameters!(node, :background => fill(1.0f0, 3, 5))
+        @test api._adopt_pending_parameters!(node.owner)
+        @test_throws InvalidStateException api.rollback_parameters!(node, stale)
+        replace_parameters!(node, :flat => fill(3.0f0, 3, 5))
+        @test api._adopt_pending_parameters!(node.owner)
         @test_throws InvalidStateException api.rollback_parameters!(node, stale)
         @test only(snapshot().plans).canonical.flat == fill(3.0f0, 3, 5)
     finally

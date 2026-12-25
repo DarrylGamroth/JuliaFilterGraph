@@ -22,6 +22,12 @@ struct PixelCalibrationPlan
             throw(ArgumentError("background calibration must be finite"))
         return new(Matrix(flat), Matrix(background))
     end
+
+    # Both the original plane and the new, separately owned plane are validated.
+    PixelCalibrationPlan(plan::PixelCalibrationPlan, ::Val{:flat}, flat::Matrix{Float32}) =
+        new(flat, plan.background)
+    PixelCalibrationPlan(plan::PixelCalibrationPlan, ::Val{:background}, bg::Matrix{Float32}) =
+        new(plan.flat, bg)
 end
 
 # An internal image for centroid windows. Preserve the calibrated Float32
@@ -93,9 +99,21 @@ function _row_major_calibration_plane(
     return plane
 end
 
+_pixel_storage(plan::PixelCalibrationPlan, name) = getfield(plan, name)
+
+const _reuse_pixel_flat = (
+    storage=plan -> _pixel_storage(plan, :flat),
+    prepare=(plan, owned) -> PixelCalibrationPlan(plan, Val(:flat), owned),
+)
+
 function _replace_pixel_flat(plan::PixelCalibrationPlan, values)
     return PixelCalibrationPlan(values, plan.background)
 end
+
+const _reuse_pixel_background = (
+    storage=plan -> _pixel_storage(plan, :background),
+    prepare=(plan, owned) -> PixelCalibrationPlan(plan, Val(:background), owned),
+)
 
 function _replace_pixel_background(plan::PixelCalibrationPlan, values)
     return PixelCalibrationPlan(plan.flat, values)
@@ -158,14 +176,14 @@ The flat coefficient converts raw-count differences to calibrated-pixel units.
             schema_element_type(FLAT_CALIBRATION_V1),
             configuration.image_size,
             FLAT_CALIBRATION_V1;
-            replace=(plan, values) -> _replace_pixel_flat(plan, values),
+            replace=_replace_pixel_flat, reuse=_reuse_pixel_flat,
         ),
         parameter(
             :background,
             schema_element_type(BACKGROUND_CALIBRATION_V1),
             configuration.image_size,
             BACKGROUND_CALIBRATION_V1;
-            replace=(plan, values) -> _replace_pixel_background(plan, values),
+            replace=_replace_pixel_background, reuse=_reuse_pixel_background,
         ),
     )
 
@@ -274,14 +292,14 @@ calibrated pixels only for a valid block within the configured image.
             schema_element_type(FLAT_CALIBRATION_V1),
             configuration.image_size,
             FLAT_CALIBRATION_V1;
-            replace=(plan, values) -> _replace_pixel_flat(plan, values),
+            replace=_replace_pixel_flat, reuse=_reuse_pixel_flat,
         ),
         parameter(
             :background,
             schema_element_type(BACKGROUND_CALIBRATION_V1),
             configuration.image_size,
             BACKGROUND_CALIBRATION_V1;
-            replace=(plan, values) -> _replace_pixel_background(plan, values),
+            replace=_replace_pixel_background, reuse=_reuse_pixel_background,
         ),
     )
 

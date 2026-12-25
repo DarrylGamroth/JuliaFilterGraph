@@ -104,6 +104,7 @@ function _parse_port(expression)
     metadata_source = nothing
     sample_binding = nothing
     replacement = nothing
+    reuse = nothing
     rate = nothing
     publication_declared = false
     conditional = false
@@ -127,6 +128,11 @@ function _parse_port(expression)
                 replacement === nothing ||
                     throw(ArgumentError("replace is declared more than once"))
                 replacement = keyword.args[2]
+            elseif keyword.args[1] === :reuse
+                kind === :parameter ||
+                    throw(ArgumentError("only parameter ports can declare reuse"))
+                isnothing(reuse) || throw(ArgumentError("reuse is declared more than once"))
+                reuse = keyword.args[2]
             elseif keyword.args[1] === :rate
                 rate === nothing || throw(ArgumentError("rate is declared more than once"))
                 rate = keyword.args[2]
@@ -142,7 +148,7 @@ function _parse_port(expression)
             else
                 throw(
                     ArgumentError(
-                        "port options are name, metadata_from, sample, replace, publication, and rate",
+                        "port options are name, metadata_from, sample, replace, reuse, publication, and rate",
                     ),
                 )
             end
@@ -171,6 +177,7 @@ function _parse_port(expression)
         metadata_source=metadata_source,
         sample_binding=sample_binding,
         replacement=replacement,
+        reuse=reuse,
         rate=rate,
         conditional=conditional,
     )

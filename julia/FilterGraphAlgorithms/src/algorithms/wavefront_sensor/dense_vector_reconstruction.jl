@@ -204,6 +204,18 @@ function _prepare_vector_reconstructor(plan::DenseReconstructorPlan{Float32,Matr
         row_major=_prefer_row_major_vector_rows(plan.matrix, active))
 end
 
+_vector_storage(plan) = nothing
+function _vector_storage(plan::_BindableVectorPlan)
+    plan.coordinates === :vector && !plan.inspect_structure &&
+        plan.matrix isa Matrix{Float32} || return nothing
+    return plan.matrix
+end
+
+function _reuse_vector_plan(plan::_BindableVectorPlan, matrix)
+    dense = _prepared_dense_reconstructor_plan(matrix)
+    return _bindable_vector_plan(_prepare_vector_reconstructor(dense), plan.inspect_structure)
+end
+
 function _replace_vector_reconstructor(plan::_BindableVectorPlan, values)
     replacement = plan.inspect_structure ? _structured_vector_plan(values) : DenseReconstructorPlan(values)
     return _bindable_vector_plan(_prepare_vector_reconstructor(replacement), plan.inspect_structure)
@@ -363,6 +375,7 @@ so either failure withholds the previously published external output.
             (configuration.output_count, configuration.input_count),
             configuration.reconstructor_schema;
             replace=_replace_vector_reconstructor,
+            reuse=(storage=_vector_storage, prepare=_reuse_vector_plan),
         ),
     )
 

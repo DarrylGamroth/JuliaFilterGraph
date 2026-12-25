@@ -196,6 +196,13 @@ function _replace_bi_o_edge_image_support(
     )
 end
 
+function _reuse_bi_o_edge_reference(plan::BiOEdgeImagePlan, reference)
+    return BiOEdgeImagePlan(
+        plan.image_size, plan.pupil_size, plan.origins, plan.support, plan.selected_offsets,
+        reference, plan.optical_gain, plan.normalization, plan.incidence_flux, plan.calibration_signature,
+    )
+end
+
 function _replace_bi_o_edge_image_reference(
     plan::BiOEdgeImagePlan{T},
     values::AbstractMatrix{T},
@@ -465,6 +472,7 @@ normalization for calibration and measurement.
             ),
             BI_O_EDGE_REFERENCE_SIGNAL_V1;
             name="reference-signal",
+            reuse=(storage=plan -> plan.reference_signal, prepare=_reuse_bi_o_edge_reference),
             replace=(plan, values) -> _replace_bi_o_edge_image_reference(plan, values),
         ),
         parameter(

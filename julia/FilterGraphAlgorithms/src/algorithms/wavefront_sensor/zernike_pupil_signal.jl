@@ -124,6 +124,13 @@ function _replace_zernike_pupil_signal_support(
     )
 end
 
+function _reuse_zernike_reference(plan::ZernikePupilSignalPlan, reference)
+    return ZernikePupilSignalPlan(
+        plan.image_size, plan.support, plan.selected_offsets, reference, plan.normalization,
+        plan.incidence_flux, plan.calibration_signature,
+    )
+end
+
 function _replace_zernike_pupil_signal_reference(
     plan::ZernikePupilSignalPlan{T},
     values::AbstractMatrix{T},
@@ -323,6 +330,7 @@ consistent with the calibration when selecting that normalization.
             configuration.image_size,
             ZERNIKE_PUPIL_SIGNAL_REFERENCE_PUPIL_IMAGE_V1;
             name="reference-pupil-image",
+            reuse=(storage=plan -> plan.reference_pupil_image, prepare=_reuse_zernike_reference),
             replace=(plan, values) -> _replace_zernike_pupil_signal_reference(plan, values),
         ),
         parameter(
