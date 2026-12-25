@@ -649,6 +649,16 @@ function _synchronized_acquisition_callback(join, input_records, match::FilterGr
         Vector{FilterGraphAlgorithms.AdmittedSampleMetadata}(undef, ports), Vector{Int}(undef, ports))
 end
 
+# The token has identity but holds no Plans. At most one snapshot is retained
+# by the owner. Its successor is the exact snapshot published on adoption.
+mutable struct ParameterCheckpoint end
+
+struct RetainedParameters{S}
+    token::ParameterCheckpoint
+    saved::S
+    successor::Union{Nothing,S}
+end
+
 mutable struct PreparedGraphOwner{G,J,MS,IB,PB,OB,WI,WO,DM,PT,RT,ST,FB,CM,IG,RF,FO,PI,PO,LO,SC,D}
     graph::G
     join::J
@@ -675,6 +685,7 @@ mutable struct PreparedGraphOwner{G,J,MS,IB,PB,OB,WI,WO,DM,PT,RT,ST,FB,CM,IG,RF,
     frame_observer::FO
     parameter_trace::Union{Nothing,GraphParameterTrace}
     parameter_transaction::PT
+    retained_parameters::Union{Nothing,RetainedParameters{ST}}
     parameter_state::Threads.Atomic{UInt8}
     property_transaction::RT
     recovery_transaction::RT
@@ -860,6 +871,7 @@ function PreparedGraphOwner(
         isempty(get(ENV, "JULIA_FGPW_PARAMETER_TRACE_DIR", "")) ? nothing :
             GraphParameterTrace(length(graph.nodes)),
         parameter_transaction,
+        nothing,
         Threads.Atomic{UInt8}(_PARAMETER_SLOT_AVAILABLE),
         property_transaction,
         property_transaction,
@@ -1390,7 +1402,7 @@ end
 @noinline Base.@nospecializeinfer function _stage_parameter_updates!(
     owner::PreparedGraphOwner,
     trace::Union{Nothing,GraphParameterTrace},
-    @nospecialize(updates::Tuple{Vararg{Pair}}),
+    @nospecialize(updates::Union{Tuple{Vararg{Pair}},ParameterCheckpoint}),
     supersede::Bool,
 )
     owner.join isa FilterGraphs.PreparedComposition && FilterGraphs._require_composition_updates(owner.join)
@@ -1426,11 +1438,16 @@ end
             (!superseding || _physical_offset_transaction(owner.graph, prior_transaction, offset_index)) ||
                 throw(ArgumentError("pending transaction is not the same physical offset without calibration changes"))
         end
-        if snapshot.recovery.closure_inhibited && !_recovery_offset_clear(owner.graph, updates)
+        if snapshot.recovery.closure_inhibited &&
+                (updates isa ParameterCheckpoint || !_recovery_offset_clear(owner.graph, updates))
             throw(InvalidStateException(
                 "parameter mutation is inhibited during recovery except clearing one physical offset", :inhibited))
         end
-        transaction = @noinline FilterGraphs._prepare_parameter_transaction(owner.graph, updates...)
+        transaction = if updates isa ParameterCheckpoint
+            _rollback_transaction(owner, updates, snapshot)
+        else
+            @noinline FilterGraphs._prepare_parameter_transaction(owner.graph, updates...)
+        end
         if supersede && !_physical_offset_transaction(owner.graph, transaction, offset_index)
             throw(ArgumentError("physical offset supersession must retain calibration and sign"))
         end
@@ -1439,6 +1456,16 @@ end
         end
         _trace_parameter_phase!(trace, owner, UInt8(4)) # stage_prepare_end
         requested_snapshot, pending_snapshot = _parameter_snapshots(owner, transaction)
+        retained = owner.retained_parameters
+        if retained !== nothing
+            # Bind the checkpoint to exactly one new adoption. A rollback,
+            # supersession or intervening control update retires it.
+            owner.retained_parameters = if retained.saved === prior_snapshot && !superseding
+                RetainedParameters(retained.token, retained.saved, pending_snapshot)
+            else
+                nothing
+            end
+        end
     catch
         if superseding
             owner.parameter_transaction = prior_transaction
@@ -3836,6 +3863,64 @@ function PipeWireNode(
         property_getter,
     )
 end
+
+"""
+    retain_parameters!(node::PipeWireNode)
+
+Retain one immutable Plan snapshot for the next parameter transaction on a
+complete-frame CPU node. Return a node-local, single-use checkpoint. A new
+checkpoint replaces the old one. Active workspaces and feedback history
+are never copied. Call from the serialized control owner while idle.
+"""
+function retain_parameters!(node::PipeWireNode{<:NdArrayFilter,<:PreparedGraphOwner})
+    isopen(node) || throw(InvalidStateException("the PipeWire Node is closed", :closed))
+    owner = node.owner
+    Threads.atomic_cas!(owner.control_state, _CONTROL_SLOT_AVAILABLE,
+        _CONTROL_SLOT_PARAMETER_PREPARING) == _CONTROL_SLOT_AVAILABLE ||
+        throw(InvalidStateException("a control transaction is pending", :busy))
+    try
+        snapshot = @atomic :acquire owner.control_snapshot
+        owner.join === nothing && !owner.defer_first_input &&
+            all(isnothing, owner.parameter_transaction.derived) &&
+            snapshot.recovery == GraphRecoveryStatus() ||
+            throw(ArgumentError("retention requires an ordinary complete-frame CPU Graph"))
+        token = ParameterCheckpoint()
+        owner.retained_parameters = RetainedParameters(token, snapshot, nothing)
+        return token
+    finally
+        owner.control_state[] = _CONTROL_SLOT_AVAILABLE
+    end
+end
+
+function _rollback_transaction(owner, token::ParameterCheckpoint, snapshot)
+    retained = owner.retained_parameters
+    retained !== nothing && retained.token === token && retained.successor === snapshot ||
+        throw(InvalidStateException("checkpoint does not match the active transaction", :stale))
+    # Only the last transaction's affected nodes are adopted. No parameter
+    # replacement, coefficient conversion or workspace reset runs here.
+    return FilterGraphs._parameter_transaction(
+        owner.graph, retained.saved.plans, owner.parameter_transaction.touched,
+    )
+end
+
+"""
+    rollback_parameters!(node::PipeWireNode, checkpoint)
+
+Stage the retained Plans for adoption at the next Graph boundary, advancing
+the affected parameter sequences again. Read back active sequences to confirm
+adoption. Reject a busy owner, another owner's token, a consumed token or a
+change to the control snapshot after the saved transaction. A failed request
+does not consume the checkpoint.
+"""
+function rollback_parameters!(
+    node::PipeWireNode{<:NdArrayFilter,<:PreparedGraphOwner}, checkpoint::ParameterCheckpoint,
+)
+    isopen(node) || throw(InvalidStateException("the PipeWire Node is closed", :closed))
+    _stage_parameter_updates!(node.owner, nothing, checkpoint, false) ||
+        throw(InvalidStateException("a control transaction is pending", :busy))
+    return node
+end
+public retain_parameters!, rollback_parameters!
 
 """
     replace_parameters!(node::PipeWireNode, updates::Pair...; supersede=false)

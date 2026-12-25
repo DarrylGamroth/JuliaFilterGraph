@@ -29,6 +29,23 @@ Preparation accepts owned initial Parameter arrays or a callback receiving
 parameter formats. Row-block execution and GPU capture are explicit keyword
 selections. Validation and parameter adoption precede capture and publication.
 
+## Retaining a parameter update for rollback
+
+On an ordinary complete-frame CPU node, call
+`checkpoint = FilterGraphPipeWire.retain_parameters!(node)` before the next
+parameter transaction. Serialize control writers. Keep memory for the old
+and new plans until the decision. After the new plan is active,
+`FilterGraphPipeWire.rollback_parameters!(node, checkpoint)` stages the
+original plans for the affected nodes. Confirm the new active sequences
+after the next graph boundary. Workspaces and feedback history continue
+from the current frame.
+
+The owner keeps one checkpoint. Its token is local to that owner and
+single-use. A second checkpoint replaces it. A later control snapshot
+invalidates rollback, including an intervening property change. A failed
+preparation leaves the checkpoint available. This API does not add a
+remote control command or retain a PipeWire buffer.
+
 ## Scheduled exposures
 
 Call `service_scheduled_inputs!` on the host that serializes registrations,

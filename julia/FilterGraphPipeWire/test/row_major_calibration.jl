@@ -307,3 +307,51 @@ end
     detached = prepare_row_major_calibration(source)
     @test_throws ArgumentError prepare_row_major_calibration(detached)
 end
+
+@testset "Retained Plans use one owner slot and new parameter sequences" begin
+    api = FilterGraphPipeWire
+    function calibration_node()
+        graph = row_major_calibration_graph(; image_size=(3, 5), consumer=:none)
+        return PipeWireNode(prepare_row_major_calibration(graph);
+            boundary_layout=RowMajorLayout(), connect=false)
+    end
+    node = calibration_node()
+    other = calibration_node()
+    snapshot() = @atomic :acquire node.owner.control_snapshot
+    try
+        original = only(snapshot().plans)
+        retired = api.retain_parameters!(node)
+        checkpoint = api.retain_parameters!(node)
+        @test_throws InvalidStateException api.rollback_parameters!(node, checkpoint)
+        @test_throws ArgumentError replace_parameters!(node, :flat => fill(Inf32, 3, 5))
+        @test replace_parameters!(node, :flat => fill(4.0f0, 3, 5)) === node
+        @test_throws InvalidStateException api.retain_parameters!(node)
+        @test_throws InvalidStateException api.rollback_parameters!(node, checkpoint)
+        @test api._adopt_pending_parameters!(node.owner)
+        replacement = only(snapshot().plans)
+        @test replacement !== original
+        @test_throws InvalidStateException api.rollback_parameters!(node, retired)
+        @test_throws InvalidStateException api.rollback_parameters!(other, checkpoint)
+        @test_throws InvalidStateException api.rollback_parameters!(node, api.retain_parameters!(other))
+        @test api.rollback_parameters!(node, checkpoint) === node
+        @test only(snapshot().plans) === replacement
+        @test snapshot().requested_parameter_sequences == (UInt64(2),)
+        @test snapshot().active_parameter_sequences == (UInt64(1),)
+        @test api._adopt_pending_parameters!(node.owner)
+        @test only(snapshot().plans) === original
+        @test only(snapshot().plans).canonical.flat === original.canonical.flat
+        @test snapshot().active_parameter_sequences == (UInt64(2),)
+        @test_throws InvalidStateException api.rollback_parameters!(node, checkpoint)
+        stale = api.retain_parameters!(node)
+        for value in (2.0f0, 3.0f0)
+            replace_parameters!(node, :flat => fill(value, 3, 5))
+            @test api._adopt_pending_parameters!(node.owner)
+        end
+        @test_throws InvalidStateException api.rollback_parameters!(node, stale)
+        @test only(snapshot().plans).canonical.flat == fill(3.0f0, 3, 5)
+    finally
+        close(other)
+        close(node)
+    end
+    @test_throws InvalidStateException api.retain_parameters!(node)
+end
