@@ -442,6 +442,7 @@ end
 mutable struct GraphParameterTrace
     phase::Vector{UInt8}
     time_ns::Vector{UInt64}
+    allocated::Vector{Int64}
     input_port::Vector{Int}
     control_state::Vector{UInt8}
     parameter_state::Vector{UInt8}
@@ -455,7 +456,7 @@ end
 function GraphParameterTrace(nodes::Int; capacity::Int=64)
     capacity > 0 || throw(ArgumentError("Parameter trace capacity must be positive"))
     return GraphParameterTrace(
-        zeros(UInt8, capacity), zeros(UInt64, capacity), zeros(Int, capacity),
+        zeros(UInt8, capacity), zeros(UInt64, capacity), zeros(Int64, capacity), zeros(Int, capacity),
         zeros(UInt8, capacity), zeros(UInt8, capacity),
         zeros(UInt64, capacity, nodes), zeros(UInt64, capacity, nodes),
         0, UInt64(0), 0,
@@ -473,6 +474,7 @@ end
     snapshot = @atomic :acquire owner.control_snapshot
     trace.phase[index] = phase
     trace.time_ns[index] = time_ns()
+    trace.allocated[index] = Base.gc_total_bytes(Base.gc_num())
     trace.input_port[index] = trace.current_port
     trace.control_state[index] = owner.control_state[]
     trace.parameter_state[index] = owner.parameter_state[]
@@ -649,6 +651,8 @@ function _synchronized_acquisition_callback(join, input_records, match::FilterGr
         Vector{FilterGraphAlgorithms.AdmittedSampleMetadata}(undef, ports), Vector{Int}(undef, ports))
 end
 
+include("reconstructor_storage.jl")
+
 # The token has identity but holds no Plans. At most one snapshot is retained
 # by the owner. Its successor is the exact snapshot published on adoption.
 mutable struct ParameterCheckpoint end
@@ -686,6 +690,7 @@ mutable struct PreparedGraphOwner{G,J,MS,IB,PB,OB,WI,WO,DM,PT,RT,ST,FB,CM,IG,RF,
     parameter_trace::Union{Nothing,GraphParameterTrace}
     parameter_transaction::PT
     retained_parameters::Union{Nothing,RetainedParameters{ST}}
+    reconstructors::Dict{Symbol,ReconstructorStorage}
     parameter_state::Threads.Atomic{UInt8}
     property_transaction::RT
     recovery_transaction::RT
@@ -872,6 +877,7 @@ function PreparedGraphOwner(
             GraphParameterTrace(length(graph.nodes)),
         parameter_transaction,
         nothing,
+        Dict{Symbol,ReconstructorStorage}(),
         Threads.Atomic{UInt8}(_PARAMETER_SLOT_AVAILABLE),
         property_transaction,
         property_transaction,
@@ -1031,6 +1037,13 @@ function _precompile_parameter_preparation!(owner::PreparedGraphOwner)
         route = getproperty(owner.graph.parameter_routes, name)
         array_type = _parameter_array_type(binding)
         _precompile_parameter_route!(owner, route, array_type)
+        if haskey(owner.reconstructors, name)
+            _precompile_parameter_route!(owner, route, InactiveReconstructor{array_type})
+            precompile(_copy_reconstructor!, (Matrix{Float32}, array_type))
+            precompile(_reconstructor_transaction,
+                (typeof(owner), typeof(@atomic :acquire owner.control_snapshot),
+                    Tuple{Pair{Symbol,array_type}}))
+        end
         # Native updates arrive one port at a time. Compile the complete
         # transaction for its concrete boundary array, as well as the route.
         pair_type = Pair{Symbol,array_type}
@@ -1445,6 +1458,15 @@ end
         end
         transaction = if updates isa ParameterCheckpoint
             _rollback_transaction(owner, updates, snapshot)
+        elseif !isempty(owner.reconstructors) && !supersede
+            candidate = _reconstructor_transaction(owner, snapshot, updates)
+            if candidate === nothing
+                owner.parameter_state[] = _PARAMETER_SLOT_AVAILABLE
+                owner.control_state[] = _CONTROL_SLOT_AVAILABLE
+                _trace_parameter_phase!(trace, owner, UInt8(6))
+                return false
+            end
+            candidate
         else
             @noinline FilterGraphs._prepare_parameter_transaction(owner.graph, updates...)
         end
@@ -3134,6 +3156,10 @@ function _pipewire_graph_node(
 )
     parameter_callback = !parameter_ports || isempty(graph.parameter_formats) ?
         nothing : GraphParameterCallback(owner)
+    if parameter_callback !== nothing && recovery === nothing &&
+            progressive === nothing && staged_rdma === nothing && device_rdma === nothing
+        _reserve_reconstructors!(owner)
+    end
     return _pipewire_owned_graph_node(
         owner;
         ports,

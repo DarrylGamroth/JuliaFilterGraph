@@ -29,6 +29,30 @@ Preparation accepts owned initial Parameter arrays or a callback receiving
 parameter formats. Row-block execution and GPU capture are explicit keyword
 selections. Validation and parameter adoption precede capture and publication.
 
+## Reusing live reconstructor storage
+
+An ordinary complete-frame CPU node automatically reserves an inactive
+matrix for each live `dense-vector-reconstructor-f32` parameter with plain
+FP32 vector storage. The graph route identifies the parameter even when
+its external port is renamed. A fixed graph with `parameter_ports=false`
+reserves nothing. Structured, half-precision and special-coordinate plans,
+joins, deferred input, recovery, progressive execution and RDMA use their
+existing preparation paths. No instrument name or byte threshold is involved.
+
+The serial parameter worker validates the format and fills the inactive
+matrix during the PipeWire loan. It checks finiteness and rebuilds the
+execution plan, including any packed rows. The callback returns the loan
+after preparation. The process loop adopts the plan at a graph boundary.
+Only graph-owned coefficient storage is reused. The initial matrix supplied
+by the caller is never overwritten.
+
+Returning to the startup plan needs one reusable matrix. Continuing
+forward from the first replacement provisions a second private matrix
+on demand. Budget up to two private matrices per eligible port in addition
+to any retained startup storage and derived data. A retired private matrix
+can be overwritten by a later preparation. Keep a checkpoint for rollback,
+and never retain private plan internals as an independent calibration.
+
 ## Retaining a parameter update for rollback
 
 On an ordinary complete-frame CPU node, call
@@ -39,6 +63,11 @@ and new plans until the decision. After the new plan is active,
 original plans for the affected nodes. Confirm the new active sequences
 after the next graph boundary. Workspaces and feedback history continue
 from the current frame.
+
+While a checkpoint protects the previous matrix, a further update of that
+port reports busy. The native worker can retry. Restore the checkpoint or
+call `retain_parameters!` again to make the current plan the new rollback
+target before publishing another update.
 
 The owner keeps one checkpoint. Its token is local to that owner and
 single-use. A second checkpoint replaces it. A later control snapshot
