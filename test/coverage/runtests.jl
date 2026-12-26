@@ -28,3 +28,25 @@ include("report.jl")
         @test owner.coverage == only(files(nothing)).coverage
     end
 end
+
+@testset "Each backend owns its uncompiled extension methods" begin
+    mktempdir() do directory
+        path = mkpath(joinpath(directory, "ext"))
+        portable = ["gpu/shared.jl", "FilterGraphAlgorithmsDSPExt.jl"]
+        cuda = ["FilterGraphAlgorithmsCUDAExt.jl", "FilterGraphAlgorithmsCUDAExt/kernel.jl",
+            "FilterGraphAlgorithmsCuTileExt.jl"]
+        amd = ["FilterGraphAlgorithmsAMDGPUExt.jl", "FilterGraphAlgorithmsAMDGPUExt/kernel.jl"]
+        for relative in vcat(portable, cuda, amd)
+            source = joinpath(path, relative)
+            mkpath(dirname(source))
+            write(source, "function unused(x)\n    return x + 1\nend\n")
+        end
+        files(flag) = Set(relpath(file.filename, path) for file in
+            coverage_files(path, "FilterGraphAlgorithms", flag))
+        @test files("FilterGraphAlgorithms") == Set(portable)
+        @test files("CUDA") == Set(cuda)
+        @test files("AMDGPU") == Set(amd)
+        @test files(nothing) == union(files("FilterGraphAlgorithms"), files("CUDA"), files("AMDGPU"))
+        @test isempty(files("FilterGraphs"))
+    end
+end

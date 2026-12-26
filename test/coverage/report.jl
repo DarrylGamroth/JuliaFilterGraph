@@ -1,15 +1,18 @@
 using CoverageTools
 using Logging
 
-# Count shared kernels and scheduling even when they live under ext/gpu.
-# Exclude only the backend entry point and its own source directory from
-# this breakdown. The project report and threshold always use all files.
-function vendor_extension(file, path, package)
+# Shared kernels under ext/gpu belong to the package. The cuTile extension
+# loads with CUDA and is exercised by the CUDA tuning suite.
+function coverage_owner(file, path, package)
+    basename(path) == "ext" || return package
     entry = first(splitpath(relpath(file.filename, path)))
-    return any(("CUDA", "AMDGPU", "CuTile")) do backend
+    for backend in ("CUDA", "AMDGPU", "CuTile")
         name = package * backend * "Ext"
-        entry == name || entry == name * ".jl"
+        if entry == name || entry == name * ".jl"
+            return backend == "CuTile" ? "CUDA" : backend
+        end
     end
+    return package
 end
 
 function print_summary(label, files)
@@ -22,17 +25,25 @@ end
 const PACKAGES = ("FilterGraphAlgorithms", "FilterGraphs", "FilterGraphPipeWire")
 const BACKENDS = ("CUDA", "AMDGPU")
 
-# Infer uncompiled methods once per package. Repeating that inference in a
-# different job can mark an executed method's signature as a missed line.
-# Always keep the compiler's explicit zeros as well as its hits.
-function coverage_files(path, package, flag)
-    infer = isnothing(flag) || flag == package
+function read_coverage(path, infer)
     files = with_logger(ConsoleLogger(stderr, Logging.Warn)) do
         withenv("DISABLE_AMEND_COVERAGE_FROM_SRC" => (infer ? "no" : "yes")) do
             process_folder(path)
         end
     end
     return filter(file -> last(get_summary(file)) > 0, files)
+end
+
+# Infer uncompiled methods once, in the suite responsible for the file.
+# Other suites still contribute measured hits and zeros on shared code.
+function coverage_files(path, package, flag)
+    isnothing(flag) && return read_coverage(path, true)
+    owner(file) = coverage_owner(file, path, package)
+    files = filter(file -> owner(file) == package, read_coverage(path, flag == package))
+    if flag in BACKENDS && basename(path) == "ext"
+        append!(files, filter(file -> owner(file) == flag, read_coverage(path, true)))
+    end
+    return files
 end
 
 function report(output; flag=nothing)
@@ -48,7 +59,7 @@ function report(output; flag=nothing)
             print_summary(path, part)
             append!(files, part)
             append!(shared, (file for file in part if
-                folder == "src" || !vendor_extension(file, path, package)))
+                coverage_owner(file, path, package) == package))
         end
         isempty(shared) && continue
         print_summary("$package CPU and portable sources", shared)
