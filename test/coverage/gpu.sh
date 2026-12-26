@@ -48,6 +48,7 @@ else
     algorithms=(
         pdm_command_capture pdm_offsets_capture sparse_feedback_capture weighted_scc_capture
         compact_dense_vector_cuda compact_reconstruction_cuda piston_correction_cuda
+        whitened_pyramid_cuda coupled_surface_cuda
         feedback_tuning_cuda modal_lqg_cuda frame_delay_capture
         leaky_integrator_capture readout_measurement_capture validation_capture
         validation_reuse_capture identity_projection_capture identity_forwarding_capture

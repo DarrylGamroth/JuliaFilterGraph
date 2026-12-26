@@ -1510,8 +1510,8 @@ Use aperture photometry followed by registration for single exposures. For four 
 | Port | Role | Element | Metadata | Conditional |
 |---|---|---|---|---|
 | `raw` | input | UInt16 | — | no |
-| `whitening` | parameter input | Float32 | — | no |
 | `differences` | output | Float32 | raw | no |
+| `whitening` | parameter input | Float32 | — | no |
 
 ## region-extraction-f32
 

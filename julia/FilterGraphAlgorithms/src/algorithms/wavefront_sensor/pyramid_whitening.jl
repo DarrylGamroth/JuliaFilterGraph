@@ -15,6 +15,24 @@ function _replace_whitening(plan::_PyramidWhitening{T}, values) where {T}
     return _PyramidWhitening(plan.regions, coefficients)
 end
 
+@inline function _whiten_site!(out, raw, data, origins, rows, cols, r, c)
+    n = rows * cols
+    scale = last(data)
+    width = size(raw, 2)
+    z1, z2, z3, z4 = ntuple(Val(4)) do k
+        y, x = origins[k]
+        (raw[y + r, x + c] - data[(y + r - 1) * width + x + c]) * scale
+    end
+    dx = z1 - z3 + z2 - z4
+    dy = z1 - z2 + z3 - z4
+    i = length(raw) + (r - 1) * cols + c
+    a, b = data[i], data[i + n]
+    j = (c - 1) * rows + r
+    out[j] = a * dx + b * dy
+    out[j + n] = b * dx + a * dy
+    return nothing
+end
+
 function _whiten_pupils!(out, plan, raw)
     regions = plan.regions
     rows, cols = regions.region_size
@@ -22,20 +40,8 @@ function _whiten_pupils!(out, plan, raw)
     size(raw) == regions.image_size && length(out) == 2n || throw(DimensionMismatch())
     Base.require_one_based_indexing(out, raw)
     data = plan.coefficients
-    scale = last(data)
-    width = size(raw, 2)
     for r in 1:rows, c in 1:cols
-        z1, z2, z3, z4 = ntuple(Val(4)) do k
-            y, x = regions.origins[k]
-            (raw[y + r, x + c] - data[(y + r - 1) * width + x + c]) * scale
-        end
-        dx = z1 - z3 + z2 - z4
-        dy = z1 - z2 + z3 - z4
-        i = length(raw) + (r - 1) * cols + c
-        a, b = data[i], data[i + n]
-        j = (c - 1) * rows + r
-        out[j] = a * dx + b * dy
-        out[j + n] = b * dx + a * dy
+        _whiten_site!(out, raw, data, regions.origins, rows, cols, r, c)
     end
     return nothing
 end
@@ -56,10 +62,10 @@ end
 
     ports(configuration) = (
         input(:raw, UInt16, configuration.image_size, RAW_DETECTOR_PIXELS_V1),
-        parameter(:whitening, Float32, (_whitening_extent(configuration),),
-            configuration.calibration_schema; replace=_replace_whitening),
         output(:differences, Float32, (Base.checked_mul(2, configuration.pupil_size...),),
             configuration.output_schema; metadata_from=:raw),
+        parameter(:whitening, Float32, (_whitening_extent(configuration),),
+            configuration.calibration_schema; replace=_replace_whitening),
     )
     prepare(configuration) = begin
         origins = _configured_pyramid_image_origins(configuration.pupil_origins)
