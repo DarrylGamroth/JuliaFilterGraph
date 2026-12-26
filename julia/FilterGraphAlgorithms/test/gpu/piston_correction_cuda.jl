@@ -38,4 +38,31 @@ include("../piston_correction.jl")
     end
 end
 
+@testset "Independent tracking projections and conditional refresh" begin
+    z = Base.get_extension(FGA, :FilterGraphAlgorithmsCUDAExt).ZonalTracking
+    values(n) = Float32[(mod(17i,37) - 14)/13 for i in 0:(n-1)]
+    for (n,k,m) in ((1,1,1), (257,513,3), (65536,256,1))
+        e, l = reshape(values(k*m),m,k), reshape(values(n*m),m,n)
+        plan = FGA.DifferentialPistonPlan(e, l, zeros(Float32,n,m))
+        x, y = values(k), values(n)
+        u = reverse(y)
+        output = zeros(Float32,m,3)
+        @test isnothing(FGA.tracking_projections!(
+            output, zeros(Float32,512+3m), plan, x, y, u))
+        r = (; estimator=CuArray(permutedims(e)), readout=CuArray(permutedims(l)),
+            scratch=CUDA.zeros(Float32,cld(k,256)+2cld(n,256),m),
+            estimate=CUDA.zeros(Float32,m), measured=CUDA.zeros(Float32,m),
+            observed=CUDA.zeros(Float32,m))
+        inputs = map(CuArray,(x,y,u))
+        z.readouts!(r, inputs...)
+        @test isequal(hcat(Array(r.estimate),Array(r.measured),Array(r.observed)),output)
+        flag = CUDA.zeros(Int32,1)
+        z.project!(r.measured, r.readout, inputs[3], r.scratch, flag)
+        @test isequal(Array(r.measured),output[:,2])
+        fill!(flag, Int32(1))
+        z.project!(r.measured, r.readout, inputs[3], r.scratch, flag)
+        @test isequal(Array(r.measured),output[:,3])
+    end
+end
+
 end

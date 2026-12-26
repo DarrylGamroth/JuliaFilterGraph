@@ -83,6 +83,7 @@ include("algorithms/wavefront_sensor/dense_reconstruction.jl")
 include("algorithms/wavefront_sensor/reconstructor_operators.jl")
 include("algorithms/wavefront_sensor/dense_vector_reconstruction.jl")
 include("algorithms/wavefront_sensor/compact_reconstruction.jl")
+include("algorithms/wavefront_sensor/progressive_compact.jl")
 include("algorithms/wavefront_sensor/local_filter_bank.jl")
 include("algorithms/wavefront_sensor/piston_correction.jl")
 include("algorithms/vector/physical_offset_reference.jl")
@@ -123,6 +124,7 @@ include("algorithms/deformable_mirror/pdm_command_power_limit.jl")
 include("algorithms/deformable_mirror/inter_actuator_stroke_limit.jl")
 include("algorithms/deformable_mirror/pdm_stroke_optimization.jl")
 include("algorithms/deformable_mirror/pdm_command.jl")
+include("algorithms/deformable_mirror/coupled_surface.jl")
 include("algorithms/control/corrector_allocation.jl")
 include("algorithms/deformable_mirror/pdm_feedback_to_vdm.jl")
 include("algorithms/deformable_mirror/vdm_feedback_to_controller.jl")
@@ -1183,6 +1185,7 @@ public preserves_inputs
 public process!
 public reclaim_retired_properties!
 public recover!
+public prepare_progressive_compact, process_compact_block!, compact_readout, accept_compact_block!
 public reset!
 public splitmix64_advance
 public splitmix64_at

@@ -442,3 +442,16 @@ function _process_finite_conditioning!(demanded::Vector{Float32}, feedback::Vect
     return _process_pdm_command!(demanded, feedback, prepared.workspace, prepared.plan,
         requested, Val(false), Val(false))
 end
+
+"""
+    pdm_slew_bounds(previous, lower, upper, slew)
+
+Return the two feasible endpoints for a finite, in-range committed position,
+ordered finite bounds and a nonnegative step. Both endpoints use the same
+directed rounding as the independent PDM conditioner. This scalar primitive
+requires gradual underflow, including on a device. Validate parameters and
+the initial position before preparing the command path.
+"""
+@inline function pdm_slew_bounds(previous::T, lower::T, upper::T, slew::T) where {T<:AbstractFloat}
+    return (_move_toward(previous, lower, slew), _move_toward(previous, upper, slew))
+end

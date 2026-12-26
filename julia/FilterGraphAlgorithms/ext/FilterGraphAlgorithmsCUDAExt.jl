@@ -110,5 +110,7 @@ include("FilterGraphAlgorithmsCUDAExt/algorithms/wavefront_sensor/ml_llowfs.jl")
 include("FilterGraphAlgorithmsCUDAExt/paired_state.jl")
 include("FilterGraphAlgorithmsCUDAExt/algorithms/wavefront_sensor/compact_reconstruction.jl")
 include("FilterGraphAlgorithmsCUDAExt/algorithms/wavefront_sensor/piston_correction.jl")
+include("FilterGraphAlgorithmsCUDAExt/algorithms/deformable_mirror/coupled_surface.jl")
+include("FilterGraphAlgorithmsCUDAExt/algorithms/control/zonal_tracking.jl")
 
 end

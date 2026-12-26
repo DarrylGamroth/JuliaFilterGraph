@@ -150,14 +150,25 @@ function _compact_project!(out, w, p, x)
     length(x) == size(p.right, 1) && length(out) == length(p.rows) ||
         throw(DimensionMismatch("wrong compact vector length"))
     all(isfinite, x) || return DenseReconstructionNonFiniteInput
-    width, side, channels = size(p.horizontal)
-    grid = size(p.vertical, 2)
+    side = size(p.horizontal, 2)
     h = p.protected
     h == 0 || all(v -> isfinite(Float16(v)), x) || return DenseReconstructionNonFiniteInput
-    fill!(w.mid, 0f0)
-    fill!(w.grid, 0f0)
+    _compact_horizontal!(w, p, x, 1:side)
+    _compact_residual!(w, p, x)
+    return _compact_finish!(out, w, p, x)
+end
+
+function _compact_horizontal!(w, p, x, rows)
+    width, side, channels = size(p.horizontal)
+    h = p.protected
+    for c in 1:channels
+        start = (c - 1) * side + first(rows) - 1
+        @inbounds for i in (start * width + 1):((start + length(rows)) * width)
+            w.mid[i] = 0f0
+        end
+    end
     # Each contiguous width contains rank consecutive rows of the intermediate.
-    @inbounds for c in 1:channels, row in 1:side, j in 1:side
+    @inbounds for c in 1:channels, row in rows, j in 1:side
         base = (c - 1) * side + row - 1
         v = x[base * side + j]
         value = iszero(h) ? v : Float32(Float16(v))
@@ -167,12 +178,17 @@ function _compact_project!(out, w, p, x)
         end
     end
     iszero(h) || map!(v -> Float32(Float16(v)), w.mid, w.mid)
-    @inbounds for row in 1:grid, j in axes(w.mid, 2)
-        @simd for i in 1:grid
-            k = (row - 1) * grid + i
-            w.grid[k] = fma(p.vertical[j, row], w.mid[i, j], w.grid[k])
-        end
+    return nothing
+end
+
+@inline function _compact_lane_sum!(lanes)
+    @inbounds for stride in (16, 8, 4, 2, 1), j in 1:stride
+        lanes[j] += lanes[j + stride]
     end
+    return lanes[1]
+end
+
+function _compact_residual!(w, p, x)
     @inbounds for i in eachindex(w.low)
         total = 0f0
         for j in 1:length(x)
@@ -180,8 +196,13 @@ function _compact_project!(out, w, p, x)
         end
         w.low[i] = total
     end
-    lanes = w.lanes
-    @inbounds for i in eachindex(p.rows)
+    return nothing
+end
+
+# Keep each ordered FMA chain live until the residual is available.
+@inline function _compact_sparse_lanes!(lanes, p, x, i)
+    side = size(p.horizontal, 2)
+    @inbounds begin
         fill!(lanes, 0f0)
         if !isempty(p.bank)
             origin = Int(p.bases[i]) + 1
@@ -197,14 +218,32 @@ function _compact_project!(out, w, p, x)
             value = x[Int(p.indices[j, i]) + 1]
             lanes[lane] = fma(p.weights[j, i], value, lanes[lane])
         end
+    end
+    return nothing
+end
+
+function _compact_finish!(out, w, p, x, prefix=nothing)
+    grid = size(p.vertical, 2)
+    h = p.protected
+    fill!(w.grid, 0f0)
+    @inbounds for row in 1:grid, j in axes(w.mid, 2)
+        @simd for i in 1:grid
+            k = (row - 1) * grid + i
+            w.grid[k] = fma(p.vertical[j, row], w.mid[i, j], w.grid[k])
+        end
+    end
+    lanes = w.lanes
+    @inbounds for i in eachindex(p.rows)
+        if isnothing(prefix)
+            _compact_sparse_lanes!(lanes, p, x, i)
+        else
+            copyto!(lanes, 1, prefix, 32 * (i - 1) + 1, 32)
+        end
         for j in (h + 1):length(w.low)
             lane = mod1(j - h, 32)
             lanes[lane] = fma(p.left[j, i], w.low[j], lanes[lane])
         end
-        for stride in (16, 8, 4, 2, 1), j in 1:stride
-            lanes[j] += lanes[j + stride]
-        end
-        w.result[i] = w.grid[p.rows[i]] + lanes[1]
+        w.result[i] = w.grid[p.rows[i]] + _compact_lane_sum!(lanes)
     end
     if h > 0
         @inbounds for j in 1:h

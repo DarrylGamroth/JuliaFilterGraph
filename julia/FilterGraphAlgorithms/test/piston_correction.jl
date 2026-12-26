@@ -72,4 +72,21 @@ end
     end
 end
 
+@testset "Tracking readouts preserve the binary reduction and previous output" begin
+    plan = DifferentialPistonPlan(ones(Float32,1,3), Float32[1 0], reshape(Float32[1,0],2,1))
+    x = Float32[2^24, 1, -2^24]
+    y, u = Float32[2,3], Float32[-5,4]
+    out, work = zeros(Float32,1,3), zeros(Float32,515)
+    project! = FilterGraphAlgorithms.tracking_projections!
+    @test isnothing(project!(out, work, plan, x, y, u))
+    @test out == Float32[1 2 -5]
+    @test_throws DimensionMismatch project!(out, work, plan, x[1:2], y, u)
+    @test_throws ArgumentError project!(out, work, plan, view(work,1:3), y, u)
+    x[1] = Inf32
+    @test project!(out, work, plan, x, y, u) == FilterGraphAlgorithms.DenseReconstructionNonFiniteInput
+    fill!(x, floatmax(Float32))
+    @test project!(out, work, plan, x, y, u) == FilterGraphAlgorithms.DenseReconstructionNonFiniteOutput
+    @test out == Float32[1 2 -5]
+end
+
 end

@@ -91,6 +91,27 @@ end
     x = Float32.(1:578)
     @test isnothing(process!(y, p, x))
     @test only(y) == 3 * 19 - 578 + 2
+    @test_throws ArgumentError FilterGraphAlgorithms.prepare_progressive_compact(
+        p, 17, [0]; stencil_interval=1)
+    for interval in (0, 1)
+        split = FilterGraphAlgorithms.prepare_progressive_compact(p, 17, [0];
+            split_stencil=true, stencil_interval=interval)
+        lastrow(id) = SampleMetadata(id, 0; terminal=true)
+        actual = zeros(Float32, 1)
+        submit(x, id) = FilterGraphAlgorithms.process_compact_block!(actual, split, x, lastrow(id))
+        @test submit(x, 1) === true
+        @test actual == y
+        @test submit(fill(floatmax(Float32), 578), 2) ===
+            FilterGraphAlgorithms.DenseReconstructionNonFiniteOutput
+        @test submit(fill(NaN32, 578), 3) ===
+            FilterGraphAlgorithms.DenseReconstructionNonFiniteInput
+        @test actual == y
+        FilterGraphAlgorithms.reset!(split)
+        @test submit(zero(x), 1) === true
+        @test iszero(only(actual))
+    end
+    @test_throws ArgumentError FilterGraphAlgorithms.prepare_progressive_compact(
+        p, 17, [0]; split_stencil=true, row_partials=true)
     external = CompactReconstructorF32Configuration(
         channels=2, side=17, grid=1, rank=1, sparse=64, modes=1, outputs=1,
         input_schema="org.example.input/1", output_schema="org.example.output/1",
@@ -113,6 +134,36 @@ end
     @test only(y) == 2
 end
 
+@testset "Early group, deferred exception and tail" begin
+    start = 128 + 9 * 130 + 2048
+    fit = zeros(Float32, start + 512 + 18)
+    fit[start + 1] = 3
+    fit[129 + 8 * 64] = 2
+    fit[129 + 17 * 64] = 2047
+    config = FilterGraphAlgorithms.CompactReconstructorF32Configuration(
+        channels=2, side=32, grid=1, rank=1, sparse=64, modes=1, outputs=9,
+        input_schema="org.example.input/1", output_schema="org.example.output/1",
+        reconstructor_schema="org.example.stencil/1", initial_reconstructor=fit)
+    prepared = FilterGraphAlgorithms.prepare_algorithm(FilterGraphAlgorithms.CompactReconstructorF32, config)
+    @test_throws ArgumentError FilterGraphAlgorithms.prepare_progressive_compact(
+        prepared, 16, [0, 16]; split_stencil=true, stencil_interval=3)
+    s = FilterGraphAlgorithms.prepare_progressive_compact(prepared, 16, [0, 16];
+        split_stencil=true, stencil_interval=1, batch_size=2)
+    @test s.groups == [[0], [1]]
+    y = fill(-1f0, 9)
+    fill!(s.prefix, NaN32)
+    for (i, value) in enumerate((2f0, 5f0))
+        meta = SampleMetadata(1, (i - 1) * 16; terminal=i == 2)
+        ok = FilterGraphAlgorithms.process_compact_block!(y, s, fill(value, 1024), meta)
+        @test ok === (i == 2)
+        if i == 1
+            @test all(==(-1f0), y)
+            @test count(isfinite, s.prefix) == 256
+        end
+    end
+    @test y == vcat(fill(6f0, 8), 16f0)
+end
+
 @testset "Protected mixed precision and recovery" begin
     # One separable pixel, Q=e₁, Hx=x₁ and residual [0, 2x₂].
     fit = zeros(Float32, 64 + 256 + 4 + 1024 + 2 + 512 + 4 + 2)
@@ -127,6 +178,7 @@ end
         reconstructor_schema="org.example.mixed/1", initial_reconstructor=nothing)
     p = prepare_algorithm(CompactReconstructorF32, config)
     replace_parameter!(p, :reconstructor, fit)
+    @test_throws ArgumentError FilterGraphAlgorithms.prepare_progressive_compact(p, 8, [0, 8])
     x, y = zeros(Float32, 512), zeros(Float32, 2)
     x[1:2] .= (1.0001f0, 3f0)
     @test isnothing(process!(y, p, x))
@@ -145,6 +197,101 @@ end
     x[1] = 2
     @test isnothing(process!(y, p, x))
     @test y == [2, 8]
+end
+
+const FGA = FilterGraphAlgorithms
+
+function allocation(out, s, block, meta)
+    return @allocated FGA.process_compact_block!(out, s, block, meta)
+end
+
+@testset "Progressive FP32 exposure boundaries and recovery" begin
+    fit = Float32[1, 2, 0, 1, 0, 1, 2, 1, 3, -1, 3, 0, -2, 1, 1, 0, 1, 0, 2, 1]
+    for row_partials in (false, true), batch_size in (1, 2)
+        p = fixture(; fit)
+        @test_throws ArgumentError FGA.prepare_progressive_compact(p, 1, [0, 0])
+        @test_throws ArgumentError FGA.prepare_progressive_compact(p, 0, [0])
+        for invalid in (0, 3)
+            @test_throws ArgumentError FGA.prepare_progressive_compact(p, 1, [1, 0];
+                batch_size=invalid)
+        end
+        s = FGA.prepare_progressive_compact(p, 1, [1, 0]; row_partials, batch_size)
+        replace_parameter!(p, :reconstructor, zero(fit))
+        out = fill(-42f0, 2)
+        hi, lo = Float32[3, 4], Float32[1, 2]
+        submit(block, meta) = FGA.process_compact_block!(out, s, block, meta)
+        first(id) = SampleMetadata(id, 1)
+        lastrow(id) = SampleMetadata(id, 0; terminal=true)
+        @test_throws ArgumentError submit(lo, lastrow(1))
+        @test submit(hi, first(1)) === false
+        @test_throws ArgumentError submit(hi, first(1))
+        @test_throws ArgumentError submit(hi, first(1))
+        @test submit(hi, first(2)) === false
+        @test_throws ArgumentError submit(lo, lastrow(3))
+        @test_throws ArgumentError submit(hi, SampleMetadata(3, 1; terminal=true))
+        @test_throws DimensionMismatch submit(lo[1:1], first(4))
+        @test submit(fill(Inf32, 2), first(5)) === DenseReconstructionNonFiniteInput
+        @test submit(hi, first(6)) === false
+        @test submit(fill(floatmax(Float32), 2), lastrow(6)) === DenseReconstructionNonFiniteOutput
+        @test out == [-42, -42]
+        @test submit(hi, first(7)) === false
+        @test out == [-42, -42]
+        @test submit(lo, lastrow(7)) === true
+        @test out == [25, 7]
+        @test allocation(out, s, hi, first(8)) == 0
+        @test allocation(out, s, lo, lastrow(8)) == 0
+        @test submit(hi, first(9)) === false
+        @test_throws ArgumentError submit(lo, SampleMetadata(9, 0; terminal=true, corrupted=true))
+        @test_throws ArgumentError submit(hi, SampleMetadata(10, 1; discontinuity=true))
+        @test out == [25, 7]
+        @test submit(hi, first(11)) === false
+        FGA.discard!(s)
+        @test_throws ArgumentError submit(hi, first(11))
+        FGA.reset!(s)
+        identity = FGA.SampleAcquisitionIdentity(ntuple(_ -> 0x01, 16), 1, 1)
+        @test submit(hi, SampleMetadata(1, 1; acquisition_identity=identity)) === false
+        @test submit(lo, SampleMetadata(2, 0; terminal=true, acquisition_identity=identity)) === true
+        other = FGA.SampleAcquisitionIdentity(ntuple(_ -> 0x02, 16), 1, 2)
+        next = FGA.SampleAcquisitionIdentity(identity.domain, 1, 2)
+        @test submit(hi, SampleMetadata(3, 1; acquisition_identity=next)) === false
+        @test_throws ArgumentError submit(lo,
+            SampleMetadata(4, 0; terminal=true, acquisition_identity=other))
+        @test out == [25, 7]
+    end
+end
+
+@testset "Progressive residual against a 256-bit dot product" begin
+    side = 40 # Cross a warp in both levels of the reduction.
+    n = 2 * side^2
+    x = Float32[sin(0.31 * i) for i in 1:n]
+    right = Float32[cos(0.29 * i) for i in 1:n]
+    fit = vcat(zeros(Float32, 4 * side + 2), 1f0, right, 0f0)
+    config = CompactReconstructorF32Configuration(;
+        channels=2, side, grid=1, rank=1, sparse=1, modes=1, outputs=1,
+        input_schema="org.example.input/1", output_schema="org.example.output/1",
+        reconstructor_schema="org.example.fit/1", initial_reconstructor=fit)
+    p = prepare_algorithm(CompactReconstructorF32, config)
+    reference, magnitude = setprecision(BigFloat, 256) do
+        terms = BigFloat.(x) .* BigFloat.(right)
+        sum(terms), sum(abs, terms)
+    end
+    # At most two multiply-adds, three row additions and two warp reductions.
+    steps = cld(side, 32) + cld(2 * side, 32) + 10
+    u = eps(Float32) / 2
+    bound = steps * u / (1 - steps * u) * magnitude
+    results = Float32[]
+    for order in ([0, 10, 20, 30], [20, 10, 0, 30])
+        s = FGA.prepare_progressive_compact(p, 10, order; row_partials=true)
+        y = zeros(Float32, 1)
+        for (i, offset) in enumerate(order)
+            sub = vec(reshape(x, side, side, 2)[:, (offset + 1):(offset + 10), :])
+            meta = SampleMetadata(7, offset; terminal=i == 4)
+            @test FGA.process_compact_block!(y, s, sub, meta) === (i == 4)
+        end
+        @test abs(only(y) - reference) <= bound
+        push!(results, only(y))
+    end
+    @test results[1] === results[2]
 end
 
 end

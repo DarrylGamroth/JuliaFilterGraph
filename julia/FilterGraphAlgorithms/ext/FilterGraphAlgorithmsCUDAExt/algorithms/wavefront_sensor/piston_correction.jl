@@ -65,8 +65,8 @@ function _correction_runner(device, backend, p::DifferentialPistonPlan)
     difference! = _piston_delta!(backend, 256)
     lift! = _lift_piston!(backend, 256)
     return function (b, failure)
-        project!(target, E, b.x; ndrange=256*length(target))
-        project!(measured, L, b.y; ndrange=256*length(measured))
+        project!((target, measured), (E, L), (b.x, b.y);
+            ndrange=256*(length(target) + length(measured)))
         difference!(delta, target, measured; ndrange=length(target))
         lift!(b.out, b.y, U, delta, b.status, failure; ndrange=length(b.out))
     end

@@ -225,3 +225,66 @@ _replace_piston(p, values) = _piston_plan(size(p.lift, 1), size(p.estimator, 2),
     end
     process!(plan, workspace) = process!(output, workspace, plan, increment, measurements)
 end
+
+# Reproduce the two-level tracking reduction, including zero-padded warps.
+# This differs from the ordered FMA dot used by differential replacement.
+function _tracking_sum!(v)
+    @inbounds for base in 0:32:224
+        for d in (16, 8, 4, 2, 1), lane in 1:d
+            v[base+lane] += v[base+lane+d]
+        end
+        v[base ÷ 32 + 1] = v[base+1]
+    end
+    fill!(view(v, 9:32), 0f0)
+    @inbounds for d in (16, 8, 4, 2, 1), lane in 1:d
+        v[lane] += v[lane+d]
+    end
+    return v[1]
+end
+
+"""
+    tracking_projections!(out, work, plan, x, y, u)
+
+Project the measurements, candidate increment and adopted demand with a
+differential piston calibration. Write E*x, L*y and L*u in the three
+columns of `out`, one row per mode. Use disjoint FP32 workspace of length
+`512 + length(out)`. Each input has at most 65536 coordinates. Return
+`nothing` on success. On nonfinite input or result keep `out` unchanged.
+"""
+function tracking_projections!(out::AbstractMatrix{Float32}, work::AbstractVector{Float32},
+        p::DifferentialPistonPlan{Float32}, x::AbstractVector{Float32},
+        y::AbstractVector{Float32}, u::AbstractVector{Float32})
+    Base.require_one_based_indexing(out, work, x, y, u)
+    m, n = size(p.readout)
+    k = size(p.estimator, 2)
+    max(k, n) <= 256^2 && length(x) == k && length(y) == length(u) == n &&
+        size(out) == (m, 3) && length(work) == 512 + length(out) ||
+        throw(DimensionMismatch("tracking projections"))
+    for a in (x, y, u, p.estimator, p.readout, p.lift)
+        (Base.mightalias(out, a) || Base.mightalias(work, a)) &&
+            throw(ArgumentError("aliased projection storage"))
+    end
+    Base.mightalias(work, out) && throw(ArgumentError("aliased projection output"))
+    get_zero_subnormals() && throw(ArgumentError("gradual underflow required"))
+    all(isfinite, x) && all(isfinite, y) && all(isfinite, u) ||
+        return DenseReconstructionNonFiniteInput
+    terms, parts = view(work, 1:256), view(work, 257:512)
+    for (group, (a, v)) in enumerate(((p.estimator, x), (p.readout, y), (p.readout, u)))
+        for mode in 1:m
+            fill!(parts, 0f0)
+            for block in 1:cld(length(v), 256)
+                offset = (block - 1)*256
+                fill!(terms, 0f0)
+                @inbounds for i in 1:min(256, length(v) - offset)
+                    terms[i] = a[mode, offset+i]*v[offset+i]
+                end
+                parts[block] = _tracking_sum!(terms)
+            end
+            value = _tracking_sum!(parts)
+            isfinite(value) || return DenseReconstructionNonFiniteOutput
+            work[512 + (group-1)*m + mode] = value
+        end
+    end
+    copyto!(out, 1, work, 513, length(out))
+    return nothing
+end
