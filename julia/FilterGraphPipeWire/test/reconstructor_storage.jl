@@ -159,3 +159,95 @@ end
         close(other)
     end
 end
+
+@testset "Triple buffering preserves A through failed and successful uploads" begin
+    api = FilterGraphPipeWire
+    node = PipeWireNode(storage_graph(); connect=false)
+    adopt!() = api._adopt_pending_parameters!(node.owner)
+    current() = only((@atomic :acquire node.owner.control_snapshot).plans).matrix
+    status() = api.parameter_status(node, :project)
+    update!(x) = replace_parameters!(node, :matrix => fill(x, 3, 5))
+    try
+        startup = current()
+        @test_throws ArgumentError api.retain_parameters!(node; parameter_buffers=4)
+        @test update!(1f0) === node && adopt!()
+        a = current()
+        token = api.retain_parameters!(node; parameter_buffers=3)
+        @test update!(2f0) === node && adopt!()
+        b = current()
+        storage = node.owner.parameter_storage[:matrix]
+        @test isnothing(storage.third)
+        @test_throws ArgumentError update!(NaN32)
+        c = storage.third
+        @test c !== a && c !== b && !isnothing(c)
+        @test !adopt!() && current() === b
+        @test status().requested_parameter_sequence == 2
+        @test all(==(1f0), a) && all(==(2f0), b)
+        for i in 3:102
+            @test update!(Float32(i)) === node
+            @test_throws InvalidStateException api.rollback_parameters!(node, token)
+            @test status().active_parameter_sequence == i - 1
+            @test status().requested_parameter_sequence == i
+            @test adopt!() && !adopt!()
+            @test current() === (isodd(i) ? c : b)
+            @test all(==(Float32(i)), current()) && all(==(1f0), a)
+        end
+        old = token
+        token = api.switch_parameters!(node, token)
+        @test adopt!() && current() === a
+        @test_throws InvalidStateException api.rollback_parameters!(node, old)
+        @test update!(103f0) === node && adopt!() && current() === c
+        @test all(==(102f0), b)
+        @test api.rollback_parameters!(node, token) === node && adopt!()
+        @test current() === b && status().active_parameter_sequence == 105
+        @test all(iszero, startup)
+        @test_throws InvalidStateException api.rollback_parameters!(node, token)
+    finally
+        close(node)
+    end
+end
+
+@testset "Triple rollback restores all nodes updated since retention" begin
+    api = FilterGraphPipeWire
+    graph = prepare_graph_text("""
+    filter.graph = {
+        nodes = [
+            { type = ndarray name = left label = dense-vector-reconstructor-f32
+              config = { input_count = 5 output_count = 3 initial_reconstructor = null
+                         input_schema = test.slopes/1 output_schema = test.error/1
+                         reconstructor_schema = test.matrix/1 } }
+            { type = ndarray name = right label = dense-vector-reconstructor-f32
+              config = { input_count = 3 output_count = 2 initial_reconstructor = null
+                         input_schema = test.error/1 output_schema = test.result/1
+                         reconstructor_schema = test.matrix/1 } }
+        ]
+        links = [ { output = "left:output" input = "right:ordered-input" } ]
+        inputs = [ "left:ordered-input" { name = a endpoint = "left:reconstructor" }
+                   { name = b endpoint = "right:reconstructor" } ]
+        outputs = [ "right:output" ]
+    }
+    """; algorithms=FilterGraphAlgorithms.algorithms())
+    node = PipeWireNode(graph; connect=false)
+    plans() = map(n -> n.prepared.plan.matrix, graph.nodes)
+    try
+        original = plans()
+        token = api.retain_parameters!(node; parameter_buffers=3)
+        for update in (:a => fill(2f0, 3, 5), :b => fill(3f0, 2, 3))
+            replace_parameters!(node, update)
+            @test api._adopt_pending_parameters!(node.owner)
+        end
+        changed = plans()
+        @test changed != original
+        token = api.switch_parameters!(node, token)
+        @test api._adopt_pending_parameters!(node.owner)
+        @test plans() === original
+        for name in (:left, :right)
+            @test api.parameter_status(node, name).active_parameter_sequence == 2
+        end
+        api.rollback_parameters!(node, token)
+        @test api._adopt_pending_parameters!(node.owner)
+        @test plans() === changed
+    finally
+        close(node)
+    end
+end

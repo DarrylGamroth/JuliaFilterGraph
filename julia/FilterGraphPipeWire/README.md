@@ -67,16 +67,15 @@ original plans for the affected nodes. Confirm the new active sequences
 after the next graph boundary. Workspaces and feedback history continue
 from the current frame.
 
-While a checkpoint protects the previous array, a further update of that
+By default, while a checkpoint protects the previous array, an update of that
 port reports busy. The native worker can retry. Restore the checkpoint or
 call `retain_parameters!` again to make the current plan the new rollback
 target before publishing another update.
 
 The owner keeps one checkpoint. Its token is local to that owner and
-single-use. A second checkpoint replaces it. A later control snapshot
-invalidates rollback, including an intervening property change. A failed
-preparation leaves the checkpoint available. This API does not add a
-remote control command or retain a PipeWire buffer.
+single-use. A second checkpoint replaces it. An intervening property change
+invalidates rollback. A failed preparation leaves the checkpoint available.
+This API does not add a remote control command or retain a PipeWire buffer.
 
 ### Alternating between two resident plans
 
@@ -93,8 +92,23 @@ algorithm. Confirm that the active sequence has advanced to the expected
 requested sequence. After a lost reply, read it again before issuing another
 request. Verify delivery of the corresponding command separately. To return
 once and release the pair use `rollback_parameters!` with the latest token.
-Preparing a third plan with both resident plans still protected requires
-additional storage.
+
+### Retaining A through subsequent uploads
+
+With A active on an ordinary complete-frame CPU graph, call
+`checkpoint = FilterGraphPipeWire.retain_parameters!(node; parameter_buffers=3)`.
+Publish B, wait for adoption, then publish C while continuing to run B.
+A failed preparation leaves B active and A protected. A successful upload
+requests C for the next boundary. Wait for the active sequence before
+switching or rolling back. The same checkpoint restores A even after
+several ordinary replacements, including updates to different nodes.
+
+A reversible switch pins the outgoing plan. Rolling back once releases
+the checkpoint. To protect a different plan, retain it while active.
+There is still only one control writer and one pending transaction.
+Budget up to three reusable arrays per participating parameter, allocated
+as needed. A caller-owned startup array is never overwritten. The cache
+persists until the graph owner is released.
 
 ## Scheduled exposures
 

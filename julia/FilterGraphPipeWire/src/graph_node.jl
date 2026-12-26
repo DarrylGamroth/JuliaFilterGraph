@@ -668,6 +668,7 @@ struct RetainedParameters{S}
     token::ParameterCheckpoint
     saved::S
     successor::Union{Nothing,S}
+    triple::Bool
 end
 
 mutable struct PreparedGraphOwner{G,J,MS,IB,PB,OB,WI,WO,DM,PT,RT,ST,FB,CM,IG,RF,FO,PI,PO,LO,SC,D}
@@ -1491,12 +1492,14 @@ end
         requested_snapshot, pending_snapshot = _parameter_snapshots(owner, transaction)
         retained = owner.retained_parameters
         if retained !== nothing
-            # A reversible selection retains the outgoing plan. Other tokens
-            # are single-use and bound to one exact successor snapshot.
+            # In triple mode each ordinary replacement advances the expected
+            # successor, leaving the original rollback snapshot pinned.
             owner.retained_parameters = if updates isa ParameterSwitch
-                RetainedParameters(updates.next, prior_snapshot, pending_snapshot)
-            elseif retained.saved === prior_snapshot && !superseding
-                RetainedParameters(retained.token, retained.saved, pending_snapshot)
+                RetainedParameters(updates.next, prior_snapshot, pending_snapshot, retained.triple)
+            elseif updates isa Tuple && !superseding &&
+                    (retained.saved === prior_snapshot ||
+                     (retained.triple && retained.successor === prior_snapshot && !supersede))
+                RetainedParameters(retained.token, retained.saved, pending_snapshot, retained.triple)
             else
                 nothing
             end
@@ -3904,14 +3907,23 @@ function PipeWireNode(
 end
 
 """
-    retain_parameters!(node::PipeWireNode)
+    retain_parameters!(node::PipeWireNode; parameter_buffers=2)
 
 Retain one immutable Plan snapshot for the next parameter transaction on a
 complete-frame CPU node. Return a node-local, single-use checkpoint. A new
 checkpoint replaces the old one. Active workspaces and feedback history
 are never copied. Call from the serialized control owner while idle.
+
+With `parameter_buffers=3`, retain A across successive ordinary uploads of B,
+C and later replacements. A third reusable destination is allocated on demand.
+Wait for each adoption before the next request. A switch pins the outgoing
+plan in turn, while rollback consumes the checkpoint. Intervening property or
+recovery changes can invalidate the checkpoint.
 """
-function retain_parameters!(node::PipeWireNode{<:NdArrayFilter,<:PreparedGraphOwner})
+function retain_parameters!(
+    node::PipeWireNode{<:NdArrayFilter,<:PreparedGraphOwner}; parameter_buffers::Integer=2,
+)
+    parameter_buffers in (2, 3) || throw(ArgumentError("parameter_buffers must be 2 or 3"))
     isopen(node) || throw(InvalidStateException("the PipeWire Node is closed", :closed))
     owner = node.owner
     Threads.atomic_cas!(owner.control_state, _CONTROL_SLOT_AVAILABLE,
@@ -3924,7 +3936,7 @@ function retain_parameters!(node::PipeWireNode{<:NdArrayFilter,<:PreparedGraphOw
             snapshot.recovery == GraphRecoveryStatus() ||
             throw(ArgumentError("retention requires an ordinary complete-frame CPU Graph"))
         token = ParameterCheckpoint()
-        owner.retained_parameters = RetainedParameters(token, snapshot, nothing)
+        owner.retained_parameters = RetainedParameters(token, snapshot, nothing, parameter_buffers == 3)
         return token
     finally
         owner.control_state[] = _CONTROL_SLOT_AVAILABLE
@@ -3935,11 +3947,12 @@ function _rollback_transaction(owner, token::ParameterCheckpoint, snapshot)
     retained = owner.retained_parameters
     retained !== nothing && retained.token === token && retained.successor === snapshot ||
         throw(InvalidStateException("checkpoint does not match the active transaction", :stale))
-    # Only the last transaction's affected nodes are adopted. No parameter
-    # replacement, coefficient conversion or workspace reset runs here.
-    return FilterGraphs._parameter_transaction(
-        owner.graph, retained.saved.plans, owner.parameter_transaction.touched,
-    )
+    # A pinned snapshot may span transactions affecting disjoint nodes.
+    # Sequence counters advance monotonically for each touched node.
+    touched = retained.triple ?
+        map(!=, retained.saved.active_parameter_sequences, snapshot.active_parameter_sequences) :
+        owner.parameter_transaction.touched
+    return FilterGraphs._parameter_transaction(owner.graph, retained.saved.plans, touched)
 end
 
 """

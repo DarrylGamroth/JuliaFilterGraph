@@ -5,6 +5,7 @@ mutable struct ParameterStorage{A,F}
     storage::F
     first::A
     second::Union{Nothing,A}
+    third::Union{Nothing,A}
 end
 
 _spare_storage(active) = nothing
@@ -17,7 +18,7 @@ function _reserve_parameter!(owner, key, ::FilterGraphs.ParameterInput{I,Name}) 
     isnothing(contract) && return
     spare = _spare_storage(contract.storage(prepared.plan))
     isnothing(spare) && return
-    owner.parameter_storage[key] = ParameterStorage(I, contract.storage, spare, nothing)
+    owner.parameter_storage[key] = ParameterStorage(I, contract.storage, spare, nothing, nothing)
     return nothing
 end
 
@@ -51,17 +52,25 @@ function _inactive_update(owner, snapshot, update)
     active = slot.storage(snapshot.plans[slot.index])
     isnothing(active) && return update
     retained = owner.retained_parameters
+    saved = nothing
     if retained !== nothing && retained.successor === snapshot
         saved = slot.storage(retained.saved.plans[slot.index])
-        saved === active || return nothing
+        saved === active || retained.triple || return nothing
     end
-    if active !== slot.first
+    if slot.first !== active && slot.first !== saved
         destination = slot.first
-    else
-        if isnothing(slot.second)
-            slot.second = _spare_storage(slot.first)
-        end
+    elseif isnothing(slot.second)
+        destination = slot.second = _spare_storage(slot.first)
+    elseif slot.second !== active && slot.second !== saved
         destination = slot.second
+    else
+        # Two distinct internal arrays are in use. Startup storage belongs to
+        # the caller and never counts as a writable destination.
+        retained !== nothing && retained.triple || return nothing
+        if isnothing(slot.third)
+            slot.third = _spare_storage(slot.first)
+        end
+        destination = slot.third
     end
     return name => FilterGraphAlgorithms._InactiveParameter(source, destination)
 end
