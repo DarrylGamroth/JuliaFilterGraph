@@ -116,3 +116,46 @@ end
         close(node)
     end
 end
+
+@testset "Resident plans alternate by identity with one-use acknowledgements" begin
+    api = FilterGraphPipeWire
+    node = PipeWireNode(storage_graph(); connect=false)
+    other = PipeWireNode(storage_graph(); connect=false)
+    adopt!() = api._adopt_pending_parameters!(node.owner)
+    status() = api.parameter_status(node, :project)
+    current() = only((@atomic :acquire node.owner.control_snapshot).plans).matrix
+    try
+        replace_parameters!(node, :matrix => fill(1f0, 3, 5))
+        @test adopt!()
+        a = current()
+        token = api.retain_parameters!(node)
+        @test_throws InvalidStateException api.switch_parameters!(node, token)
+        replace_parameters!(node, :matrix => fill(2f0, 3, 5))
+        @test_throws InvalidStateException api.switch_parameters!(node, token)
+        @test adopt!()
+        b = current()
+        @test a !== b
+        @test_throws InvalidStateException api.switch_parameters!(other, token)
+        for generation in 3:102
+            old = token
+            token = api.switch_parameters!(node, old)
+            @test status().active_parameter_sequence == generation - 1
+            @test status().requested_parameter_sequence == generation
+            @test_throws InvalidStateException api.switch_parameters!(node, token)
+            @test_throws InvalidStateException api.rollback_parameters!(node, old)
+            @test adopt!() && !adopt!()
+            @test status().active_parameter_sequence == generation
+            @test current() === (isodd(generation) ? a : b)
+            @test_throws InvalidStateException api.switch_parameters!(node, old)
+            @test_throws InvalidStateException replace_parameters!(node, :matrix => zeros(Float32, 3, 5))
+        end
+        @test api.rollback_parameters!(node, token) === node && adopt!()
+        @test current() === a && all(==(1f0), a) && all(==(2f0), b)
+        @test_throws InvalidStateException api.switch_parameters!(node, token)
+        replace_parameters!(node, :matrix => fill(3f0, 3, 5))
+        @test adopt!() && current() === b
+    finally
+        close(node)
+        close(other)
+    end
+end

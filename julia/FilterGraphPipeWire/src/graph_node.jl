@@ -657,6 +657,13 @@ include("parameter_storage.jl")
 # by the owner. Its successor is the exact snapshot published on adoption.
 mutable struct ParameterCheckpoint end
 
+# The next token is prepared before publication. Only the serialized writer
+# accesses the checkpoint pair. The callback uses the ordinary transaction.
+struct ParameterSwitch
+    previous::ParameterCheckpoint
+    next::ParameterCheckpoint
+end
+
 struct RetainedParameters{S}
     token::ParameterCheckpoint
     saved::S
@@ -1417,7 +1424,7 @@ end
 @noinline Base.@nospecializeinfer function _stage_parameter_updates!(
     owner::PreparedGraphOwner,
     trace::Union{Nothing,GraphParameterTrace},
-    @nospecialize(updates::Union{Tuple{Vararg{Pair}},ParameterCheckpoint}),
+    @nospecialize(updates::Union{Tuple{Vararg{Pair}},ParameterCheckpoint,ParameterSwitch}),
     supersede::Bool,
 )
     owner.join isa FilterGraphs.PreparedComposition && FilterGraphs._require_composition_updates(owner.join)
@@ -1454,11 +1461,13 @@ end
                 throw(ArgumentError("pending transaction is not the same physical offset without calibration changes"))
         end
         if snapshot.recovery.closure_inhibited &&
-                (updates isa ParameterCheckpoint || !_recovery_offset_clear(owner.graph, updates))
+                (!(updates isa Tuple) || !_recovery_offset_clear(owner.graph, updates))
             throw(InvalidStateException(
                 "parameter mutation is inhibited during recovery except clearing one physical offset", :inhibited))
         end
-        transaction = if updates isa ParameterCheckpoint
+        transaction = if updates isa ParameterSwitch
+            _rollback_transaction(owner, updates.previous, snapshot)
+        elseif updates isa ParameterCheckpoint
             _rollback_transaction(owner, updates, snapshot)
         elseif !isempty(owner.parameter_storage) && !supersede
             candidate = _storage_transaction(owner, snapshot, updates)
@@ -1482,9 +1491,11 @@ end
         requested_snapshot, pending_snapshot = _parameter_snapshots(owner, transaction)
         retained = owner.retained_parameters
         if retained !== nothing
-            # Bind the checkpoint to exactly one new adoption. A rollback,
-            # supersession or intervening control update retires it.
-            owner.retained_parameters = if retained.saved === prior_snapshot && !superseding
+            # A reversible selection retains the outgoing plan. Other tokens
+            # are single-use and bound to one exact successor snapshot.
+            owner.retained_parameters = if updates isa ParameterSwitch
+                RetainedParameters(updates.next, prior_snapshot, pending_snapshot)
+            elseif retained.saved === prior_snapshot && !superseding
                 RetainedParameters(retained.token, retained.saved, pending_snapshot)
             else
                 nothing
@@ -3948,7 +3959,31 @@ function rollback_parameters!(
         throw(InvalidStateException("a control transaction is pending", :busy))
     return node
 end
-public retain_parameters!, rollback_parameters!
+"""
+    switch_parameters!(node::PipeWireNode, checkpoint)
+
+Request the other resident CPU parameter plan and return a fresh checkpoint
+for the reverse direction. First call [`retain_parameters!`](@ref) with A
+active and adopt B normally. Each switch consumes its input checkpoint on
+acceptance. Wait for [`parameter_status`](@ref) to report the expected active
+sequence on each affected node before switching back. Acknowledgement
+confirms adoption, not successful downstream delivery.
+
+The two snapshots share the live workspace. Selection never rebuilds the
+coefficients. Use [`rollback_parameters!`](@ref) for a final return that
+releases the pair, or retain the current plan again to start a new pair.
+A failed request leaves the checkpoint usable unless already stale.
+"""
+function switch_parameters!(
+    node::PipeWireNode{<:NdArrayFilter,<:PreparedGraphOwner}, checkpoint::ParameterCheckpoint,
+)
+    isopen(node) || throw(InvalidStateException("the PipeWire Node is closed", :closed))
+    request = ParameterSwitch(checkpoint, ParameterCheckpoint())
+    _stage_parameter_updates!(node.owner, nothing, request, false) ||
+        throw(InvalidStateException("a control transaction is pending", :busy))
+    return request.next
+end
+public retain_parameters!, rollback_parameters!, switch_parameters!
 
 """
     replace_parameters!(node::PipeWireNode, updates::Pair...; supersede=false)
