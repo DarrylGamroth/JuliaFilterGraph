@@ -29,6 +29,28 @@ Preparation accepts owned initial Parameter arrays or a callback receiving
 parameter formats. Row-block execution and GPU capture are explicit keyword
 selections. Validation and parameter adoption precede capture and publication.
 
+## Choosing a live parameter layout
+
+Declare the consumer's exact order once, during graph construction. For
+a Julia matrix publisher keep the frame ports row-major and accept
+column-major coefficients on the external port named `matrix`.
+
+```julia
+node = PipeWireNode(graph; connect=false, boundary_layout=RowMajorLayout(),
+    parameter_layouts=(matrix=ColumnMajorLayout(),))
+```
+
+The equivalent service options are `--boundary-layout row-major
+--parameter-layout matrix column-major`. Repeat the second option once
+per override. Use the external port name, including any graph alias.
+The remaining ports inherit their normal layout. The shape, schema and
+logical coordinates stay the same. Startup files keep their existing
+order. Captured services do not accept live layout overrides.
+
+The source must offer the declared order during native format negotiation.
+A column-major FP32 matrix can be copied directly from the loan into
+inactive Julia storage. Keep row-major for peers that require that order.
+
 ## Reusing live parameter storage
 
 A CPU graph with live parameter ports checks the

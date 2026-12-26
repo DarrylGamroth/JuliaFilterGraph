@@ -33,9 +33,10 @@ end
 function _port_bindings(
     formats::NamedTuple,
     boundary_layout::Union{Nothing,ArrayLayout}=nothing,
+    layouts::NamedTuple=NamedTuple(),
 )
-    bindings = map(values(formats)) do format
-        PortBinding(format, boundary_layout)
+    bindings = map(keys(formats)) do name
+        PortBinding(formats[name], get(layouts, name, boundary_layout))
     end
     return NamedTuple{keys(formats)}(bindings)
 end
@@ -141,14 +142,16 @@ function _append_graph_ports!(
     base_rate;
     parameter::Bool=false,
     boundary_layout::Union{Nothing,ArrayLayout}=nothing,
+    layouts::NamedTuple=NamedTuple(),
 )
     for (name, format) in pairs(formats)
+        layout = get(layouts, name, boundary_layout)
         push!(
             ports,
             NdArrayFilterPort(
                 String(name),
                 direction,
-                _ndarray_format(format, base_rate; boundary_layout);
+                _ndarray_format(format, base_rate; boundary_layout=layout);
                 schema=format.schema,
                 parameter,
             ),
@@ -161,10 +164,11 @@ function _graph_ports(
     graph::PreparedGraph,
     base_rate;
     boundary_layout::Union{Nothing,ArrayLayout}=nothing,
+    parameter_layouts::NamedTuple=NamedTuple(),
 )
     return _graph_ports(
         graph.input_formats, graph.parameter_formats, graph.output_formats,
-        base_rate; boundary_layout,
+        base_rate; boundary_layout, parameter_layouts,
     )
 end
 
@@ -174,6 +178,7 @@ function _graph_ports(
     output_formats::NamedTuple,
     base_rate;
     boundary_layout::Union{Nothing,ArrayLayout}=nothing,
+    parameter_layouts::NamedTuple=NamedTuple(),
 )
     ports = NdArrayFilterPort[]
     sizehint!(
@@ -193,7 +198,7 @@ function _graph_ports(
         PipeWireAO.DIRECTION_INPUT,
         nothing;
         parameter=true,
-        boundary_layout,
+        boundary_layout, layouts=parameter_layouts,
     )
     _append_graph_ports!(
         ports,
@@ -792,6 +797,7 @@ function PreparedGraphOwner(
     join,
     boundary_layout::Union{Nothing,ArrayLayout}=nothing,
     ; defer_first_input::Bool=false, trace_callbacks::Int=0,
+    parameter_layouts::NamedTuple=NamedTuple(),
     feedback::Union{Nothing,Pair{Symbol,Symbol}}=nothing,
     ingress::NamedTuple=NamedTuple(),
     frame_observer=nothing,
@@ -804,7 +810,13 @@ function PreparedGraphOwner(
         ArgumentError("frame observation requires a complete-frame Graph or composition"),
     )
     input_bindings = _port_bindings(graph.input_formats, boundary_layout)
-    parameter_bindings = _port_bindings(graph.parameter_formats, boundary_layout)
+    for (name, layout) in pairs(parameter_layouts)
+        haskey(graph.parameter_formats, name) ||
+            throw(ArgumentError("unknown Parameter Port $name"))
+        layout isa Union{ColumnMajorLayout,RowMajorLayout} ||
+            throw(ArgumentError("expected a row-major or column-major layout for $name"))
+    end
+    parameter_bindings = _port_bindings(graph.parameter_formats, boundary_layout, parameter_layouts)
     output_bindings = _port_bindings(graph.output_formats, boundary_layout)
     warm_outputs = _warm_buffers(output_bindings)
     local_output === nothing || (join === nothing && !defer_first_input) || throw(
@@ -3580,7 +3592,7 @@ end
 """
     PipeWireNode(graph::PreparedGraph; name, remote=nothing, rate=nothing,
                  boundary_layout=nothing, connect=true, fifo_inputs=false,
-                 staged_rdma=nothing, parameter_ports=true,
+                 staged_rdma=nothing, parameter_ports=true, parameter_layouts=(;),
                  run_control=false, frame_observer=nothing, local_output=nothing, property_observer=nothing,
                  property_info=PipeWireAO.SPA.PropInfo[], property_getter=nothing)
 
@@ -3592,7 +3604,10 @@ Publish one prepared Julia Filter Graph as one standalone PipeWire ndarray
 Node. `rate` is the Graph deployment base rate; each external Algorithm Port
 ratio is multiplied by it using FGN semantics.
 
-`boundary_layout` may override the layout published to PipeWire. The borrowed
+`boundary_layout` sets the default layout published to PipeWire.
+`parameter_layouts` overrides individual live Parameter Ports, for example
+`(matrix=ColumnMajorLayout(),)` with row-major frame data. Logical shape
+and schema stay fixed. PipeWire must negotiate each declared format. The borrowed
 array boundary maps multidimensional indices to the negotiated memory order,
 so scientific Graph code retains Julia's logical indexing without copying the
 PipeWire payload.
@@ -3738,6 +3753,7 @@ function PipeWireNode(
     input_metadata::NamedTuple=NamedTuple(),
     output_metadata::NamedTuple=NamedTuple(),
     boundary_layout::Union{Nothing,ArrayLayout}=nothing,
+    parameter_layouts::NamedTuple=NamedTuple(),
     connect::Bool=true,
     fifo_inputs::Bool=false,
     parameter_ports::Bool=true,
@@ -3759,9 +3775,12 @@ function PipeWireNode(
     feedback !== nothing && defer_first_input && throw(
         ArgumentError("feedback delay cannot be combined with deferred first input"),
     )
+    parameter_ports || isempty(parameter_layouts) ||
+        throw(ArgumentError("parameter_layouts requires live Parameter Ports"))
     owner = PreparedGraphOwner(
         graph, nothing, boundary_layout;
-        defer_first_input, trace_callbacks, feedback, ingress, frame_observer, local_output, diagnostics,
+        parameter_layouts, defer_first_input, trace_callbacks, feedback, ingress,
+        frame_observer, local_output, diagnostics,
     )
     input_formats = isnothing(feedback) ? graph.input_formats :
         _without_port(graph.input_formats, feedback.first)
@@ -3773,7 +3792,7 @@ function PipeWireNode(
         parameter_ports ? graph.parameter_formats : NamedTuple(),
         output_formats,
         rate;
-        boundary_layout,
+        boundary_layout, parameter_layouts,
     )
     ports = _metadata_ports(ports, input_metadata, output_metadata)
     return _pipewire_graph_node(

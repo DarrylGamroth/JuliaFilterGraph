@@ -251,3 +251,24 @@ end
         close(node)
     end
 end
+
+@testset "Parameter layout is independent of data port layout" begin
+    api = FilterGraphPipeWire
+    graph = storage_graph()
+    layouts = (; matrix=ColumnMajorLayout())
+    row = RowMajorLayout()
+    @test_throws ArgumentError PipeWireNode(graph; connect=false, parameter_layouts=(; typo=row))
+    @test_throws ArgumentError PipeWireNode(graph; connect=false, parameter_layouts=layouts,
+        parameter_ports=false)
+    @test_throws ArgumentError PipeWireNode(graph; connect=false, parameter_layouts=(; matrix=:row))
+    node = PipeWireNode(graph; connect=false, boundary_layout=row, parameter_layouts=layouts)
+    try
+        ports = api._graph_ports(graph, nothing; boundary_layout=row, parameter_layouts=layouts)
+        @test only(filter(p -> p.parameter, ports)).format.layout == NdArray.COLUMN_MAJOR
+        @test all(p -> p.parameter || p.format.layout == NdArray.ROW_MAJOR, ports)
+        @test node.owner.parameter_bindings.matrix isa api.PortBinding{Float32,2,ColumnMajorLayout}
+        @test only(node.owner.input_bindings) isa api.PortBinding{Float32,1,RowMajorLayout}
+    finally
+        close(node)
+    end
+end

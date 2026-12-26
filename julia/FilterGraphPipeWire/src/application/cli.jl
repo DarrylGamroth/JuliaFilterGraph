@@ -11,6 +11,8 @@ Options:
   --channel-unit PORT CHANNEL UNITS
                                Declare source units for a named output channel (repeat)
   --boundary-layout LAYOUT     Published layout: graph, row-major, or column-major
+  --parameter-layout PORT LAYOUT
+                               Set one live parameter to row-major or column-major (repeat)
   --fifo-inputs                Preserve every queued progressive frame-data block
   --session-run-control        Start stopped and accept RTC owner-control requests
   --algorithm-package PACKAGE  Add PACKAGE.algorithms(); may be repeated
@@ -91,6 +93,7 @@ function parse_arguments(args)
     remote = get(ENV, "PIPEWIREAO_REMOTE", nothing)
     rate = nothing
     boundary_layout = nothing
+    parameter_layouts = NamedTuple()
     channel_units = Dict{String,Dict{String,String}}()
     packages = String[]
     algorithms = String[]
@@ -128,6 +131,16 @@ function parse_arguments(args)
             fifo_inputs = true
         elseif argument == "--no-builtins"
             builtins = false
+        elseif argument == "--parameter-layout"
+            index + 2 <= length(args) || usage_error("--parameter-layout requires PORT LAYOUT")
+            port, value = args[index + 1], args[index + 2]
+            isempty(strip(port)) && usage_error("--parameter-layout requires a nonempty Port")
+            parameter_name = Symbol(port)
+            haskey(parameter_layouts, parameter_name) && usage_error("repeated layout for $port")
+            value in ("row-major", "column-major") ||
+                usage_error("--parameter-layout requires row-major or column-major")
+            parameter_layouts = (; parameter_layouts..., parameter_name => parse_boundary_layout(value))
+            index += 2
         elseif argument == "--parameter"
             index + 4 <= length(args) || usage_error(
                 "--parameter requires PORT TYPE DIMS PATH",
@@ -263,6 +276,8 @@ function parse_arguments(args)
     !isnothing(capture_backend) && !isnothing(boundary_layout) && usage_error(
         "--boundary-layout is not supported with --capture-backend",
     )
+    !isnothing(capture_backend) && !isempty(parameter_layouts) &&
+        usage_error("--parameter-layout is not supported with --capture-backend")
     !isnothing(capture_backend) && fifo_inputs && usage_error(
         "--fifo-inputs is not supported with --capture-backend",
     )
@@ -297,6 +312,7 @@ function parse_arguments(args)
         remote,
         rate,
         boundary_layout,
+        parameter_layouts,
         channel_units,
         packages=Tuple(packages),
         algorithms=Tuple(algorithms),
