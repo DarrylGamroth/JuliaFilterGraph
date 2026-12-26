@@ -78,6 +78,24 @@ invalidates rollback, including an intervening property change. A failed
 preparation leaves the checkpoint available. This API does not add a
 remote control command or retain a PipeWire buffer.
 
+### Alternating between two resident plans
+
+To keep both plans selectable, use
+`checkpoint = FilterGraphPipeWire.switch_parameters!(node, checkpoint)`.
+This stages the saved plan and returns a new token for the other direction.
+Keep that token until the next acknowledged selection. For example, with
+A active, retain A, then publish and confirm B. Switch to A and confirm,
+then use the returned checkpoint to switch to B. Each request consumes
+exactly one token. A busy request consumes none.
+
+Read `FilterGraphPipeWire.parameter_status(node, name)` for each affected
+algorithm. Confirm that the active sequence has advanced to the expected
+requested sequence. After a lost reply, read it again before issuing another
+request. Verify delivery of the corresponding command separately. To return
+once and release the pair use `rollback_parameters!` with the latest token.
+Preparing a third plan with both resident plans still protected requires
+additional storage.
+
 ## Scheduled exposures
 
 Call `service_scheduled_inputs!` on the host that serializes registrations,
