@@ -64,7 +64,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: DarrylGamroth/PipeWireAO.jl
-          ref: be712b6b79501f695dca57a1d18b50aca64e6ef9
+          ref: 8be0affb1dd31e326a3acc61e3a4065ea353a27e
           path: bindings
           persist-credentials: false
       - name: Check out native device-loan implementation

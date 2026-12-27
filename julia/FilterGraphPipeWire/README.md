@@ -240,7 +240,7 @@ large enough for the record. If every negotiated buffer is too small, the
 output needs a larger metadata allocation.
 
 Scientific algorithms remain in FilterGraphAlgorithms. Use PipeWireAO.jl
-0.9.10 and PipeWireAO_jll 4.0.13+0 or newer within the supported majors.
+0.10.x and PipeWireAO_jll 5.x. Rebuild all native plugins for the same SDK.
 
 ## Progressive CUDA readout
 
@@ -302,9 +302,9 @@ ingress timeout alone cannot guarantee end-to-end delivery.
 
 The two RDMA modes are synchronous and mutually exclusive. Both require
 a capable peer, a GPUDirect-enabled native library and the
-[device-loan bindings](https://github.com/DarrylGamroth/PipeWireAO.jl/blob/b151ea4ff746de0b77bbb604f17a93c69087b827/README.md#gpudirect-rdma-buffer-loans).
-That guide covers setup, slot numbering and teardown. Installing the original
-4.0.13 SDK alone is insufficient. Keep asynchronous host publication and
+[device-loan bindings](https://github.com/DarrylGamroth/PipeWireAO.jl/blob/8be0affb1dd31e326a3acc61e3a4065ea353a27e/README.md#gpudirect-rdma-buffer-loans).
+That guide covers setup, slot numbering and teardown. The portable
+SDK 5 artifact has GPUDirect disabled. Keep asynchronous host publication and
 device-loan execution on separate nodes.
 
 A dedicated PipeWire coordinator can use `RDMAExecution` with the matching
