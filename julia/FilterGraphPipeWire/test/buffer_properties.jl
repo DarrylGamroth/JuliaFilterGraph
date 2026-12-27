@@ -201,8 +201,8 @@ function with_properties_private_core(f, prefix)
         ]
         """)
         environment = Dict("XDG_RUNTIME_DIR"=>runtime, "PIPEWIREAO_RUNTIME_DIR"=>runtime,
-            "PIPEWIREAO_CONFIG_DIR"=>configuration, "PIPEWIREAO_MODULE_DIR"=>joinpath(libdir,"pipewire-ao-0.3"),
-            "PIPEWIREAO_SPA_PLUGIN_DIR"=>joinpath(libdir,"spa-ao-0.2"), "PIPEWIREAO_DEBUG"=>"0",
+            "PIPEWIREAO_CONFIG_DIR"=>configuration, "PIPEWIREAO_MODULE_DIR"=>joinpath(libdir,"pipewire-ao-5.0"),
+            "PIPEWIREAO_SPA_PLUGIN_DIR"=>joinpath(libdir,"spa-ao-5.0"), "PIPEWIREAO_DEBUG"=>"0",
             "LD_LIBRARY_PATH"=>libdir*":"*get(ENV,"LD_LIBRARY_PATH",""), "JULIA_RTC_TRACE_GC"=>"1")
         open(joinpath(directory,"core.log"), "w+") do log
             daemon = run(pipeline(addenv(`$(joinpath(prefix,"bin","pipewire-ao")) -c core.conf`, environment);

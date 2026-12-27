@@ -53,7 +53,7 @@ sensor_name(port) = "example.multirate.sensor.$port"
 receiver_name(port) = "example.multirate.ingress.$port"
 
 function node_global(registry, name)
-    matches = find_globals(registry; interface="PipeWire:Interface:Node",
+    matches = find_globals(registry; interface=NODE_INTERFACE,
         properties=("node.name" => name,))
     return isempty(matches) ? nothing : only(matches).id
 end
@@ -62,7 +62,7 @@ function link_ports(registry, sensor, receiver)
     out_node, in_node = node_global(registry, sensor), node_global(registry, receiver)
     out_node === nothing && return nothing
     in_node === nothing && return nothing
-    ports(node, direction) = find_globals(registry; interface="PipeWire:Interface:Port",
+    ports(node, direction) = find_globals(registry; interface=PORT_INTERFACE,
         properties=("node.id" => string(node), "port.direction" => direction))
     out, inp = ports(out_node, "out"), ports(in_node, "in")
     isempty(out) && return nothing
@@ -71,7 +71,7 @@ function link_ports(registry, sensor, receiver)
 end
 
 function link_sensor(core, topology)
-    return create_object(core, "link-factory", Link; properties=(
+    return create_object(core, LINK_FACTORY, Link; properties=(
         "link.output.node" => string(topology.out_node),
         "link.output.port" => string(topology.out_port),
         "link.input.node" => string(topology.in_node),

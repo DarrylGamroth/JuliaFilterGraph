@@ -17,7 +17,7 @@ ForwardDiff = "0.10, 1"
 FilterGraphAlgorithms = "0.14"
 FilterGraphs = "0.12.1"
 LinearAlgebra = "1.13"
-PipeWireAO = "0.9.10"
+PipeWireAO = "0.10"
 UnsafeArrays = "1"
 julia = "1.13"
 

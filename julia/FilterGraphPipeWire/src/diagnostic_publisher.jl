@@ -90,7 +90,7 @@ function DiagnosticPublisher(name::AbstractString, port::Symbol, format::Algorit
     Base.ENDIAN_BOM == 0x04030201 || throw(ArgumentError("ndarray diagnostic output requires a little-endian host"))
     capacity > 0 || throw(ArgumentError("diagnostic capacity must be positive"))
     wire_format = _diagnostic_format(format, hz, base_rate, boundary_layout)
-    payload_size(wire_format) <= typemax(Int32) ||
+    payload_size(wire_format) <= typemax(Int64) ||
         throw(ArgumentError("diagnostic payload exceeds the SPA buffer-size range"))
     requirements = _diagnostic_metadata(metadata)
     channels = _source_channels((NdArrayFilterPort(String(port), PipeWireAO.DIRECTION_OUTPUT,
