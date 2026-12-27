@@ -1,3 +1,8 @@
+# Shared scalar transitions for the CPU, captured control nodes and fused
+# zonal execution. The bounded pole product rounds before the residual FMA.
+@inline _back_calculate(output, feedback, gain) = fma(-gain, feedback, output)
+@inline _closed_loop_step(state, residual, gain, pole) = fma(gain, residual, pole * state)
+
 """
     ClosedLoopCorrectionPlan(...)
 
@@ -285,7 +290,7 @@ function process!(
             feedback = constraint_feedback[index]
             workspace.realized[index] = output - feedback
             workspace.candidate_state[index] =
-                fma(-plan.anti_windup_gain, feedback, output)
+                _back_calculate(output, feedback, plan.anti_windup_gain)
         end
         if !iszero(plan.hidden_mode_count)
             mul!(
@@ -321,7 +326,7 @@ function process!(
         residual_error,
     )
         state = workspace.candidate_state[index]
-        output = fma(plan.gain, residual_error[index], plan.pole * state)
+        output = _closed_loop_step(state, residual_error[index], plan.gain, plan.pole)
         finite_output = finite_output & (isfinite(state) & isfinite(output))
         workspace.candidate_output[index] = output
     end

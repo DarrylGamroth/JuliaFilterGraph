@@ -75,7 +75,7 @@ _prepare_mode_expansion(::FilterGraphAlgorithms.SelectionProjection, device, mat
                 output = committed_output[index]
                 realized[index] = closed ? output - value : zero(eltype(realized))
                 candidate_state[index] = closed ?
-                    (no_hidden_modes ? fma(-anti_windup_gain, value, output) :
+                    (no_hidden_modes ? FilterGraphAlgorithms._back_calculate(output, value, anti_windup_gain) :
                         output - anti_windup_gain * value) : committed_state[index]
             end
             isfinite(value) || (failure = true)
@@ -141,7 +141,7 @@ end
             if isempty(hidden_modes)
                 # The zero-mode integrator follows CPU rounding explicitly:
                 # round the pole product before fusing the residual product.
-                @inbounds value = fma(gain, residual_error[index], pole * state)
+                @inbounds value = FilterGraphAlgorithms._closed_loop_step(state, residual_error[index], gain, pole)
             else
                 hidden = _expand_mode(expansion, hidden_in_state, hidden_modes, index)
                 if previous

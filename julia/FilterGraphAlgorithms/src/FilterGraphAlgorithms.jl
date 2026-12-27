@@ -18,7 +18,7 @@ export required_sample_metadata
 
 using LinearAlgebra
 using SparseArrays: SparseMatrixCSC, rowvals, nonzeros, nzrange
-using SIMD: Vec
+using SIMD: Vec, vload
 import FFTW
 import SimpleChains
 import Statistics
@@ -83,12 +83,18 @@ include("algorithms/wavefront_sensor/shack_hartmann_weighted_centroid.jl")
 include("algorithms/wavefront_sensor/dense_reconstruction.jl")
 include("algorithms/wavefront_sensor/reconstructor_operators.jl")
 include("algorithms/wavefront_sensor/dense_vector_reconstruction.jl")
+include("algorithms/wavefront_sensor/compact_reconstruction.jl")
+include("algorithms/wavefront_sensor/progressive_compact.jl")
+include("algorithms/wavefront_sensor/local_filter_bank.jl")
+include("algorithms/wavefront_sensor/piston_correction.jl")
 include("algorithms/vector/physical_offset_reference.jl")
 include("algorithms/wavefront_sensor/incremental_dense_reconstruction.jl")
 include("algorithms/wavefront_sensor/shack_hartmann_reconstruction.jl")
 include("algorithms/wavefront_sensor/pyramid_pixel.jl")
 include("algorithms/wavefront_sensor/pyramid_pupil_image.jl")
 include("algorithms/wavefront_sensor/pyramid_pupil_flux.jl")
+include("algorithms/wavefront_sensor/pyramid_whitening.jl")
+include("algorithms/deformable_mirror/fixed_zero_vdm.jl")
 include("algorithms/wavefront_sensor/pupil_support.jl")
 include("algorithms/wavefront_sensor/pyramid_image.jl")
 include("algorithms/wavefront_sensor/bi_o_edge_image.jl")
@@ -119,6 +125,7 @@ include("algorithms/deformable_mirror/pdm_command_power_limit.jl")
 include("algorithms/deformable_mirror/inter_actuator_stroke_limit.jl")
 include("algorithms/deformable_mirror/pdm_stroke_optimization.jl")
 include("algorithms/deformable_mirror/pdm_command.jl")
+include("algorithms/deformable_mirror/coupled_surface.jl")
 include("algorithms/control/corrector_allocation.jl")
 include("algorithms/deformable_mirror/pdm_feedback_to_vdm.jl")
 include("algorithms/deformable_mirror/vdm_feedback_to_controller.jl")
@@ -197,6 +204,8 @@ algorithms() = (
     PyramidImageF32,
     PyramidPupilImageF32,
     PyramidPupilFluxU16F64,
+    PyramidWhiteningU16F32,
+    FixedZeroVdmToPdmF32,
     BiOEdgeImageF32,
     ZernikePupilSignalF32,
     CurvaturePairedImageF32,
@@ -207,6 +216,10 @@ algorithms() = (
     PyramidReadoutMeasurementBlockF32,
     IncrementalDenseReconstructorF32,
     DenseVectorReconstructorF32,
+    CompactReconstructorF32,
+    LocalFilterBankF32,
+    NeighbourRegularizationF32,
+    DifferentialPistonF32,
     ClosedLoopCorrectionF32,
     ClosedLoopIntegratorF32,
     ValidityGatedClosedLoopIntegratorF32,
@@ -475,6 +488,13 @@ export DenseReconstructorPlan
 export DenseReconstructorWorkspace
 export DenseVectorReconstructorF32
 export DenseVectorReconstructorF32Configuration
+export CompactReconstructorF32, CompactReconstructorF32Configuration
+export LocalFilterBankF32, LocalFilterBankF32Configuration, LocalFilterBankFailure
+export NeighbourRegularizationF32, NeighbourRegularizationF32Configuration, NeighbourRegularizationPlan
+export DifferentialPistonF32, DifferentialPistonF32Configuration, DifferentialPistonPlan
+export PistonCorrectionWorkspace
+export LocalFilterBankPlan, LocalFilterBankWorkspace
+export LocalFilterNonFiniteInput, LocalFilterNonFiniteOutput
 export FrameDelayF32
 export FrameDelayF32Configuration
 export ExposureMeanF32, ExposureMeanF32Configuration
@@ -783,6 +803,8 @@ export PyramidPixelImagePlan
 export PyramidPupilImageF32
 export PyramidPupilImageF32Configuration
 export PyramidPupilFluxU16F64
+export PyramidWhiteningU16F32, PyramidWhiteningU16F32Configuration
+export FixedZeroVdmToPdmF32, FixedZeroVdmToPdmF32Configuration
 export PyramidPupilFluxU16F64Configuration
 export PyramidPixelRowF32
 export PyramidPixelRowF32Configuration
@@ -1164,6 +1186,7 @@ public preserves_inputs
 public process!
 public reclaim_retired_properties!
 public recover!
+public prepare_progressive_compact, process_compact_block!, compact_readout, accept_compact_block!
 public reset!
 public splitmix64_advance
 public splitmix64_at

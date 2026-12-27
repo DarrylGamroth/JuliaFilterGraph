@@ -73,14 +73,18 @@ backend or measuring real-time performance requires separate tests.
 ## Publish hardware coverage
 
 GitHub runs the three CPU suites and uploads one Codecov flag per package.
-Each CPU job uses `--flag PACKAGE` to let CoverageTools infer uncompiled
-methods across that package's entire `src` and `ext` trees. All jobs also
-report every measured hit and zero across all packages. This keeps unused
-methods in the project denominator. Inferring from scratch in unrelated
-jobs can add a miss on an inlined function's signature even when Julia
-measured its body in the package's own tests. Individual flags show their
-contribution, so compare the combined result across commits and record
-the line counts when changing reporting methods.
+Each CPU job uses `--flag PACKAGE` to infer uncompiled methods in
+the package’s CPU and portable sources, including shared kernels in
+`ext/gpu`. The CUDA job owns the CUDA and cuTile extension entry points
+and directories. The AMDGPU job owns the AMDGPU equivalents. Each hardware
+job counts unused methods in its own extensions and contributes actual
+hits and zeros on shared code. CPU-only runs cannot measure hardware
+coverage. Compare the same flags across revisions.
+
+The combined report still infers uncompiled methods in every `src` and
+`ext` file and requires more than 90% line coverage. The regression in
+`runtests.jl` checks that the three source sets together cover that full
+denominator, including methods never invoked by a test.
 
 To add a hardware flag for the same commit, run the following **instead of**
 the local combined check above. Use a clean checkout of current `main`
@@ -95,7 +99,7 @@ bash test/coverage/gpu.sh cuda --publish
 ```
 
 The script runs the native tests, checks for fresh extension coverage
-and exports only their host line counts with `report.jl`. This
+and exports their host line counts with `report.jl`. This
 partial report has no project threshold. The combined local check retains
 its strict 90% gate.
 

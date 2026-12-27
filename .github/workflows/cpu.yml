@@ -64,7 +64,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: DarrylGamroth/PipeWireAO.jl
-          ref: b151ea4ff746de0b77bbb604f17a93c69087b827
+          ref: c2ef4f728232c1bdf25d80c501f2083c0eb7dc7c
           path: bindings
           persist-credentials: false
       - name: Check out native device-loan implementation
@@ -72,7 +72,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: DarrylGamroth/PipeWireAO
-          ref: 4b9ab5c85f3146bdafc8f9f10915f89321582cc2
+          ref: 78cdbc3e44c43a20ce198ac79f4a74ace9f7bebd
           path: native
           persist-credentials: false
       - name: Exercise RDMA bindings with the native CPU driver double

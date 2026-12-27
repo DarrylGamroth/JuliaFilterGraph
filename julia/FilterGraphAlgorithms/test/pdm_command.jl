@@ -608,4 +608,20 @@ end
     @test isequal(workspace.committed_current, demanded)
 end
 
+@testset "PDM projection endpoints coincide with the exact feasible box" begin
+    setprecision(BigFloat, 1200) do
+        for T in (Float32, Float64)
+            stroke = T(4560)
+            for x in T[0, nextfloat(zero(T)), 594.0473f0, 1600, 2960, 4560],
+                    prior in (x, -x), step in T[0, 1600, 5000]
+                lo, hi = FGA.pdm_slew_bounds(prior, -stroke, stroke, step)
+                exact_lo = max(-BigFloat(stroke), BigFloat(prior) - step)
+                exact_hi = min(BigFloat(stroke), BigFloat(prior) + step)
+                @test prevfloat(lo) < exact_lo <= lo <= prior
+                @test prior <= hi <= exact_hi < nextfloat(hi)
+            end
+        end
+    end
+end
+
 end
