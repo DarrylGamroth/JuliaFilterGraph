@@ -4,12 +4,34 @@ struct RowMajorPixelCalibrationPlan
     canonical::FilterGraphAlgorithms.PixelCalibrationPlan
     transposed::FilterGraphAlgorithms.PixelCalibrationPlan
 
+    RowMajorPixelCalibrationPlan(
+        canonical::FilterGraphAlgorithms.PixelCalibrationPlan,
+        transposed::FilterGraphAlgorithms.PixelCalibrationPlan,
+    ) = new(canonical, transposed)
+
     function RowMajorPixelCalibrationPlan(plan::FilterGraphAlgorithms.PixelCalibrationPlan)
         transposed = FilterGraphAlgorithms.PixelCalibrationPlan(
             permutedims(plan.flat), permutedims(plan.background),
         )
         return new(plan, transposed)
     end
+end
+
+# Both representations share one transaction and one retirement decision.
+function FilterGraphAlgorithms._pixel_storage(plan::RowMajorPixelCalibrationPlan, name)
+    return (; canonical=getfield(plan.canonical, name), transposed=getfield(plan.transposed, name))
+end
+
+function FilterGraphAlgorithms._reuse_parameter!(
+    contract, plan::RowMajorPixelCalibrationPlan, candidate::FilterGraphAlgorithms._InactiveParameter,
+)
+    dest = candidate.destination
+    Base.mightalias(dest.transposed, candidate.source) &&
+        throw(ArgumentError("transposed parameter storage aliases its input"))
+    primary = FilterGraphAlgorithms._InactiveParameter(candidate.source, dest.canonical)
+    canonical = FilterGraphAlgorithms._reuse_parameter!(contract, plan.canonical, primary)
+    permutedims!(dest.transposed, dest.canonical, (2, 1))
+    return RowMajorPixelCalibrationPlan(canonical, contract.prepare(plan.transposed, dest.transposed))
 end
 
 function FilterGraphAlgorithms._replace_pixel_flat(plan::RowMajorPixelCalibrationPlan, values)

@@ -114,6 +114,7 @@ include("ml_llowfs.jl")
 include("ka_cpu.jl")
 
 import FilterGraphAlgorithms
+include("parameter_storage.jl")
 
 @testset "package method ambiguities" begin
     @test isempty(Test.detect_ambiguities(FilterGraphAlgorithms; recursive=true))

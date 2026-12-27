@@ -2269,6 +2269,8 @@ include("cred2_ingress.jl")
 include("cpu_progressive_parameters.jl")
 
 include("row_major_calibration.jl")
+include("reconstructor_storage.jl")
+include("parameter_storage.jl")
 include("modal_lqg.jl")
 
 include("buffer_properties.jl")

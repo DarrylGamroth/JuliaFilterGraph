@@ -11,7 +11,7 @@ include(joinpath(@__DIR__, "data", "support", "native_callback.jl"))
     pool = RDMAPool([64, 64])
     fds = [export_dmabuf(pool, i) for i in 1:2]
     try
-        chunks = [PW.spa_chunk(4, size, 4, 0) for size in (8, 0)]
+        chunks = [PW.spa_chunk(4, size, 4, 0, 0) for size in (8, 0)]
         planes = [PW.spa_data(PW.SPA_DATA_DmaBuf, 3, fds[i], 4, 60, C_NULL,
             pointer(chunks, i)) for i in 1:2]
         buffers = [PW.spa_buffer(0, 1, C_NULL, pointer(planes, i)) for i in 1:2]
@@ -60,7 +60,7 @@ include(joinpath(@__DIR__, "data", "support", "native_callback.jl"))
                 filter = node.filter
                 GC.@preserve filter raw response source target begin
                     for publish in (false, true)
-                        chunks[2] = PW.spa_chunk(4, 0, 4, 0)
+                        chunks[2] = PW.spa_chunk(4, 0, 4, 0, 0)
                         accepted[] = publish
                         result = with_rdma_frame(pool, values(inputs), values(outputs),
                                 (8, 8), (4, 4); peer_complete=true) do stream, _, _

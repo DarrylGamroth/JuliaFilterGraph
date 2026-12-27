@@ -29,6 +29,109 @@ Preparation accepts owned initial Parameter arrays or a callback receiving
 parameter formats. Row-block execution and GPU capture are explicit keyword
 selections. Validation and parameter adoption precede capture and publication.
 
+## Choosing a live parameter layout
+
+Declare the consumer's exact order once, during graph construction. For
+a Julia matrix publisher keep the frame ports row-major and accept
+column-major coefficients on the external port named `matrix`.
+
+```julia
+node = PipeWireNode(graph; connect=false, boundary_layout=RowMajorLayout(),
+    parameter_layouts=(matrix=ColumnMajorLayout(),))
+```
+
+The equivalent service options are `--boundary-layout row-major
+--parameter-layout matrix column-major`. Repeat the second option once
+per override. Use the external port name, including any graph alias.
+The remaining ports inherit their normal layout. The shape, schema and
+logical coordinates stay the same. Startup files keep their existing
+order. Captured services do not accept live layout overrides.
+
+The source must offer the declared order during native format negotiation.
+A column-major FP32 matrix can be copied directly from the loan into
+inactive Julia storage. Keep row-major for peers that require that order.
+
+## Reusing live parameter storage
+
+A CPU graph with live parameter ports checks the
+[algorithm declaration](../FilterGraphAlgorithms/README.md#declaring-reusable-coefficients)
+for each external route. This works with renamed ports. Reuse is automatic
+for eligible FP32 reconstructor matrices, detector flats and backgrounds,
+SCC references, Shack–Hartmann reference slopes and pupil reference
+signals. A fixed graph with `parameter_ports=false` reserves nothing.
+Joins, deferred input, recovery, progressive execution owners, RDMA and
+device execution retain their existing preparation paths.
+
+The serial worker validates the format, fills the inactive array, checks
+finiteness and prepares the new plan during the PipeWire loan. The worker
+returns the loan after preparation. The frame loop adopts the entire
+transaction at a graph boundary. Failure can dirty an inactive array.
+The next attempt refills it completely. Flat and background have separate
+lifetimes. A row-major pixel plan keeps the canonical and transposed copies
+of each plane together through preparation, adoption and rollback.
+
+Budget one spare per eligible port at preparation. The first forward
+update from private storage provisions a second spare on demand. Future
+updates alternate between those two arrays. Returning repeatedly to the
+startup plan requires only the first spare. The caller's startup storage
+remains untouched. Account separately for it, packed rows and other
+derived data. Retired private arrays may be overwritten on later updates.
+Keep a checkpoint when the previous calibration must remain available.
+
+## Retaining a parameter update for rollback
+
+On an ordinary complete-frame CPU node, call
+`checkpoint = FilterGraphPipeWire.retain_parameters!(node)` before the next
+parameter transaction. Serialize control writers. Keep memory for the old
+and new plans until the decision. After the new plan is active,
+`FilterGraphPipeWire.rollback_parameters!(node, checkpoint)` stages the
+original plans for the affected nodes. Confirm the new active sequences
+after the next graph boundary. Workspaces and feedback history continue
+from the current frame.
+
+By default, while a checkpoint protects the previous array, an update of that
+port reports busy. The native worker can retry. Restore the checkpoint or
+call `retain_parameters!` again to make the current plan the new rollback
+target before publishing another update.
+
+The owner keeps one checkpoint. Its token is local to that owner and
+single-use. A second checkpoint replaces it. An intervening property change
+invalidates rollback. A failed preparation leaves the checkpoint available.
+This API does not add a remote control command or retain a PipeWire buffer.
+
+### Alternating between two resident plans
+
+To keep both plans selectable, use
+`checkpoint = FilterGraphPipeWire.switch_parameters!(node, checkpoint)`.
+This stages the saved plan and returns a new token for the other direction.
+Keep that token until the next acknowledged selection. For example, with
+A active, retain A, then publish and confirm B. Switch to A and confirm,
+then use the returned checkpoint to switch to B. Each request consumes
+exactly one token. A busy request consumes none.
+
+Read `FilterGraphPipeWire.parameter_status(node, name)` for each affected
+algorithm. Confirm that the active sequence has advanced to the expected
+requested sequence. After a lost reply, read it again before issuing another
+request. Verify delivery of the corresponding command separately. To return
+once and release the pair use `rollback_parameters!` with the latest token.
+
+### Retaining A through subsequent uploads
+
+With A active on an ordinary complete-frame CPU graph, call
+`checkpoint = FilterGraphPipeWire.retain_parameters!(node; parameter_buffers=3)`.
+Publish B, wait for adoption, then publish C while continuing to run B.
+A failed preparation leaves B active and A protected. A successful upload
+requests C for the next boundary. Wait for the active sequence before
+switching or rolling back. The same checkpoint restores A even after
+several ordinary replacements, including updates to different nodes.
+
+A reversible switch pins the outgoing plan. Rolling back once releases
+the checkpoint. To protect a different plan, retain it while active.
+There is still only one control writer and one pending transaction.
+Budget up to three reusable arrays per participating parameter, allocated
+as needed. A caller-owned startup array is never overwritten. The cache
+persists until the graph owner is released.
+
 ## Scheduled exposures
 
 Call `service_scheduled_inputs!` on the host that serializes registrations,
@@ -137,7 +240,7 @@ large enough for the record. If every negotiated buffer is too small, the
 output needs a larger metadata allocation.
 
 Scientific algorithms remain in FilterGraphAlgorithms. Use PipeWireAO.jl
-0.9.10 and PipeWireAO_jll 4.0.13+0 or newer within the supported majors.
+0.10.x and PipeWireAO_jll 5.x. Rebuild all native plugins for the same SDK.
 
 ## Progressive CUDA readout
 
@@ -199,9 +302,9 @@ ingress timeout alone cannot guarantee end-to-end delivery.
 
 The two RDMA modes are synchronous and mutually exclusive. Both require
 a capable peer, a GPUDirect-enabled native library and the
-[device-loan bindings](https://github.com/DarrylGamroth/PipeWireAO.jl/blob/b151ea4ff746de0b77bbb604f17a93c69087b827/README.md#gpudirect-rdma-buffer-loans).
-That guide covers setup, slot numbering and teardown. Installing the original
-4.0.13 SDK alone is insufficient. Keep asynchronous host publication and
+[device-loan bindings](https://github.com/DarrylGamroth/PipeWireAO.jl/blob/8be0affb1dd31e326a3acc61e3a4065ea353a27e/README.md#gpudirect-rdma-buffer-loans).
+That guide covers setup, slot numbering and teardown. The portable
+SDK 5 artifact has GPUDirect disabled. Keep asynchronous host publication and
 device-loan execution on separate nodes.
 
 A dedicated PipeWire coordinator can use `RDMAExecution` with the matching

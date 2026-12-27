@@ -94,7 +94,8 @@ function _run_service_node(options, declarations, graph, diagnostics)
             (; diagnostics, channel_units=_synchronous_units(options, keys(graph.output_formats)))
         end
         FilterGraphPipeWire.PipeWireNode(graph; common_options..., extra...,
-            boundary_layout=options.boundary_layout, fifo_inputs=options.fifo_inputs,
+            boundary_layout=options.boundary_layout, parameter_layouts=options.parameter_layouts,
+            fifo_inputs=options.fifo_inputs,
             feedback=options.feedback)
     else
         published_outputs = keys(graph.host_outputs)

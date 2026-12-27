@@ -127,9 +127,9 @@ gain, or unit conversion is inferred. Numerical failure preserves caller output.
         output(:calibrated, Float32, configuration.image_size, CALIBRATED_PIXELS_V1;
             metadata_from=:raw),
         parameter(:flat, Float32, configuration.image_size, FLAT_CALIBRATION_V1;
-            replace=(plan, values) -> _replace_pixel_flat(plan, values)),
+            replace=_replace_pixel_flat, reuse=_reuse_pixel_flat),
         parameter(:background, Float32, configuration.image_size, BACKGROUND_CALIBRATION_V1;
-            replace=(plan, values) -> _replace_pixel_background(plan, values)),
+            replace=_replace_pixel_background, reuse=_reuse_pixel_background),
     )
 
     prepare(configuration) = begin

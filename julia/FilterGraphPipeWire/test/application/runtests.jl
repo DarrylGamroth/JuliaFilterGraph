@@ -43,6 +43,13 @@ end
     @test !options.fifo_inputs
     @test isempty(options.warmup_outputs)
     @test isempty(options.algorithms)
+    @test isempty(options.parameter_layouts)
+    mixed = parse_arguments(["--graph", LEAKY, "--name", "node", "--check",
+        "--boundary-layout", "row-major",
+        "--parameter-layout", "missing", "column-major"])
+    @test mixed.name == "node"
+    @test mixed.parameter_layouts.missing isa FilterGraphAlgorithms.ColumnMajorLayout
+    @test_throws ArgumentError run_service(mixed)
     @test parse_arguments(["--graph", LEAKY, "--check", "--warmup-output=output"]).warmup_outputs == (:output,)
     row = parse_arguments([
         "--graph", ROW_GRAPH, "--check", "--execution=row-block",
@@ -72,6 +79,10 @@ end
         ["--execution", "row-block", "--capture-backend", "cuda"],
         ["--fifo-inputs", "--capture-backend", "cuda"],
         ["--boundary-layout", "row-major", "--capture-backend", "cuda"],
+        ["--parameter-layout", "p", "column-major", "--capture-backend", "cuda"],
+        ["--parameter-layout", "p", "graph"],
+        ["--parameter-layout", "p", "row-major", "--parameter-layout", "p", "column-major"],
+        ["--parameter-layout", "p"],
     )
         @test_throws ArgumentError parse_arguments(["--graph", LEAKY, "--check", arguments...])
     end

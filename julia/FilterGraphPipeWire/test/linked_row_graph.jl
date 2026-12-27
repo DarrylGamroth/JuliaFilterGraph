@@ -22,6 +22,8 @@ function process_linked_row!(
     offset::Integer;
     terminal::Bool=false,
     metadata::Bool=true,
+    byte_offset::Int=0,
+    payload_bytes::Int=sizeof(row) - byte_offset,
     measure::Bool=false,
 )
     flags = terminal ? SPA.META_HEADER_FLAG_MARKER : UInt32(0)
@@ -33,7 +35,7 @@ function process_linked_row!(
             Int64(0),
             UInt64(sequence),
         ) : nothing
-    native_input = native_callback_buffer(row; header)
+    native_input = native_callback_buffer(row; header, byte_offset, payload_bytes)
     callback = node.filter.callbacks.on_process
     GC.@preserve row native_input native_outputs begin
         inputs = NdArrayFilterBuffers{false}(
@@ -297,4 +299,46 @@ end
     @test node.owner.process_count == 18
     @test last_error(node) === nothing
     close(node)
+end
+
+@testset "FIFO row-major callback borrows successive blocks from one mapped frame" begin
+    fixture = LINKED_ROW_NUMERICAL_FIXTURE
+    frame = first(fixture["frames"])
+    rows, width = fixture["configuration"]["image_size"]
+    packed = UInt16.(fixture["image"])
+    selected = count(fixture["configuration"]["pupil_mask"])
+    pixels = fill(-1.0f0, PYRAMID_PUPIL_COUNT * selected)
+    mean = Float32[-1]
+    outputs = vcat(native_callback_buffer(pixels), native_callback_buffer(mean))
+    node = PipeWireNode(
+        prepared_linked_row_graph();
+        rate=(1_000, 1),
+        connect=false,
+        fifo_inputs=true,
+        boundary_layout=RowMajorLayout(),
+    )
+    try
+        FilterGraphPipeWire._prepare_owner(node.owner)
+        for offset in 0:2:(rows - 2)
+            terminal = offset + 2 == rows
+            GC.@preserve pixels mean begin
+                process_linked_row!(
+                    node, packed, outputs, frame["sequence"], offset;
+                    terminal,
+                    byte_offset=offset * width * sizeof(UInt16),
+                    payload_bytes=2 * width * sizeof(UInt16),
+                )
+            end
+            unavailable = PipeWireAO.LibPipeWire.PW_NDARRAY_FILTER_BUFFER_FLAG_OUTPUT_UNAVAILABLE
+            @test all(eachindex(outputs)) do index
+                iszero(native_callback_flags(outputs, index) & unavailable) == terminal
+            end
+        end
+        @test last_error(node) === nothing
+        @test pixels == Float32.(frame["expected_reconstruction_pixels"])
+        @test mean == Float32[frame["expected_mean_pupil_intensity"]]
+        @test packed == fixture["image"]
+    finally
+        close(node)
+    end
 end

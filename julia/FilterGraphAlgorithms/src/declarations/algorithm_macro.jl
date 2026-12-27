@@ -262,6 +262,16 @@ macro algorithm(declaration, body)
     for (index, port) in enumerate(ports)
         port.kind === :parameter || continue
         replacement = port.replacement
+        if !isnothing(port.reuse)
+            push!(parameter_definitions, quote
+                function FilterGraphAlgorithms._parameter_reuse(
+                    ::FilterGraphAlgorithms.PreparedAlgorithm{$declaration},
+                    ::Val{$(QuoteNode(port.name))},
+                )
+                    return $(port.reuse)
+                end
+            end)
+        end
         push!(
             parameter_definitions,
             quote
@@ -277,8 +287,14 @@ macro algorithm(declaration, body)
                         ($("Algorithm '$label' parameter"), $(QuoteNode(port.name))),
                     )
                     local replacement = $replacement
-                    local replacement_plan =
+                    local replacement_plan = if values isa FilterGraphAlgorithms._InactiveParameter
+                        local contract = FilterGraphAlgorithms._parameter_reuse(
+                            prepared, Val($(QuoteNode(port.name))),
+                        )
+                        FilterGraphAlgorithms._reuse_parameter!(contract, plan, values)
+                    else
                         FilterGraphAlgorithms._replace_prepared_parameter(replacement, plan, values)
+                    end
                     replacement_plan isa P || throw(
                         ArgumentError(
                             "Parameter Port replacement must preserve Plan type " *

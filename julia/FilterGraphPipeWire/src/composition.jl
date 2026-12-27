@@ -124,6 +124,7 @@ The callback borrows output storage until it returns.
 function PipeWireNode(composition::FilterGraphs.PreparedComposition;
     name::AbstractString="julia.filter-graph-island", remote=nothing, rate=nothing, connect::Bool=true, run_control::Bool=false,
     boundary_layout=nothing, fifo_inputs::Bool=false, device_rdma=nothing,
+    parameter_layouts::NamedTuple=NamedTuple(),
     parameter_ports::Bool=!FilterGraphs._captured_composition(composition), feedback=nothing,
     channel_units=NamedTuple(), property_observer=nothing,
     property_info=PipeWireAO.SPA.PropInfo[], property_getter=nothing,
@@ -145,14 +146,18 @@ function PipeWireNode(composition::FilterGraphs.PreparedComposition;
     frame_observer === nothing || !FilterGraphs._captured_composition(composition) ||
         throw(ArgumentError("captured composition does not support frame observation"))
     graph = composition.graph
-    owner = PreparedGraphOwner(graph, composition, boundary_layout; frame_observer)
-    ports = _metadata_ports(_composition_ports(composition,rate;boundary_layout,parameter_ports),input_metadata,output_metadata)
+    parameter_ports || isempty(parameter_layouts) ||
+        throw(ArgumentError("parameter_layouts requires live Parameter Ports"))
+    owner = PreparedGraphOwner(graph, composition, boundary_layout; frame_observer, parameter_layouts)
+    ports = _composition_ports(composition, rate; boundary_layout, parameter_ports, parameter_layouts)
+    ports = _metadata_ports(ports, input_metadata, output_metadata)
     return _pipewire_graph_node(owner, graph; ports, name, remote, connect,
         independent_inputs=true, fifo_inputs, device_rdma, parameter_ports, run_control, channel_units,
         property_observer, property_info, property_getter,recovery,reference_clock)
 end
 
-function _composition_ports(composition, rate; boundary_layout=nothing, parameter_ports::Bool=true)
+function _composition_ports(composition, rate; boundary_layout=nothing, parameter_ports::Bool=true,
+    parameter_layouts::NamedTuple=NamedTuple())
     ports = NdArrayFilterPort[]
     for branch in composition.branches
         formats = FilterGraphs._composition_subset(composition.input_formats, (branch.camera,))
@@ -171,7 +176,7 @@ function _composition_ports(composition, rate; boundary_layout=nothing, paramete
     end
     if parameter_ports
         _append_graph_ports!(ports, composition.graph.parameter_formats, PipeWireAO.DIRECTION_INPUT, nothing;
-            parameter=true, boundary_layout)
+            parameter=true, boundary_layout, layouts=parameter_layouts)
     end
     for name in keys(composition.output_formats)
         formats = FilterGraphs._composition_subset(composition.output_formats, (name,))

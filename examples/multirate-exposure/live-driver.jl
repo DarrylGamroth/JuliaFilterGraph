@@ -69,8 +69,8 @@ function with_private_core(f)
             "PIPEWIREAO_LATENCY" => nothing,
             "PIPEWIREAO_RATE" => nothing,
             "PIPEWIREAO_SPA_SUPPORT_LIB" => nothing,
-            "PIPEWIREAO_MODULE_DIR" => joinpath(libraries, "pipewire-ao-0.3"),
-            "PIPEWIREAO_SPA_PLUGIN_DIR" => joinpath(libraries, "spa-ao-0.2"),
+            "PIPEWIREAO_MODULE_DIR" => joinpath(libraries, "pipewire-ao-5.0"),
+            "PIPEWIREAO_SPA_PLUGIN_DIR" => joinpath(libraries, "spa-ao-5.0"),
         )
         open(joinpath(directory, "core.log"), "w+") do log
             daemon = nothing
@@ -100,7 +100,7 @@ function with_private_core(f)
 end
 
 function endpoint_ports(loop, registry, source, sink)
-    ports(node, direction) = find_globals(registry; interface="PipeWire:Interface:Port",
+    ports(node, direction) = find_globals(registry; interface=PORT_INTERFACE,
         properties=("node.id" => string(node_id(node)), "port.direction" => direction))
     timedwait(10; pollint=0.01) do
         with_thread_loop_lock(loop) do _
@@ -155,7 +155,7 @@ function with_endpoints(f, remote, extent, send, receive)
         end
         output_port, input_port = endpoint_ports(loop, registry, source, sink)
         with_thread_loop_lock(loop) do _
-            link = create_object(core, "link-factory", Link; properties=(
+            link = create_object(core, LINK_FACTORY, Link; properties=(
                 "link.output.node" => string(node_id(source)),
                 "link.output.port" => string(output_port),
                 "link.input.node" => string(node_id(sink)),
@@ -165,7 +165,7 @@ function with_endpoints(f, remote, extent, send, receive)
             set_active!(sink)
             set_active!(source)
         end
-        drivers = find_globals(registry; interface="PipeWire:Interface:Node",
+        drivers = find_globals(registry; interface=NODE_INTERFACE,
             properties=("node.name" => DRIVER_NAME,))
         return f(loop, source, sink, only(drivers).id)
     finally

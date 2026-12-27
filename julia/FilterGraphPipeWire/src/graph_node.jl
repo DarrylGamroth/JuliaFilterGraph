@@ -33,9 +33,10 @@ end
 function _port_bindings(
     formats::NamedTuple,
     boundary_layout::Union{Nothing,ArrayLayout}=nothing,
+    layouts::NamedTuple=NamedTuple(),
 )
-    bindings = map(values(formats)) do format
-        PortBinding(format, boundary_layout)
+    bindings = map(keys(formats)) do name
+        PortBinding(formats[name], get(layouts, name, boundary_layout))
     end
     return NamedTuple{keys(formats)}(bindings)
 end
@@ -141,14 +142,16 @@ function _append_graph_ports!(
     base_rate;
     parameter::Bool=false,
     boundary_layout::Union{Nothing,ArrayLayout}=nothing,
+    layouts::NamedTuple=NamedTuple(),
 )
     for (name, format) in pairs(formats)
+        layout = get(layouts, name, boundary_layout)
         push!(
             ports,
             NdArrayFilterPort(
                 String(name),
                 direction,
-                _ndarray_format(format, base_rate; boundary_layout);
+                _ndarray_format(format, base_rate; boundary_layout=layout);
                 schema=format.schema,
                 parameter,
             ),
@@ -161,10 +164,11 @@ function _graph_ports(
     graph::PreparedGraph,
     base_rate;
     boundary_layout::Union{Nothing,ArrayLayout}=nothing,
+    parameter_layouts::NamedTuple=NamedTuple(),
 )
     return _graph_ports(
         graph.input_formats, graph.parameter_formats, graph.output_formats,
-        base_rate; boundary_layout,
+        base_rate; boundary_layout, parameter_layouts,
     )
 end
 
@@ -174,6 +178,7 @@ function _graph_ports(
     output_formats::NamedTuple,
     base_rate;
     boundary_layout::Union{Nothing,ArrayLayout}=nothing,
+    parameter_layouts::NamedTuple=NamedTuple(),
 )
     ports = NdArrayFilterPort[]
     sizehint!(
@@ -193,7 +198,7 @@ function _graph_ports(
         PipeWireAO.DIRECTION_INPUT,
         nothing;
         parameter=true,
-        boundary_layout,
+        boundary_layout, layouts=parameter_layouts,
     )
     _append_graph_ports!(
         ports,
@@ -442,6 +447,7 @@ end
 mutable struct GraphParameterTrace
     phase::Vector{UInt8}
     time_ns::Vector{UInt64}
+    allocated::Vector{Int64}
     input_port::Vector{Int}
     control_state::Vector{UInt8}
     parameter_state::Vector{UInt8}
@@ -455,7 +461,7 @@ end
 function GraphParameterTrace(nodes::Int; capacity::Int=64)
     capacity > 0 || throw(ArgumentError("Parameter trace capacity must be positive"))
     return GraphParameterTrace(
-        zeros(UInt8, capacity), zeros(UInt64, capacity), zeros(Int, capacity),
+        zeros(UInt8, capacity), zeros(UInt64, capacity), zeros(Int64, capacity), zeros(Int, capacity),
         zeros(UInt8, capacity), zeros(UInt8, capacity),
         zeros(UInt64, capacity, nodes), zeros(UInt64, capacity, nodes),
         0, UInt64(0), 0,
@@ -473,6 +479,7 @@ end
     snapshot = @atomic :acquire owner.control_snapshot
     trace.phase[index] = phase
     trace.time_ns[index] = time_ns()
+    trace.allocated[index] = Base.gc_total_bytes(Base.gc_num())
     trace.input_port[index] = trace.current_port
     trace.control_state[index] = owner.control_state[]
     trace.parameter_state[index] = owner.parameter_state[]
@@ -649,6 +656,26 @@ function _synchronized_acquisition_callback(join, input_records, match::FilterGr
         Vector{FilterGraphAlgorithms.AdmittedSampleMetadata}(undef, ports), Vector{Int}(undef, ports))
 end
 
+include("parameter_storage.jl")
+
+# The token has identity but holds no Plans. At most one snapshot is retained
+# by the owner. Its successor is the exact snapshot published on adoption.
+mutable struct ParameterCheckpoint end
+
+# The next token is prepared before publication. Only the serialized writer
+# accesses the checkpoint pair. The callback uses the ordinary transaction.
+struct ParameterSwitch
+    previous::ParameterCheckpoint
+    next::ParameterCheckpoint
+end
+
+struct RetainedParameters{S}
+    token::ParameterCheckpoint
+    saved::S
+    successor::Union{Nothing,S}
+    triple::Bool
+end
+
 mutable struct PreparedGraphOwner{G,J,MS,IB,PB,OB,WI,WO,DM,PT,RT,ST,FB,CM,IG,RF,FO,PI,PO,LO,SC,D}
     graph::G
     join::J
@@ -675,6 +702,8 @@ mutable struct PreparedGraphOwner{G,J,MS,IB,PB,OB,WI,WO,DM,PT,RT,ST,FB,CM,IG,RF,
     frame_observer::FO
     parameter_trace::Union{Nothing,GraphParameterTrace}
     parameter_transaction::PT
+    retained_parameters::Union{Nothing,RetainedParameters{ST}}
+    parameter_storage::Dict{Symbol,ParameterStorage}
     parameter_state::Threads.Atomic{UInt8}
     property_transaction::RT
     recovery_transaction::RT
@@ -768,6 +797,7 @@ function PreparedGraphOwner(
     join,
     boundary_layout::Union{Nothing,ArrayLayout}=nothing,
     ; defer_first_input::Bool=false, trace_callbacks::Int=0,
+    parameter_layouts::NamedTuple=NamedTuple(),
     feedback::Union{Nothing,Pair{Symbol,Symbol}}=nothing,
     ingress::NamedTuple=NamedTuple(),
     frame_observer=nothing,
@@ -780,7 +810,13 @@ function PreparedGraphOwner(
         ArgumentError("frame observation requires a complete-frame Graph or composition"),
     )
     input_bindings = _port_bindings(graph.input_formats, boundary_layout)
-    parameter_bindings = _port_bindings(graph.parameter_formats, boundary_layout)
+    for (name, layout) in pairs(parameter_layouts)
+        haskey(graph.parameter_formats, name) ||
+            throw(ArgumentError("unknown Parameter Port $name"))
+        layout isa Union{ColumnMajorLayout,RowMajorLayout} ||
+            throw(ArgumentError("expected a row-major or column-major layout for $name"))
+    end
+    parameter_bindings = _port_bindings(graph.parameter_formats, boundary_layout, parameter_layouts)
     output_bindings = _port_bindings(graph.output_formats, boundary_layout)
     warm_outputs = _warm_buffers(output_bindings)
     local_output === nothing || (join === nothing && !defer_first_input) || throw(
@@ -860,6 +896,8 @@ function PreparedGraphOwner(
         isempty(get(ENV, "JULIA_FGPW_PARAMETER_TRACE_DIR", "")) ? nothing :
             GraphParameterTrace(length(graph.nodes)),
         parameter_transaction,
+        nothing,
+        Dict{Symbol,ParameterStorage}(),
         Threads.Atomic{UInt8}(_PARAMETER_SLOT_AVAILABLE),
         property_transaction,
         property_transaction,
@@ -1019,6 +1057,15 @@ function _precompile_parameter_preparation!(owner::PreparedGraphOwner)
         route = getproperty(owner.graph.parameter_routes, name)
         array_type = _parameter_array_type(binding)
         _precompile_parameter_route!(owner, route, array_type)
+        if haskey(owner.parameter_storage, name)
+            destination = typeof(owner.parameter_storage[name].first)
+            candidate = FilterGraphAlgorithms._InactiveParameter{ndims(array_type),array_type,destination}
+            _precompile_parameter_route!(owner, route, candidate)
+            precompile(FilterGraphAlgorithms._copy_parameter!, (destination, array_type))
+            precompile(_storage_transaction,
+                (typeof(owner), typeof(@atomic :acquire owner.control_snapshot),
+                    Tuple{Pair{Symbol,array_type}}))
+        end
         # Native updates arrive one port at a time. Compile the complete
         # transaction for its concrete boundary array, as well as the route.
         pair_type = Pair{Symbol,array_type}
@@ -1390,7 +1437,7 @@ end
 @noinline Base.@nospecializeinfer function _stage_parameter_updates!(
     owner::PreparedGraphOwner,
     trace::Union{Nothing,GraphParameterTrace},
-    @nospecialize(updates::Tuple{Vararg{Pair}}),
+    @nospecialize(updates::Union{Tuple{Vararg{Pair}},ParameterCheckpoint,ParameterSwitch}),
     supersede::Bool,
 )
     owner.join isa FilterGraphs.PreparedComposition && FilterGraphs._require_composition_updates(owner.join)
@@ -1426,11 +1473,27 @@ end
             (!superseding || _physical_offset_transaction(owner.graph, prior_transaction, offset_index)) ||
                 throw(ArgumentError("pending transaction is not the same physical offset without calibration changes"))
         end
-        if snapshot.recovery.closure_inhibited && !_recovery_offset_clear(owner.graph, updates)
+        if snapshot.recovery.closure_inhibited &&
+                (!(updates isa Tuple) || !_recovery_offset_clear(owner.graph, updates))
             throw(InvalidStateException(
                 "parameter mutation is inhibited during recovery except clearing one physical offset", :inhibited))
         end
-        transaction = @noinline FilterGraphs._prepare_parameter_transaction(owner.graph, updates...)
+        transaction = if updates isa ParameterSwitch
+            _rollback_transaction(owner, updates.previous, snapshot)
+        elseif updates isa ParameterCheckpoint
+            _rollback_transaction(owner, updates, snapshot)
+        elseif !isempty(owner.parameter_storage) && !supersede
+            candidate = _storage_transaction(owner, snapshot, updates)
+            if candidate === nothing
+                owner.parameter_state[] = _PARAMETER_SLOT_AVAILABLE
+                owner.control_state[] = _CONTROL_SLOT_AVAILABLE
+                _trace_parameter_phase!(trace, owner, UInt8(6))
+                return false
+            end
+            candidate
+        else
+            @noinline FilterGraphs._prepare_parameter_transaction(owner.graph, updates...)
+        end
         if supersede && !_physical_offset_transaction(owner.graph, transaction, offset_index)
             throw(ArgumentError("physical offset supersession must retain calibration and sign"))
         end
@@ -1439,6 +1502,20 @@ end
         end
         _trace_parameter_phase!(trace, owner, UInt8(4)) # stage_prepare_end
         requested_snapshot, pending_snapshot = _parameter_snapshots(owner, transaction)
+        retained = owner.retained_parameters
+        if retained !== nothing
+            # In triple mode each ordinary replacement advances the expected
+            # successor, leaving the original rollback snapshot pinned.
+            owner.retained_parameters = if updates isa ParameterSwitch
+                RetainedParameters(updates.next, prior_snapshot, pending_snapshot, retained.triple)
+            elseif updates isa Tuple && !superseding &&
+                    (retained.saved === prior_snapshot ||
+                     (retained.triple && retained.successor === prior_snapshot && !supersede))
+                RetainedParameters(retained.token, retained.saved, pending_snapshot, retained.triple)
+            else
+                nothing
+            end
+        end
     catch
         if superseding
             owner.parameter_transaction = prior_transaction
@@ -3107,6 +3184,10 @@ function _pipewire_graph_node(
 )
     parameter_callback = !parameter_ports || isempty(graph.parameter_formats) ?
         nothing : GraphParameterCallback(owner)
+    if parameter_callback !== nothing && recovery === nothing &&
+            progressive === nothing && staged_rdma === nothing && device_rdma === nothing
+        _reserve_parameters!(owner)
+    end
     return _pipewire_owned_graph_node(
         owner;
         ports,
@@ -3511,7 +3592,7 @@ end
 """
     PipeWireNode(graph::PreparedGraph; name, remote=nothing, rate=nothing,
                  boundary_layout=nothing, connect=true, fifo_inputs=false,
-                 staged_rdma=nothing, parameter_ports=true,
+                 staged_rdma=nothing, parameter_ports=true, parameter_layouts=(;),
                  run_control=false, frame_observer=nothing, local_output=nothing, property_observer=nothing,
                  property_info=PipeWireAO.SPA.PropInfo[], property_getter=nothing)
 
@@ -3523,7 +3604,10 @@ Publish one prepared Julia Filter Graph as one standalone PipeWire ndarray
 Node. `rate` is the Graph deployment base rate; each external Algorithm Port
 ratio is multiplied by it using FGN semantics.
 
-`boundary_layout` may override the layout published to PipeWire. The borrowed
+`boundary_layout` sets the default layout published to PipeWire.
+`parameter_layouts` overrides individual live Parameter Ports, for example
+`(matrix=ColumnMajorLayout(),)` with row-major frame data. Logical shape
+and schema stay fixed. PipeWire must negotiate each declared format. The borrowed
 array boundary maps multidimensional indices to the negotiated memory order,
 so scientific Graph code retains Julia's logical indexing without copying the
 PipeWire payload.
@@ -3669,6 +3753,7 @@ function PipeWireNode(
     input_metadata::NamedTuple=NamedTuple(),
     output_metadata::NamedTuple=NamedTuple(),
     boundary_layout::Union{Nothing,ArrayLayout}=nothing,
+    parameter_layouts::NamedTuple=NamedTuple(),
     connect::Bool=true,
     fifo_inputs::Bool=false,
     parameter_ports::Bool=true,
@@ -3690,9 +3775,12 @@ function PipeWireNode(
     feedback !== nothing && defer_first_input && throw(
         ArgumentError("feedback delay cannot be combined with deferred first input"),
     )
+    parameter_ports || isempty(parameter_layouts) ||
+        throw(ArgumentError("parameter_layouts requires live Parameter Ports"))
     owner = PreparedGraphOwner(
         graph, nothing, boundary_layout;
-        defer_first_input, trace_callbacks, feedback, ingress, frame_observer, local_output, diagnostics,
+        parameter_layouts, defer_first_input, trace_callbacks, feedback, ingress,
+        frame_observer, local_output, diagnostics,
     )
     input_formats = isnothing(feedback) ? graph.input_formats :
         _without_port(graph.input_formats, feedback.first)
@@ -3704,7 +3792,7 @@ function PipeWireNode(
         parameter_ports ? graph.parameter_formats : NamedTuple(),
         output_formats,
         rate;
-        boundary_layout,
+        boundary_layout, parameter_layouts,
     )
     ports = _metadata_ports(ports, input_metadata, output_metadata)
     return _pipewire_graph_node(
@@ -3836,6 +3924,98 @@ function PipeWireNode(
         property_getter,
     )
 end
+
+"""
+    retain_parameters!(node::PipeWireNode; parameter_buffers=2)
+
+Retain one immutable Plan snapshot for the next parameter transaction on a
+complete-frame CPU node. Return a node-local, single-use checkpoint. A new
+checkpoint replaces the old one. Active workspaces and feedback history
+are never copied. Call from the serialized control owner while idle.
+
+With `parameter_buffers=3`, retain A across successive ordinary uploads of B,
+C and later replacements. A third reusable destination is allocated on demand.
+Wait for each adoption before the next request. A switch pins the outgoing
+plan in turn, while rollback consumes the checkpoint. Intervening property or
+recovery changes can invalidate the checkpoint.
+"""
+function retain_parameters!(
+    node::PipeWireNode{<:NdArrayFilter,<:PreparedGraphOwner}; parameter_buffers::Integer=2,
+)
+    parameter_buffers in (2, 3) || throw(ArgumentError("parameter_buffers must be 2 or 3"))
+    isopen(node) || throw(InvalidStateException("the PipeWire Node is closed", :closed))
+    owner = node.owner
+    Threads.atomic_cas!(owner.control_state, _CONTROL_SLOT_AVAILABLE,
+        _CONTROL_SLOT_PARAMETER_PREPARING) == _CONTROL_SLOT_AVAILABLE ||
+        throw(InvalidStateException("a control transaction is pending", :busy))
+    try
+        snapshot = @atomic :acquire owner.control_snapshot
+        owner.join === nothing && !owner.defer_first_input &&
+            all(isnothing, owner.parameter_transaction.derived) &&
+            snapshot.recovery == GraphRecoveryStatus() ||
+            throw(ArgumentError("retention requires an ordinary complete-frame CPU Graph"))
+        token = ParameterCheckpoint()
+        owner.retained_parameters = RetainedParameters(token, snapshot, nothing, parameter_buffers == 3)
+        return token
+    finally
+        owner.control_state[] = _CONTROL_SLOT_AVAILABLE
+    end
+end
+
+function _rollback_transaction(owner, token::ParameterCheckpoint, snapshot)
+    retained = owner.retained_parameters
+    retained !== nothing && retained.token === token && retained.successor === snapshot ||
+        throw(InvalidStateException("checkpoint does not match the active transaction", :stale))
+    # A pinned snapshot may span transactions affecting disjoint nodes.
+    # Sequence counters advance monotonically for each touched node.
+    touched = retained.triple ?
+        map(!=, retained.saved.active_parameter_sequences, snapshot.active_parameter_sequences) :
+        owner.parameter_transaction.touched
+    return FilterGraphs._parameter_transaction(owner.graph, retained.saved.plans, touched)
+end
+
+"""
+    rollback_parameters!(node::PipeWireNode, checkpoint)
+
+Stage the retained Plans for adoption at the next Graph boundary, advancing
+the affected parameter sequences again. Read back active sequences to confirm
+adoption. Reject a busy owner, another owner's token, a consumed token or a
+change to the control snapshot after the saved transaction. A failed request
+does not consume the checkpoint.
+"""
+function rollback_parameters!(
+    node::PipeWireNode{<:NdArrayFilter,<:PreparedGraphOwner}, checkpoint::ParameterCheckpoint,
+)
+    isopen(node) || throw(InvalidStateException("the PipeWire Node is closed", :closed))
+    _stage_parameter_updates!(node.owner, nothing, checkpoint, false) ||
+        throw(InvalidStateException("a control transaction is pending", :busy))
+    return node
+end
+"""
+    switch_parameters!(node::PipeWireNode, checkpoint)
+
+Request the other resident CPU parameter plan and return a fresh checkpoint
+for the reverse direction. First call [`retain_parameters!`](@ref) with A
+active and adopt B normally. Each switch consumes its input checkpoint on
+acceptance. Wait for [`parameter_status`](@ref) to report the expected active
+sequence on each affected node before switching back. Acknowledgement
+confirms adoption, not successful downstream delivery.
+
+The two snapshots share the live workspace. Selection never rebuilds the
+coefficients. Use [`rollback_parameters!`](@ref) for a final return that
+releases the pair, or retain the current plan again to start a new pair.
+A failed request leaves the checkpoint usable unless already stale.
+"""
+function switch_parameters!(
+    node::PipeWireNode{<:NdArrayFilter,<:PreparedGraphOwner}, checkpoint::ParameterCheckpoint,
+)
+    isopen(node) || throw(InvalidStateException("the PipeWire Node is closed", :closed))
+    request = ParameterSwitch(checkpoint, ParameterCheckpoint())
+    _stage_parameter_updates!(node.owner, nothing, request, false) ||
+        throw(InvalidStateException("a control transaction is pending", :busy))
+    return request.next
+end
+public retain_parameters!, rollback_parameters!, switch_parameters!
 
 """
     replace_parameters!(node::PipeWireNode, updates::Pair...; supersede=false)

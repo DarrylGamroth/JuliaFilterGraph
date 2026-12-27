@@ -78,6 +78,28 @@ compilation or timing take place in replay.
 Run [the CUDA feedback tests](test/gpu/feedback_tuning_cuda.jl) in a GPU
 environment containing these packages with support for the one-warp hint.
 
+## Declaring reusable coefficients
+
+A parameter can declare `reuse=(storage=..., prepare=...)` alongside
+`replace` in `@algorithm`. The serial graph owner queries the declaration
+by canonical port and prepared plan. The storage function returns the
+active FP32 array, or `nothing` for an unsupported representation.
+An optional `pack!` function maps every logical input element into the
+prepared layout. Detector readout uses the calibrated detector indices.
+Shack–Hartmann slopes keep the X/Y pair order. Other arrays use the
+ordinary logical copy, including a tiled row-major conversion at a
+PipeWire matrix boundary.
+
+The owner supplies an exclusive, inactive destination. The declaration
+validates shape and element type, copies or packs the input, checks
+finiteness, then calls `prepare(plan, owned)`. This constructor must
+preserve all scientific checks, rounding, plan type and derived data.
+It can share unchanged read-only coefficients. Include a comparison
+with the normal replacement constructor and a failed replacement followed
+by a valid retry. Standalone Julia replacements keep using `replace`.
+The [PipeWire owner](../FilterGraphPipeWire/README.md#reusing-live-parameter-storage)
+controls the lifetime of reusable destinations.
+
 ## Modal LQG control
 
 Use [the modal LQG controller](docs/modal-lqg.md) to apply a calibrated bank

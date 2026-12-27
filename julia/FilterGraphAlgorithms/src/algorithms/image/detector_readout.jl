@@ -260,6 +260,10 @@ function _pack_detector_readout(
         DimensionMismatch("detector plane shape is incompatible with the readout mapping"),
     )
     packed = Vector{T}(undef, length(plan.detector_rows))
+    return _pack_detector_readout!(packed, plan, detector)
+end
+
+function _pack_detector_readout!(packed, plan, detector)
     @inbounds for index in eachindex(packed)
         packed[index] = detector[
             plan.detector_rows[index],
@@ -451,6 +455,13 @@ metadata identifies the block's acquisition position.
             configuration.detector_size,
             FLAT_CALIBRATION_V1;
             replace=(plan, values) -> _replace_detector_readout_flat(plan, values),
+            reuse=(
+                storage=plan -> plan.flat,
+                pack! = (dest, plan, src) -> _pack_detector_readout!(dest, plan.readout, src),
+                prepare=(plan, owned) -> DetectorReadoutCalibrationPlan(
+                    plan.readout, owned, plan.background,
+                ),
+            ),
         ),
         parameter(
             :background,
@@ -458,6 +469,13 @@ metadata identifies the block's acquisition position.
             configuration.detector_size,
             BACKGROUND_CALIBRATION_V1;
             replace=(plan, values) -> _replace_detector_readout_background(plan, values),
+            reuse=(
+                storage=plan -> plan.background,
+                pack! = (dest, plan, src) -> _pack_detector_readout!(dest, plan.readout, src),
+                prepare=(plan, owned) -> DetectorReadoutCalibrationPlan(
+                    plan.readout, plan.flat, owned,
+                ),
+            ),
         ),
     )
 

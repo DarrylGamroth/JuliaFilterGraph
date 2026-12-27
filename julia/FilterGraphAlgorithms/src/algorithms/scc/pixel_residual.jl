@@ -56,6 +56,11 @@ function SccPixelResidualPlan(
     )
 end
 
+function _reuse_scc_reference(plan::SccPixelResidualPlan{T}, reference) where {T}
+    return SccPixelResidualPlan{T}(reference, plan.mask, plan.selected_indices,
+        plan.minimum_valid_fraction, plan.minimum_valid_count)
+end
+
 function _replace_scc_reference_image(
     plan::SccPixelResidualPlan,
     reference_image,
@@ -348,6 +353,7 @@ outputs.
             (configuration.pixel_count,),
             SCC_REFERENCE_IMAGE_V1;
             name="reference-image",
+            reuse=(storage=plan -> plan.reference_image, prepare=_reuse_scc_reference),
             replace=(plan, values) ->
                 _replace_scc_reference_image(plan, values),
         ),

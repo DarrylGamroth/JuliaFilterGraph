@@ -15,6 +15,7 @@ function callback_field(storage::NativeCallbackStorage,::Val{Field},index::Int=1
     return Ptr{fieldtype(T,field)}(Ptr{UInt8}(pointer(storage,index))+fieldoffset(T,field))
 end
 function native_callback_buffer(data::Vector;
+        byte_offset::Int=0, payload_bytes::Int=sizeof(data) - byte_offset,
         header::Union{Nothing,BufferHeader}=nothing,header_available::Bool=true,
         acquisition_sequence::Union{Nothing,UInt64}=nothing,properties_available::Bool=true,
         trigger_state::Union{Nothing,AcquisitionTriggerState}=nothing,
@@ -38,11 +39,14 @@ function native_callback_buffer(data::Vector;
         set_exposure_timing!(writable,ExposureTiming(;duration_nanoseconds=exposure_duration_nanoseconds))
     end
     extra_property===nothing || set_metadata_bytes!(writable,UInt32(0x900),Tuple(reinterpret(UInt8,[extra_property])))
-    extent=sizeof(eltype(data))*length(data)
+    0 <= byte_offset <= sizeof(data) && 0 <= payload_bytes <= sizeof(data) - byte_offset ||
+        throw(ArgumentError("callback range exceeds mapped storage"))
+    address = Ptr{Cvoid}(pointer(data)) + byte_offset
+    remaining = sizeof(data) - byte_offset
     buffers=[native.pw_ndarray_filter_buffer(UInt32(sizeof(native.pw_ndarray_filter_buffer)),
         present ? UInt32(0) : native.PW_NDARRAY_FILTER_BUFFER_FLAG_INPUT_UNAVAILABLE,
-        present ? Ptr{Cvoid}(pointer(data)) : C_NULL,present ? UInt32(extent) : UInt32(0),
-        present ? UInt32(extent) : UInt32(0),present ? snapshot.count : UInt32(0),0,
+        present ? address : C_NULL, present ? UInt64(payload_bytes) : UInt64(0),
+        present ? UInt64(remaining) : UInt64(0), present ? snapshot.count : UInt32(0),0,
         present ? pointer(snapshot.descriptors) : C_NULL)]
     return NativeCallbackStorage(buffers,[snapshot])
 end
