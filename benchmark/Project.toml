@@ -1,0 +1,22 @@
+[deps]
+FilterGraphAlgorithms = "8914fa96-dfe6-4d3c-aced-40e6da1f6420"
+FilterGraphPipeWire = "0366a544-13dd-48a3-a3d6-bd2ba4547294"
+FilterGraphs = "8053475d-7091-4a8a-adbc-8ed688b6da8d"
+HdrHistogram = "d0b8ac25-3072-4075-acf5-4a93ba78f71f"
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+PipeWireAO = "5d815c25-fdf3-4508-8205-db8be38ea5d0"
+PipeWireAO_jll = "cde84cf6-9a21-5ce0-b5e3-1526e778c30b"
+Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
+SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
+ThreadPinning = "811555cd-349b-4f26-b7bc-1f208b848042"
+
+[compat]
+FilterGraphAlgorithms = "=0.14.2"
+FilterGraphPipeWire = "=0.6.2"
+FilterGraphs = "=0.12.2"
+HdrHistogram = "0.4"
+JSON = "1"
+PipeWireAO = "=0.10.0"
+PipeWireAO_jll = "=5.0.0"
+ThreadPinning = "1"
+julia = "1.13"
