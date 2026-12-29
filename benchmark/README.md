@@ -1,6 +1,28 @@
 # Connected progressive RTC qualification
 
-See the [SDK 5 qualification results](QUALIFICATION.md) for the isolated target, pressure and recovery trials.
+The [SDK 5 qualification](QUALIFICATION.md) established the 500 Hz
+target. With two rows per block, the [rate sweep](SERVICE_LIMIT.md)
+and [CPU and CUDA comparison](CUDA_COMPARISON.md) found that the time
+between callbacks alone exceeded the 4,000 Hz budget. The
+[block-size sweep](BLOCK_SIZE_SWEEP.md) found that eight rows per
+block met every 250 µs deadline in two trials per backend.
+
+## What belongs in PipeWireAO
+
+Keep common NDArray host mechanics in PipeWireAO. The SDK 5 release
+branch already shares [Run and Reset admission](https://github.com/DarrylGamroth/PipeWireAO/blob/6221eff3bd9cde0de5a2f77e890afc4a70097043/src/pipewire/ndarray-control.h)
+and [FIFO wakeup and input recycling](https://github.com/DarrylGamroth/PipeWireAO/blob/4eff5081c14647ade40d5255a09a6cc05dcdcbec/src/pipewire/ndarray-fifo.h)
+between the standalone filter and the filter-chain module. These
+changes postdate the published SDK artifact used for the benchmarks.
+
+Keep block height and backend selection in the RTC graph configuration.
+The source and graph can agree on block height before publication.
+Eight rows reduced the requested rate from 128,000 to 32,000 graph cycles per second
+without adding a buffering stage. This workload gives no reason to
+add a PipeWireAO module to regroup rows or to impose one block height
+on other detectors.
+
+## Workload
 
 This ports the [archived default benchmark](https://github.com/DarrylGamroth/JuliaFilterGraph.jl/tree/416622646fb96f01e6b490a7e3a77b6d37fe7026/benchmark)
 and its [native clients and island launcher](https://github.com/DarrylGamroth/JuliaFilterGraph.jl/tree/416622646fb96f01e6b490a7e3a77b6d37fe7026/scripts)
