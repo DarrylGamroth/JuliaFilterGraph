@@ -152,6 +152,103 @@ function run_calibration_capture_tests(device, upload, synchronize, record)
             correlated = Float32[4 4 0; 4 4 0; 0 0 9]
             indefinite = Float32[10 7.5 7.5; 7.5 10 -7.5; 7.5 -7.5 10]
             small_pivot = Float32[100 0 0; 0 75 0; 0 0 0.5]
+            # Cross both workgroup boundaries and exercise coupled coordinates.
+            m, n = 259, 257
+            coupled = zeros(Float32, n, n)
+            for i in 1:n
+                coupled[i, i] = 4f0
+                if i > 1
+                    coupled[i, i - 1] = coupled[i - 1, i] = 0.125f0
+                end
+            end
+            cross = reshape(Float32[mod(i, 13) / 32 for i in 0:(m * n - 1)], m, n)
+            # Exercise the cooperative solve, rejection without publication,
+            # and reuse after a failed replay with non-unit loop gain.
+            invalid = copy(cross)
+            invalid[end] = Inf32
+            for (declaration, cfg) in (
+                (DocrimeOpenLoopInteractionMatrixF32, DocrimeOpenLoopInteractionMatrixF32Configuration(
+                    ; options..., measurement_count=m, corrector_coordinate_count=n)),
+                (DocrimeClosedLoopInteractionMatrixF32, DocrimeClosedLoopInteractionMatrixF32Configuration(
+                    ; options..., measurement_count=m, corrector_coordinate_count=n)),
+            )
+                check(declaration, cfg, [(cross, coupled, UInt64[3]),
+                    (invalid, coupled, UInt64[3]), (cross, coupled, UInt64[1]),
+                    (-cross, coupled, UInt64[3])]; compare=same_calibration_result)
+            end
+            # The product cancels the last cross term exactly only if rounded
+            # before subtraction. Exercise the prefix of a second warp panel.
+            lower = 0.15625f0
+            cancellation = zeros(Float32, 33, 33)
+            for i in 1:33
+                cancellation[i, i] = 1f0
+            end
+            cancellation[33, 1] = cancellation[1, 33] = lower
+            cancellation[33, 33] += lower^2
+            rhs = zeros(Float32, 1, 33)
+            rhs[1] = 1.1f0
+            rhs[end] = lower * rhs[1]
+            @test !iszero(fma(-lower, rhs[1], rhs[end]))
+            cfg = DocrimeOpenLoopInteractionMatrixF32Configuration(
+                ; options..., measurement_count=1, corrector_coordinate_count=33)
+            check(DocrimeOpenLoopInteractionMatrixF32, cfg, [(rhs, cancellation, UInt64[2])])
+
+            # Rounding the products before summation changes the last pivot
+            # by one ulp. Test the diagonal inside a panel and after an update.
+            a, b = 0.01f0, 0.51f0
+            @test 1f0 - (a * a + b * b) != 1f0 - fma(b, b, a * a)
+            for last in (3, 33)
+                covariance = zeros(Float32, 33, 33)
+                for i in 1:33
+                    covariance[i, i] = 1f0
+                end
+                covariance[1, last] = covariance[last, 1] = a
+                covariance[2, last] = covariance[last, 2] = b
+                check(DocrimeOpenLoopInteractionMatrixF32, cfg,
+                    [(zeros(Float32, 1, 33), covariance, UInt64[2])])
+            end
+
+            # Partial warp and panel, with equal maxima in different lanes
+            # and rows. The first pair in coordinate order must win.
+            # Dense terms span more than four warps in back substitution.
+            n = 131
+            dense = [i == j ? 1f0 : Float32(mod(i * j, 11) - 5) / 512
+                for i in 1:n, j in 1:n]
+            tied = copy(dense)
+            for (i, j) in ((10, 42), (10, 43), (17, 67))
+                tied[i, j] = tied[j, i] = -1f0
+            end
+            # The first two panels succeed. A failure in the third must
+            # keep its coordinates even with several updates still queued.
+            third_panel = copy(dense)
+            third_panel[31:33, 31:33] .= indefinite ./ 10f0
+            row_tie = copy(dense)
+            for (i, j) in ((32, 67), (34, 35))
+                row_tie[i, j] = row_tie[j, i] = -1f0
+            end
+            late_pivot = copy(dense)
+            late_pivot[end-2:end, end-2:end] .= indefinite ./ 10f0
+            asymmetric_tail = copy(dense)
+            asymmetric_tail[2, end] = nextfloat(dense[2, end])
+            overflow = copy(dense)
+            overflow[1, 1] = 0.25f0
+            overflow[1, 2] = overflow[2, 1] = floatmax(Float32)
+            insufficient = copy(overflow)
+            insufficient[end, end] = 0f0
+            row = reshape(Float32.(1:n) ./ 7f0, 1, n)
+            # Overflow in the last forward panel must leave publication intact.
+            large_row = copy(row)
+            large_row[end] = floatmax(Float32)
+            small_diagonal = copy(dense)
+            small_diagonal[end, end] = 0.5f0
+            cfg = DocrimeOpenLoopInteractionMatrixF32Configuration(
+                ; options..., measurement_count=1, corrector_coordinate_count=n)
+            check(DocrimeOpenLoopInteractionMatrixF32, cfg,
+                [(row, dense, UInt64[2]), (row, tied, UInt64[2]),
+                    (row, third_panel, UInt64[2]), (row, row_tie, UInt64[2]),
+                    (row, late_pivot, UInt64[2]), (row, asymmetric_tail, UInt64[2]),
+                    (row, overflow, UInt64[2]), (row, insufficient, UInt64[2]),
+                    (large_row, small_diagonal, UInt64[2]), (-row, dense, UInt64[2])]; compare=same_calibration_result)
             solve_overflow = fill(floatmax(Float32), size(matrix))
             small_variance = Float32[0.5 0 0; 0 0.5 0; 0 0 0.5]
             for (declaration, cfg) in (

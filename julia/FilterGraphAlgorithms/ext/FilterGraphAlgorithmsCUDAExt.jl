@@ -81,6 +81,7 @@ include("FilterGraphAlgorithmsCUDAExt/algorithms/wavefront_sensor/center_of_grav
 include("FilterGraphAlgorithmsCUDAExt/algorithms/scc/composition.jl")
 
 include("gpu/algorithms/calibration/preparation.jl")
+include("FilterGraphAlgorithmsCUDAExt/algorithms/docrime/interaction_matrix.jl")
 include("gpu/algorithms/image/detector_measurements.jl")
 include("gpu/algorithms/image/pixel_calibration_f32.jl")
 
