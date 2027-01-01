@@ -295,19 +295,25 @@ function _process_array_statistics!(
     valid = plan.mode === :exponential ? count >= 1 : n >= 2
     mean_divisor = plan.mode === :exponential ? 1.0 : Float64(n)
     divisor = plan.mode === :exponential ? 1.0 : Float64(max(n, UInt64(2)) - 1)
+    # Sliding updates after the first sample already computed this exact
+    # mean to form their centered second moment.
+    reuse_mean = plan.mode === :sliding && count > 1
     finite_output = true
     # A nonnegative variance representable as finite Float32 also has a finite
     # Float32 square root. Only Boolean AND is reduced; sums retain their order.
     @inbounds @simd for i in eachindex(mean, variance, stddev, selected.sum, selected.m2)
         v = valid ? selected.m2[i] / divisor : 0.0
-        mu = selected.sum[i] / mean_divisor + selected.correction[i] / mean_divisor
+        mu = reuse_mean ? workspace.mean[i] :
+             selected.sum[i] / mean_divisor + selected.correction[i] / mean_divisor
         finite_output &= isfinite(Float32(mu)) & isfinite(Float32(v)) & (v >= 0)
     end
     finite_output || return ArrayStatisticsNonFiniteOutput
     # Publish only after validating every element and all candidate calculations.
     @inbounds @simd for i in eachindex(mean, variance, stddev, selected.sum, selected.m2)
         v = valid ? selected.m2[i] / divisor : 0.0
-        mean[i] = Float32(selected.sum[i] / mean_divisor + selected.correction[i] / mean_divisor)
+        mu = reuse_mean ? workspace.mean[i] :
+             selected.sum[i] / mean_divisor + selected.correction[i] / mean_divisor
+        mean[i] = Float32(mu)
         variance[i] = Float32(v)
         stddev[i] = Float32(sqrt(v))
     end

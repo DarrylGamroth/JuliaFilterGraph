@@ -16,28 +16,19 @@ import FilterGraphAlgorithms:
     reset!,
     _normalized_pupil_difference
 
-@kernel function _validate_bi_o_edge_image_signature!(
-    frame_status,
-    frame_calibration_signature,
-    calibration_signature,
-    mismatch_failure,
-)
-    index = @index(Global, Linear)
-    if index == 1 && @inbounds(iszero(frame_status[1]))
-        @inbounds frame_calibration_signature[1] == calibration_signature ||
-            (frame_status[1] = mismatch_failure)
-    end
-end
-
 @kernel function _validate_bi_o_edge_image_input!(
-    frame_status, image, rows, columns, input_failure,
+    frame_status, frame_signature, signature, mismatch_failure,
+    image, rows, columns, input_failure,
 )
     local_index = @index(Local, Linear)
     local_failures = @localmem Int32 (BI_O_EDGE_IMAGE_NORMALIZATION_LANES,)
     @uniform frame_valid = @inbounds iszero(frame_status[1])
+    # One workgroup checks the signature and input. A stale calibration
+    # takes precedence over invalid pixels, as in the CPU transition.
+    @uniform matches = @inbounds frame_signature[1] == signature
     failure = Int32(0)
     coordinate = Int(local_index)
-    while frame_valid && coordinate <= length(rows)
+    while frame_valid && matches && coordinate <= length(rows)
         @inbounds isfinite(image[rows[coordinate], columns[coordinate]]) ||
             (failure = Int32(1))
         coordinate += BI_O_EDGE_IMAGE_NORMALIZATION_LANES
@@ -60,8 +51,12 @@ end
     @synchronize
     _reduce_validation!(local_failures, Int(local_index), 1)
     @synchronize
-    if frame_valid && local_index == 1 && @inbounds(!iszero(local_failures[1]))
-        @inbounds frame_status[1] = input_failure
+    if frame_valid && local_index == 1
+        if !matches
+            @inbounds frame_status[1] = mismatch_failure
+        elseif @inbounds !iszero(local_failures[1])
+            @inbounds frame_status[1] = input_failure
+        end
     end
 end
 
@@ -175,7 +170,6 @@ end
 end
 
 struct BiOEdgeImage{
-    ValidateSignature,
     ValidateInput,
     Normalize,
     Stage,
@@ -193,7 +187,6 @@ struct BiOEdgeImage{
     Reference,
     Gain,
 }
-    validate_signature!::ValidateSignature
     validate_input!::ValidateInput
     normalize!::Normalize
     stage!::Stage
@@ -284,7 +277,6 @@ function _prepare_capture(
     staged_signal = _capture_zeros(device, Float32, size(signal)...)
     staged_divisor = _capture_zeros(device, Float32, 1)
     return BiOEdgeImage(
-        _validate_bi_o_edge_image_signature!(backend, 1),
         _validate_bi_o_edge_image_input!(
             backend,
             BI_O_EDGE_IMAGE_NORMALIZATION_LANES,
@@ -333,15 +325,11 @@ end
 preflight(::BiOEdgeImage) = nothing
 
 function enqueue!(captured::BiOEdgeImage)
-    captured.validate_signature!(
+    captured.validate_input!(
         captured.frame_status,
         captured.frame_calibration_signature,
         captured.calibration_signature,
-        captured.mismatch_failure;
-        ndrange=1,
-    )
-    captured.validate_input!(
-        captured.frame_status,
+        captured.mismatch_failure,
         captured.image,
         captured.validation_rows,
         captured.validation_columns,
