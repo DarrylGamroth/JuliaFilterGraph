@@ -56,6 +56,35 @@ function declared_estimator_allocation_bytes(output, prepared, responses)
     return @allocated process!(output, prepared, responses)
 end
 
+@testset "Sylvester signs, paired differences and partial measurement tiles" begin
+    for T in (Float32, Float64)
+        amplitudes = T[0.125, 1, 2, 4, 0.5]
+        plan = HadamardInteractionMatrixPlan(35, amplitudes)
+        responses = [T(sin(i + 3j)) for i in 1:(2plan.order), j in 1:35]
+        actual = estimate_interaction_matrix(plan, responses)
+        for j in axes(actual, 1), k in eachindex(amplitudes)
+            terms = [(-1)^count_ones(r & k) *
+                (BigFloat(responses[2r + 1, j]) - BigFloat(responses[2r + 2, j]))
+                for r in 0:(plan.order - 1)]
+            scale = 2 * plan.order * BigFloat(amplitudes[k])
+            @test abs(actual[j, k] * scale - sum(terms)) <= 8eps(T) * sum(abs, terms)
+        end
+    end
+end
+
+@testset "Only overflow reaching a requested Sylvester column rejects the cycle" begin
+    plan = HadamardInteractionMatrixPlan(1, ones(Float32, 4))
+    workspace = StructuredInteractionMatrixWorkspace(plan)
+    output = fill(23f0, 1, 4)
+    responses = zeros(Float32, 16, 1)
+    responses[1:2:end, 1] .= 2f0^126 .* Float32[-1, 0, 0, -2, 0, -2, -2, -2]
+    @test process!(output, workspace, plan, responses) === StructuredNonFiniteCalculation
+    @test all(==(23f0), output)
+    responses[1:2:end, 1] .= 2f0^125
+    @test process!(output, workspace, plan, responses) === nothing
+    @test all(iszero, output)
+end
+
 @testset "zonal estimation matches the repository fixture" begin
     fixture = FIXTURE["zonal"]
     responses, expected = fixture_matrices("zonal")

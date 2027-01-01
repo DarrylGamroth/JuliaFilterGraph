@@ -147,6 +147,7 @@ capture_support(::Type{ArrayStatisticsF32}, ::DeviceType) = SupportsCapture()
 
 _statistics_history_samples(mode, window) = 0
 _statistics_history_samples(::Val{:sliding}, window) = window
+_statistics_stage_threads(device, mode) = 128
 
 function prepare_capture(::CompleteTransition, device::DeviceType, p::PreparedAlgorithm{ArrayStatisticsF32},
         outputs::Tuple, inputs::Tuple, status, index::Int32)
@@ -170,8 +171,9 @@ function prepare_capture(::CompleteTransition, device::DeviceType, p::PreparedAl
     errors = _capture_zeros(device, Int32, 2)
     failures = map(f -> _failure_code(index, f), (ArrayStatisticsNonFiniteInput,
         ArrayStatisticsSampleCountOverflow, ArrayStatisticsNonFiniteOutput))
+    threads = _statistics_stage_threads(device, mode)
     kernels = (
-        CapturedKernel(_statistics_stage!(backend, 128), (candidate, committed, history, counter,
+        CapturedKernel(_statistics_stage!(backend, threads), (candidate, committed, history, counter,
             errors, sample, mode, window, p.plan.alpha, status), length(sample)),
         CapturedKernel(_statistics_status!(backend, 1), (status, errors, counter, failures, mode, window), 1),
         CapturedKernel(_statistics_publish!(backend, 128), (outputs..., candidate, committed, history,

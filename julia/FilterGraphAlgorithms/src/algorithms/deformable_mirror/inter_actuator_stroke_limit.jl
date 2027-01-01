@@ -384,6 +384,16 @@ const _STROKE_BLOCK_SIZE = 32
     return may_bind
 end
 
+@inline function _stroke_refinement_range(plan, requested, start, gain, mode)
+    count = min(_STROKE_BLOCK_SIZE, length(plan.max_differences) - start + 1)
+    stop = start + count - 1
+    if count == _STROKE_BLOCK_SIZE &&
+            !_stroke_block_may_bind(plan, requested, start, gain, mode, true)
+        return (stop + 1):stop
+    end
+    return start:stop
+end
+
 function _refine_inter_actuator_stroke_gain(
     plan,
     requested::AbstractVector{Float32},
@@ -395,12 +405,11 @@ function _refine_inter_actuator_stroke_gain(
     # correction can reintroduce a violation on a same-sign edge.
     for _ in 1:passes
         previous_gain = gain
-        @inbounds for start in 1:_STROKE_BLOCK_SIZE:length(plan.max_differences)
-            count = min(_STROKE_BLOCK_SIZE, length(plan.max_differences) - start + 1)
-            if count == _STROKE_BLOCK_SIZE && !_stroke_block_may_bind(plan, requested, start, gain, mode, true)
-                continue
-            end
-            for edge in start:(start + count - 1)
+        start = 1
+        @inbounds while start <= length(plan.max_differences)
+            candidates = _stroke_refinement_range(plan, requested, start, gain, mode)
+            start = last(candidates) + 1
+            for edge in candidates
                 first = _dm_widen(requested[plan.first_indices[edge]], mode)
                 second = _dm_widen(requested[plan.second_indices[edge]], mode)
                 limit = _dm_widen(plan.max_differences[edge], mode)
@@ -431,7 +440,7 @@ function _refine_inter_actuator_stroke_gain(
     return gain, false
 end
 
-function _inter_actuator_stroke_gain(
+function _ordered_stroke_gain(
     plan,
     requested::AbstractVector{Float32},
     mode::Val,
@@ -451,13 +460,25 @@ function _inter_actuator_stroke_gain(
             limit = _dm_widen(plan.max_differences[edge], mode)
             difference = abs(first - second)
             if difference * gain > limit
-                iszero(limit) && return 0.0
+                iszero(limit) && return (0.0, false)
                 gain = limit / difference
             elseif gain == 1.0 && difference == limit
                 needs_correction |= _inter_actuator_difference_exceeds(first, second, limit)
             end
         end
     end
+    return gain, needs_correction
+end
+
+_initial_stroke_gain(plan, requested, mode) = _ordered_stroke_gain(plan, requested, mode)
+
+function _inter_actuator_stroke_gain(
+    plan,
+    requested::AbstractVector{Float32},
+    mode::Val,
+)
+    gain, needs_correction = _initial_stroke_gain(plan, requested, mode)
+    iszero(gain) && return gain
     gain == 1.0 && !needs_correction && return gain
 
     gain, feasible = _refine_inter_actuator_stroke_gain(plan, requested, gain, 8, mode)

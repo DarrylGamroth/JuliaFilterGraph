@@ -222,6 +222,69 @@ function run_control_algorithm_tests(device, to_device, device_zeros, synchroniz
             @test abs(Float64(stroke_result[2]) - Float64(stroke_result[3])) <= Float64(smallest)
             @test check(stroke, Float32[Inf32, 0, 0]) === InterActuatorStrokeLimitNonFiniteInput
 
+            # A same-sign edge needs correction after rounding. Place it
+            # on either side of a warp boundary and in the partial tail.
+            edges = [[2i, 2i + 1] for i in 0:256]
+            bound = 0.8027746f0
+            limits = InterActuatorStrokeLimitF32Configuration(
+                actuator_count=514, edges=edges, max_differences=fill(bound, 257))
+            chain = capture(prepare_algorithm(InterActuatorStrokeLimitF32, limits))
+            for edge in (1, 32, 33, 64, 65, 256, 257)
+                command = zeros(Float32, 514)
+                command[2edge - 1] = -9.891732f0
+                command[2edge] = -9.086007f0
+                @test check(chain, command) === nothing
+                actual = Array(only(chain.outputs))
+                @test isequal(actual, only(chain.expected))
+                @test abs(Float64(actual[2edge - 1]) - Float64(actual[2edge])) <= bound
+                command[end] = Inf32
+                @test check(chain, command) === InterActuatorStrokeLimitNonFiniteInput
+            end
+
+            # Adjacent Float64 ratios can round to equality in the ordered
+            # comparison. An unconnected actuator exposes the last bit of gain.
+            a, bound = 1.6559954f0, 0.30083629f0
+            lower = 3f0 * bound
+            for (first, last, expected) in ((1, 2, nextfloat(lower)), (2, 1, lower))
+                edges = [[2i, 2i + 1] for i in 2:256]
+                pushfirst!(edges, [0, first])
+                push!(edges, [0, last])
+                limits = InterActuatorStrokeLimitF32Configuration(
+                    actuator_count=514, edges=edges, max_differences=fill(bound, 257))
+                chain = capture(prepare_algorithm(InterActuatorStrokeLimitF32, limits))
+                command = zeros(Float32, 514)
+                command[1:4] .= (a, Float32(eps(Float64)), 0f0, 3f0 * a)
+                @test check(chain, command) === nothing
+                actual = Array(only(chain.outputs))
+                @test isequal(actual, only(chain.expected))
+                @test actual[4] == expected
+            end
+
+            edges = [[2i, 2i + 1] for i in 0:256]
+            limits = InterActuatorStrokeLimitF32Configuration(actuator_count=515,
+                edges=edges, max_differences=[1f0 - i / 512f0 for i in 1:257])
+            chain = capture(prepare_algorithm(InterActuatorStrokeLimitF32, limits))
+            command = zeros(Float32, 515)
+            command[1:2:513] .= 1f0
+            @test check(chain, command) === nothing
+            @test isequal(Array(only(chain.outputs)), only(chain.expected))
+            command[end] = Inf32
+            @test check(chain, command) === InterActuatorStrokeLimitNonFiniteInput
+
+            # A rounded difference of 1 hides the residual from the negative
+            # subnormal. The final edge must still vote for correction at unit gain.
+            for bound in (1f0, 0f0)
+                limits = InterActuatorStrokeLimitF32Configuration(actuator_count=515,
+                    edges=edges, max_differences=fill(bound, 257))
+                chain = capture(prepare_algorithm(InterActuatorStrokeLimitF32, limits))
+                command = zeros(Float32, 515)
+                command[513:514] .= (1f0, -smallest)
+                @test check(chain, command) === nothing
+                actual = Array(only(chain.outputs))
+                @test isequal(actual, only(chain.expected))
+                @test actual[513] == (iszero(bound) ? 0f0 : prevfloat(1f0))
+            end
+
             if supports_uint128
                 power = capture(prepare_algorithm(PdmCommandPowerLimitF32,
                     PdmCommandPowerLimitF32Configuration(actuator_count=3, max_command_power=1f0)))

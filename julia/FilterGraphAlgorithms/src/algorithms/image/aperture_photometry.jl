@@ -101,48 +101,78 @@ function _aperture_carrier!(out, i, p::AperturePhotometryPlan{T}, u, f, x, y, fl
     return 0
 end
 
-function _measure_aperture!(out, i, p::AperturePhotometryPlan{T}, u, f, (px, py), carrier=true) where {T}
+# Iterate in column order so tied peaks and the online variance are reproducible.
+@inline function _aperture_pixels(image, x, y, radius)
+    return ((j, r, image[r,j], (j-x)^2 + (r-y)^2)
+        for j in _aperture_span(x, radius) for r in _aperture_span(y, radius)
+        if (j-x)^2 + (r-y)^2 <= radius^2)
+end
+
+@inline function _aperture_peak(u, p, px, py)
+    T = typeof(p.search)
     x, y, peak = px, py, T(-Inf)
-    for j in _aperture_span(px, p.search), r in _aperture_span(py, p.search)
-        (j-px)^2 + (r-py)^2 <= p.search^2 || continue
-        v = T(u[r,j])
-        isfinite(v) || return 1
-        v < p.saturation || return 2
+    for (j, r, pixel, _) in _aperture_pixels(u, px, py, p.search)
+        v = T(pixel)
+        isfinite(v) || return 1, x, y
+        v < p.saturation || return 2, x, y
         if v > peak
             x, y, peak = T(j), T(r), v
         end
     end
+    return 0, x, y
+end
+
+@inline function _aperture_background(u, p, x, y)
+    T = typeof(p.search)
+    bg = moment = zero(T)
+    nbg = 0
+    for (_, _, pixel, d2) in _aperture_pixels(u, x, y, p.background)
+        v = T(pixel)
+        isfinite(v) || return 1, bg, moment, nbg
+        v < p.saturation || return 2, bg, moment, nbg
+        d2 > p.aperture^2 || continue
+        nbg += 1
+        delta = v - bg
+        bg += delta/nbg
+        moment += delta*(v-bg)
+    end
+    return 0, bg, moment, nbg
+end
+
+@inline function _add_aperture_pixel(sums, v, dx, dy)
+    flux, w, sx, sy, xx, yy, xy = sums
+    weight = max(zero(v), v)
+    return (flux + v, w + weight, sx + weight*dx, sy + weight*dy,
+        xx + weight*dx^2, yy + weight*dy^2, xy + weight*dx*dy)
+end
+
+@inline function _aperture_moments(u, p, x, y, bg)
+    n = 0
+    sums = ntuple(_ -> zero(bg), Val(7))
+    for (j, r, pixel, _) in _aperture_pixels(u, x, y, p.aperture)
+        n += 1
+        sums = _add_aperture_pixel(sums, typeof(bg)(pixel) - bg, j-x, r-y)
+    end
+    return n, sums
+end
+
+@inline function _aperture_statistics(u, p, x, y)
+    code, bg, moment, nbg = _aperture_background(u, p, x, y)
+    if !iszero(code)
+        return code, bg, moment, nbg, 0, ntuple(_ -> zero(bg), Val(7))
+    end
+    n, sums = _aperture_moments(u, p, x, y, bg)
+    return code, bg, moment, nbg, n, sums
+end
+
+function _measure_aperture!(out, i, p, u, f, (px, py), ::Val{carrier}=Val(true), publish=true) where {carrier}
+    T = typeof(p.search)
+    code, x, y = _aperture_peak(u, p, px, py)
+    iszero(code) || return code
     for iteration in 1:4
-        bg = moment = zero(T)
-        nbg = 0
-        for j in _aperture_span(x, p.background), r in _aperture_span(y, p.background)
-            d2 = (j-x)^2 + (r-y)^2
-            d2 <= p.background^2 || continue
-            v = T(u[r,j])
-            isfinite(v) || return 1
-            v < p.saturation || return 2
-            d2 > p.aperture^2 || continue
-            nbg += 1
-            delta = v - bg
-            bg += delta/nbg
-            moment += delta*(v-bg)
-        end
-        n = 0
-        flux = w = sx = sy = xx = yy = xy = zero(T)
-        for j in _aperture_span(x, p.aperture), r in _aperture_span(y, p.aperture)
-            dx, dy = j-x, r-y
-            dx^2 + dy^2 <= p.aperture^2 || continue
-            v = T(u[r,j]) - bg
-            n += 1
-            flux += v
-            weight = max(zero(T), v)
-            w += weight
-            sx += weight*dx
-            sy += weight*dy
-            xx += weight*dx^2
-            yy += weight*dy^2
-            xy += weight*dx*dy
-        end
+        code, bg, moment, nbg, n, sums = _aperture_statistics(u, p, x, y)
+        iszero(code) || return code
+        flux, w, sx, sy, xx, yy, xy = sums
         err = sqrt(max(zero(T), moment/(nbg-1)) * n * (1 + T(n)/nbg))
         all(isfinite, (flux, w, err)) || return 1
         flux > p.snr*err && w > 0 || return 3
@@ -155,6 +185,7 @@ function _measure_aperture!(out, i, p::AperturePhotometryPlan{T}, u, f, (px, py)
             isfinite(mid) && mid > half || return 5
             minor = sqrt(mid-half)
             minor >= p.minor || return 6
+            publish || return 0
             out[i+2], out[i+3], out[i+4], out[i+5] = cx, cy, flux, err
             out[i+6], out[i+7] = sqrt(mid+half), minor
             if carrier
@@ -164,6 +195,7 @@ function _measure_aperture!(out, i, p::AperturePhotometryPlan{T}, u, f, (px, py)
         end
         x, y = cx, cy
     end
+    return 5
 end
 
 """
@@ -247,7 +279,7 @@ function _image_photometry!(out, p, image)
     fill!(out, NaN)
     for (k, prediction) in enumerate(p.predictions)
         i = 7(k-1)
-        out[i+1] = _measure_aperture!(out, i, p, image, nothing, prediction, false)
+        out[i+1] = _measure_aperture!(out, i, p, image, nothing, prediction, Val(false))
     end
     return nothing
 end

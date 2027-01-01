@@ -1,5 +1,6 @@
 # The capture owner binds the same on-device arrays throughout replay.
-const DetectorMeasurement = Union{RegionExtractionF32, PyramidPupilFluxU16F64,
+const ApertureMeasurement = Union{AperturePhotometryF32, AperturePhotometryU16}
+const DetectorMeasurement = Union{ApertureMeasurement, RegionExtractionF32, PyramidPupilFluxU16F64,
     WeightedCenterOfGravityF32, ShackHartmannSummaryF32}
 
 capture_support(::Type{D}, ::DeviceType) where {D<:DetectorMeasurement} = SupportsCapture()
@@ -165,4 +166,34 @@ function _capture_detector_measurement(::Type{ShackHartmannSummaryF32}, device, 
     end
     return CapturedKernel(_summarize_subapertures!(backend, 1),
         (only(outputs), inputs..., plan.subaperture_count, status), 1)
+end
+
+_aperture_capture(device, backend, args, count) =
+    CapturedKernel(_aperture_photometry!(backend, 32), args, count)
+
+# One work item owns a seven-value record. Preserve the CPU traversal order
+# for tied peaks, annular variance and iterative recentering.
+@kernel function _aperture_photometry!(out, image, predictions, settings, status)
+    k = @index(Global, Linear)
+    if iszero(@inbounds status[1])
+        i = 7 * (k - 1)
+        @inbounds for j in 2:7
+            out[i+j] = NaN
+        end
+        code = FilterGraphAlgorithms._measure_aperture!(out, i, settings,
+            image, nothing, predictions[k], Val(false))
+        @inbounds out[i+1] = code
+    end
+end
+
+function _capture_detector_measurement(::Type{D}, device, backend,
+        plan, outputs, inputs, status) where {D<:ApertureMeasurement}
+    p = plan.active
+    image, out = only(inputs), only(outputs)
+    size(image) == p.shape && length(out) == 7length(p.predictions) ||
+        throw(DimensionMismatch("aperture geometry does not match detector ports"))
+    settings = (; p.search, p.aperture, p.background, p.snr, p.minor, p.saturation)
+    predictions = _capture_array(device, p.predictions)
+    return _aperture_capture(device, backend,
+        (out, image, predictions, settings, status), length(predictions))
 end

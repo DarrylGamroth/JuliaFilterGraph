@@ -136,8 +136,12 @@ function run_calibration_capture_tests(device, upload, synchronize, record)
                 Float32[-floatmax(Float32), 0, 0], finite_response[3], finite_response[4])
             check(SccPushPullResponseF32, SccPushPullResponseF32Configuration(pixel_count=3),
                 [finite_response, bad_response, overflow_response, finite_response])
-            for (correctors, zonal_rows, hadamard_rows) in ((2, 4, 8), (4, 8, 16))
-                options = (measurement_count=3, amplitudes=Float32.(1:correctors),
+            # Include partial transpose tiles and both sides of the shared FWHT limit.
+            for (correctors, measurements) in ((2, 3), (4, 3), (15, 17), (17, 15),
+                    (255, 19), (256, 19), (513, 3))
+                zonal_rows = 2 * correctors
+                hadamard_rows = 2 * nextpow(2, correctors + 1)
+                options = (measurement_count=measurements, amplitudes=Float32.(1:correctors),
                     response_schema=SCHEMA, interaction_matrix_schema=SCHEMA)
                 for (declaration, cfg, rows) in (
                     (ZonalInteractionMatrixF32, ZonalInteractionMatrixF32Configuration(; options...), zonal_rows),
@@ -150,7 +154,16 @@ function run_calibration_capture_tests(device, upload, synchronize, record)
                     nonfinite[3, 2] = NaN
                     overflow = copy(responses)
                     overflow[1:2, 1] .= (floatmax(Float32), -floatmax(Float32))
-                    check(declaration, cfg, [(responses,), (nonfinite,), (overflow,), (-responses,)])
+                    mixed = copy(overflow)
+                    mixed[end] = Inf32
+                    check(declaration, cfg, [(responses,), (nonfinite,), (overflow,), (mixed,), (-responses,)])
+                    if declaration === HadamardInteractionMatrixF32 && correctors == 4
+                        failed = zeros(Float32, rows, 3)
+                        failed[1:2:end, 1] .= 2f0^126 .* Float32[-1, 0, 0, -2, 0, -2, -2, -2]
+                        dc = zeros(Float32, rows, 3)
+                        dc[1:2:end, 1] .= 2f0^125
+                        check(declaration, cfg, [(responses,), (failed,), (dc,)])
+                    end
                 end
             end
         end

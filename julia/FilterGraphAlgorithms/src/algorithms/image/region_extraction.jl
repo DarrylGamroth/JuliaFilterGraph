@@ -57,6 +57,39 @@ function _replace_region_origins(plan::RegionExtractionPlan, values)
     return RegionExtractionPlan(plan.image_size, origins, plan.region_size)
 end
 
+# The detector is contiguous in rows but the output is contiguous in
+# regions. Reuse eight detector addresses as we walk down a column.
+function _extract_regions!(regions, calibrated, plan)
+    rows, columns = plan.region_size
+    origins = plan.origins
+    count = length(origins)
+    stride = size(calibrated, 1)
+    # Origins are editable. Validate the whole selection before publishing pixels.
+    size(regions) == (count, rows, columns) || throw(DimensionMismatch("region dimensions"))
+    for (r, c) in origins
+        0 <= r <= stride - rows && 0 <= c <= size(calibrated, 2) - columns ||
+            throw(ArgumentError("region outside detector"))
+    end
+    packed = count - count % 8
+    @inbounds for column in 1:columns
+        start = (column - 1) * stride
+        for base in 0:8:(packed - 8)
+            indices = ntuple(Val(8)) do i
+                r, c = origins[base + i]
+                start + c * stride + r
+            end
+            for row in 1:rows, i in 1:8
+                regions[base + i, row, column] = calibrated[indices[i] + row]
+            end
+        end
+        for row in 1:rows, region in (packed + 1):count
+            r, c = origins[region]
+            regions[region, row, column] = calibrated[start + c * stride + r + row]
+        end
+    end
+    return nothing
+end
+
 """
 Extract rectangular Float32 regions from a calibrated detector image, with
 each region addressed by its configured origin. Region pixels retain the
@@ -113,11 +146,15 @@ input's calibrated-pixel units.
             ArgumentError("region output must not alias the detector image"),
         )
         region_rows, region_columns = plan.region_size
-        @inbounds for region in eachindex(plan.origins)
-            first_row, first_column = plan.origins[region]
-            for row in 1:region_rows, column in 1:region_columns
-                regions[region, row, column] =
-                    calibrated[first_row + row, first_column + column]
+        if regions isa Array && calibrated isa Matrix
+            _extract_regions!(regions, calibrated, plan)
+        else
+            @inbounds for column in 1:region_columns, row in 1:region_rows
+                for region in eachindex(plan.origins)
+                    first_row, first_column = plan.origins[region]
+                    regions[region, row, column] =
+                        calibrated[first_row + row, first_column + column]
+                end
             end
         end
         nothing

@@ -1,9 +1,17 @@
 import FilterGraphAlgorithms: InterActuatorStrokeLimitF32, InterActuatorStrokeLimitNonFiniteInput,
     _inter_actuator_stroke_gain, _inter_actuator_product, _dm_widen
 
-@kernel function _stroke_gain!(gain, status, requested, topology)
+_stroke_width(device, count) = 1
+@inline _stroke_limits(topology, lane, ::Val{1}) = topology
+
+@kernel function _stroke_gain!(gain, status, requested, topology, width)
+    lane = @index(Local, Linear)
     if @inbounds iszero(status[1])
-        @inbounds gain[1] = _inter_actuator_stroke_gain(topology, requested, Val(false))
+        plan = _stroke_limits(topology, lane, width)
+        value = _inter_actuator_stroke_gain(plan, requested, Val(false))
+        if lane == 1
+            @inbounds gain[1] = value
+        end
     end
 end
 
@@ -23,9 +31,11 @@ function prepare_capture(::CompleteTransition, device::DeviceType,
         max_differences=_capture_array(device, plan.max_differences))
     gain = _capture_zeros(device, Float64, 1)
     failures = _control_failures(node_index, (InterActuatorStrokeLimitNonFiniteInput,))
+    width = _stroke_width(device, length(plan.max_differences))
     kernels = (
         _control_validate(status, requested, first(only(failures))),
-        _control_kernel(_stroke_gain!, (gain, status, requested, topology), 1; lanes=1),
+        _control_kernel(_stroke_gain!, (gain, status, requested, topology, Val(width)),
+            width; lanes=width),
         _control_kernel(_apply_pdm_limit!,
             (output, status, requested, gain, _pdm_stroke_product), length(output)),
     )

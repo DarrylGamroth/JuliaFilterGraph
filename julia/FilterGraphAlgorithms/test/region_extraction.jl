@@ -80,6 +80,43 @@ extraction_admitted_allocation_bytes(output, prepared, image) = @allocated(
           Float32.(fixture["replacement"]["regions"])
 end
 
+@testset "a changed detector origin is checked before writing" begin
+    prepared = extraction_prepared()
+    image = reshape(Float32.(1:20), 4, 5)
+    regions = fill(-1f0, 2, 2, 2)
+    prepared.plan.origins[end] = (typemax(Int), 0)
+    @test_throws ArgumentError process!(regions, prepared, image)
+    @test all(==(-1f0), regions)
+    prepared.plan.origins[end] = (1, 2)
+    @test process!(regions, prepared, image) === nothing
+    @test regions[end, :, :] == image[2:3, 3:4]
+end
+
+@testset "dense region blocks, tails and replacement preserve pixel bits" begin
+    image = reshape(Float32.(1:143), 11, 13)
+    image[1, 1] = -0.0f0
+    image[end, end] = reinterpret(Float32, 0x7fc00041)
+    for count in (7, 8, 9, 16, 19)
+        origins = [[mod(3i, 7), mod(7i, 11)] for i in 0:(count - 1)]
+        origins[end] = [6, 10]
+        prepared = prepare_algorithm(RegionExtractionF32,
+            RegionExtractionF32Configuration(; image_size=size(image),
+                region_size=(5, 3), origins))
+        regions = zeros(Float32, count, 5, 3)
+        for points in (origins, reverse(origins))
+            if points !== origins
+                replacement = UInt32[points[i][j] for i in 1:count, j in 1:2]
+                replace_parameter!(prepared, :origins, replacement)
+            end
+            @test process!(regions, prepared, image) === nothing
+            expected = [image[r + row, c + column] for (r, c) in points,
+                row in 1:5, column in 1:3]
+            @test reinterpret(UInt32, regions) == reinterpret(UInt32, expected)
+            @test extraction_allocation_bytes(regions, prepared, image) == 0
+        end
+    end
+end
+
 @testset "region extraction supports padded CPU views" begin
     prepared = extraction_prepared()
     image_storage = fill(NaN32, 8, 9)

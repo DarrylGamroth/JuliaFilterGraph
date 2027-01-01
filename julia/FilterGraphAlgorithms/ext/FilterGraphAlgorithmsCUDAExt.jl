@@ -83,9 +83,13 @@ include("FilterGraphAlgorithmsCUDAExt/algorithms/scc/composition.jl")
 include("gpu/algorithms/calibration/preparation.jl")
 include("FilterGraphAlgorithmsCUDAExt/algorithms/docrime/interaction_matrix.jl")
 include("gpu/algorithms/image/detector_measurements.jl")
+include("FilterGraphAlgorithmsCUDAExt/algorithms/image/aperture_photometry.jl")
 include("gpu/algorithms/image/pixel_calibration_f32.jl")
 
 include("gpu/algorithms/statistics/array_statistics.jl")
+# Spread independent history scans across more SMs for small channel counts.
+_statistics_stage_threads(::CUDA.CuDevice, ::Val{:sliding}) = 32
+
 include("gpu/algorithms/control/complete_transition.jl")
 include("gpu/algorithms/control/modal_lqg.jl")
 include("gpu/algorithms/vector/exposure_mean.jl")
@@ -94,6 +98,7 @@ include("gpu/algorithms/control/corrector_allocation.jl")
 include("gpu/algorithms/deformable_mirror/pdm_command_power_limit.jl")
 include("FilterGraphAlgorithmsCUDAExt/algorithms/deformable_mirror/pdm_command_power_limit.jl")
 include("gpu/algorithms/deformable_mirror/inter_actuator_stroke_limit.jl")
+include("FilterGraphAlgorithmsCUDAExt/algorithms/deformable_mirror/inter_actuator_stroke_limit.jl")
 include("gpu/algorithms/deformable_mirror/pdm_stroke_optimization.jl")
 include("gpu/algorithms/vector/physical_offset_reference.jl")
 include("gpu/algorithms/optical_gain/correction.jl")

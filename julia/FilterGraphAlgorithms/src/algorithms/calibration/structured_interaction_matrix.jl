@@ -185,8 +185,11 @@ StructuredNonFiniteCalculation
 function StructuredInteractionMatrixWorkspace(
     plan::Union{ZonalInteractionMatrixPlan{T},HadamardInteractionMatrixPlan{T}},
 ) where {T<:AbstractFloat}
-    calibration_workspace =
+    calibration_workspace = if plan isa HadamardInteractionMatrixPlan
+        _AOCInteractionMatrices.FastHadamardWorkspace(plan.calibration_plan)
+    else
         AdaptiveOpticsCalibration.allocate_workspace(plan.calibration_plan)
+    end
     return StructuredInteractionMatrixWorkspace{T,typeof(calibration_workspace)}(
         calibration_workspace,
     )
