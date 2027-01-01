@@ -13,6 +13,44 @@ import FilterGraphAlgorithms:
     preflight,
     reset!
 
+struct SingleProductProjection{K,R}
+    launch!::K
+    terms::R
+end
+
+@kernel function _single_product_projection!(output, status, terms, input)
+    row = @index(Global, Linear)
+    if @inbounds iszero(status[1])
+        @inbounds begin
+            column, weight = terms[row]
+            output[row] = fma(weight, input[column], 0f0)
+        end
+    end
+end
+
+_projection_matrix(::SingleProductProjection) = nothing
+function _enqueue_projection!(p::SingleProductProjection, output, status, input)
+    p.launch!(output, status, p.terms, input; ndrange=length(output))
+    return nothing
+end
+
+_rebindable_projection(device, matrix, execution, output, input, lanes) =
+    _prepare_projection(device, matrix, output, input, lanes)
+
+function _mirror_projection(device, matrix, execution, output, input, lanes)
+    # A padded embedding can use the CPU's controlled-row scatter on the
+    # host, but the GPU needs one independent write per destination.
+    rows = execution isa FilterGraphAlgorithms.CompletionProjection ?
+        FilterGraphAlgorithms._single_product_rows(matrix) : execution
+    if rows isa FilterGraphAlgorithms._SingleProductRows
+        backend = KernelAbstractions.get_backend(output)
+        return SingleProductProjection(
+            _single_product_projection!(backend, PROJECTION_WORKGROUP_SIZE),
+            _capture_array(device, rows.terms))
+    end
+    return _prepare_projection(device, matrix, output, input, lanes)
+end
+
 struct VdmToPdm{
     ClearScratch,
     ValidateInput,
@@ -93,16 +131,22 @@ function _prepare_capture(
         backend,
         VALIDATION_WORKGROUP_SIZE,
     )
-    complete_vdm = _prepare_projection(
+    # Complete graph captures pass a workgroup profile and can rebind a
+    # dense calibration between frames. Only specialize fixed standalone
+    # captures, where every replacement prepares a new adapter.
+    project = isnothing(workgroups) ? _mirror_projection : _rebindable_projection
+    complete_vdm = project(
         device,
         prepared.plan.active_to_full,
+        prepared.plan.active_to_full_execution,
         full_vdm,
         input,
         lanes,
     )
-    project_pdm = _prepare_projection(
+    project_pdm = project(
         device,
         prepared.plan.vdm_to_pdm,
+        prepared.plan.vdm_to_pdm_execution,
         output,
         full_vdm,
         lanes,
@@ -145,6 +189,11 @@ function enqueue!(captured::VdmToPdm)
         captured.frame_status,
         captured.input,
     )
+    # A sparse second map must not hide overflow in an unused full actuator.
+    if captured.project_pdm isa SingleProductProjection
+        captured.validate_output!(captured.frame_status, captured.full_vdm,
+            captured.output_failure; ndrange=VALIDATION_WORKGROUP_SIZE)
+    end
     _enqueue_projection!(
         captured.project_pdm,
         captured.output,

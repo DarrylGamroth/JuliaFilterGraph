@@ -137,6 +137,18 @@ function run_control_algorithm_tests(device, to_device, device_zeros, synchroniz
             reset!(allocation.adapter)
             @test check(allocation, Float32[0.2]) === nothing
 
+            compact = capture(prepare_algorithm(CorrectorAllocationF32,
+                CorrectorAllocationF32Configuration(
+                    controller_command_count=2, stage_command_counts=[2], update_periods=[1],
+                    command_projection=Float32[0, 1, 0, 1],
+                    realization_projection=Float32[nextfloat(0f0), -0.0, 0, 0],
+                    section_count=1, initial_coefficients=nothing, slew_limits=nothing,
+                    command_schema="test.allocated-command/1",
+                    command_limits=(fill(-1f0, 2), fill(1f0, 2)))))
+            @test check(compact, Float32[NaN, 0.25]) === CorrectorAllocationNonFiniteInput
+            @test check(compact, Float32[-0.0, 0.25]) === nothing
+            @test isequal(Array(compact.outputs[2]), Float32[0, 0.25])
+
             slew = capture(prepare_algorithm(CorrectorAllocationF32,
                 CorrectorAllocationF32Configuration(
                     controller_command_count=1, stage_command_counts=[1], update_periods=[1],

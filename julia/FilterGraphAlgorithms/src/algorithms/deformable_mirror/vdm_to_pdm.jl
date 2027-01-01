@@ -1,3 +1,33 @@
+function _mirror_execution(matrix, execution::DenseProjection)
+    single = _single_product_rows(matrix)
+    return isnothing(single) ? execution : single
+end
+_mirror_execution(matrix, execution) = execution
+
+_cpu_completion_mightalias(array, rows::_SingleProductRows) = Base.mightalias(array, rows.terms)
+_pdm_role_metadata_alias(array, rows::_SingleProductRows) = Base.mightalias(array, rows.terms)
+
+function _project_single_rows!(output, input, rows)
+    for i in eachindex(rows.terms)
+        column, weight = rows.terms[i]
+        output[i] = fma(weight, input[column], zero(eltype(input)))
+    end
+    return nothing
+end
+
+_cpu_complete!(output, matrix, input, rows::_SingleProductRows, scratch) =
+    _project_single_rows!(output, input, rows)
+
+function _cpu_project_intermediate!(output, matrix, input, rows::_SingleProductRows)
+    # An unselected nonfinite intermediate still invalidates the frame.
+    if _reconstructor_all_finite(input)
+        _project_single_rows!(output, input, rows)
+    else
+        mul!(output, matrix, input)
+    end
+    return nothing
+end
+
 # Cold preparation metadata. Codes describe correction provenance, never health.
 # The first unit row for every active coordinate establishes the controlled set.
 # Ambiguous completion or mixed physical projections remain unknown (3).
@@ -60,8 +90,8 @@ and can represent exact identity matrices implicitly.
 struct VdmToPdmPlan{T<:AbstractFloat} <: AbstractAlgorithmPlan
     active_to_full::_PhysicalMap{T}
     vdm_to_pdm::_PhysicalMap{T}
-    active_to_full_execution::CpuCompletionExecution{T}
-    vdm_to_pdm_execution::CpuProjectionExecution
+    active_to_full_execution::Union{CpuCompletionExecution{T},_SingleProductRows{T}}
+    vdm_to_pdm_execution::Union{CpuProjectionExecution,_SingleProductRows{T}}
     correction_roles::Vector{UInt8}
 
     function VdmToPdmPlan(
@@ -88,8 +118,8 @@ struct VdmToPdmPlan{T<:AbstractFloat} <: AbstractAlgorithmPlan
         return new{T}(
             completion,
             projection,
-            _cpu_completion_execution(completion, projection),
-            _cpu_projection_execution(projection),
+            _mirror_execution(completion, _cpu_completion_execution(completion, projection)),
+            _mirror_execution(projection, _cpu_projection_execution(projection)),
             _pdm_correction_roles(completion, projection),
         )
     end
@@ -157,7 +187,13 @@ function _process_vdm_to_pdm!(
     Base.mightalias(requested_pdm_command, extrapolated_vdm) && throw(
         ArgumentError("PDM output must not alias completion scratch"),
     )
-    _cpu_completion_mightalias(requested_pdm_command, plan.active_to_full_execution) && throw(
+    if plan.vdm_to_pdm_execution isa _SingleProductRows
+        terms = plan.vdm_to_pdm_execution.terms
+        (Base.mightalias(requested_pdm_command, terms) || Base.mightalias(full_vdm, terms)) &&
+            throw(ArgumentError("PDM buffers must not alias projection metadata"))
+    end
+    (_cpu_completion_mightalias(requested_pdm_command, plan.active_to_full_execution) ||
+     _cpu_completion_mightalias(full_vdm, plan.active_to_full_execution)) && throw(
         ArgumentError("PDM output must not alias completion metadata"),
     )
     Base.mightalias(extrapolated_vdm, vdm_to_pdm) && throw(
@@ -171,9 +207,7 @@ function _process_vdm_to_pdm!(
     )
 
     if CheckInput
-        for value in vdm_command
-            isfinite(value) || return VdmToPdmNonFiniteInput
-        end
+        _reconstructor_all_finite(vdm_command) || return VdmToPdmNonFiniteInput
     end
     _cpu_complete!(
         full_vdm,
@@ -188,9 +222,7 @@ function _process_vdm_to_pdm!(
         full_vdm,
         plan.vdm_to_pdm_execution,
     )
-    for value in requested_pdm_command
-        isfinite(value) || return VdmToPdmNonFiniteOutput
-    end
+    _reconstructor_all_finite(requested_pdm_command) || return VdmToPdmNonFiniteOutput
     return nothing
 end
 

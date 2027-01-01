@@ -367,4 +367,17 @@ end
     end
 end
 
+@testset "Single-product residual retains ordered zero signs" begin
+    for T in (Float32, Float64)
+        P = T[0 1; 0 1]
+        for H in (T[-0.0 -0.0; 0 0], T[nextfloat(zero(T)) -0.0; 0 0])
+            plan = CorrectorAllocationPlan([stage(P, H)])
+            out, feedback = zeros(T, 2), zeros(T, 2)
+            @test tick!(out, feedback, CorrectorAllocationWorkspace(plan), plan, T[-0.0, 0.25]) === nothing
+            @test out == T[0.25, 0.25]
+            @test isequal(feedback, T[0, 0.25])
+        end
+    end
+end
+
 end

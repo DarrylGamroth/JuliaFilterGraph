@@ -1,27 +1,39 @@
 import FilterGraphAlgorithms: CorrectorAllocationF32, CorrectorAllocationNonFiniteInput,
     CorrectorAllocationNonFiniteOutput, _pdm_current
 
-@kernel function _corrector_projection!(output, status, matrix, input, subtract)
+import FilterGraphAlgorithms: _corrector_dot, _corrector_term
+
+function _capture_corrector_map(device, matrix, rows)
+    dense = _capture_array(device, matrix)
+    return isnothing(rows) ? dense : (; dense, terms=_capture_array(device, rows.terms))
+end
+
+@inline function _corrector_dot(map::NamedTuple, input, row, value, subtract)
+    column, weight = @inbounds map.terms[row]
+    return _corrector_term(map.dense, input, row, column, weight, value, subtract)
+end
+
+@kernel function _corrector_residual!(output, status, matrix, input)
     row = @index(Global, Linear)
     if @inbounds iszero(status[1])
-        @inbounds begin
-            value = subtract ? output[row] : 0f0
-            for column in axes(matrix, 2)
-                coefficient = matrix[row, column]
-                value = fma(subtract ? -coefficient : coefficient, input[column], value)
-            end
-            output[row] = value
-        end
+        @inbounds output[row] = _corrector_dot(matrix, input, row, output[row], true)
     end
 end
 
-@kernel function _stage_corrector_command!(commanded, candidate_current, status, filtered,
+@kernel function _stage_corrector_command!(commanded, candidate_current, status,
+        matrix, residual, candidate_filter, filter_state, coefficients,
         held, current, counter, lower, upper, slew, slew_limits)
     i = @index(Global, Linear)
     if @inbounds iszero(status[1])
         @inbounds begin
-            if iszero(counter[1])
-                requested = filtered[i]
+            projection = _corrector_dot(matrix, residual, i, 0f0, false)
+            # Advance the cascade on held ticks too. Encode every failure in
+            # the candidate command for validation before residual subtraction.
+            requested = _stage_biquad_mode!(candidate_filter, filter_state,
+                coefficients, projection, i)
+            if !(isfinite(projection) && isfinite(requested))
+                commanded[i] = NaN32
+            elseif iszero(counter[1])
                 target = clamp(requested, lower[i], upper[i])
                 limit = slew_limits === nothing ? 0f0 : slew_limits[i]
                 next = _pdm_current(slew, current[i], target, limit)
@@ -61,10 +73,8 @@ end
 # storage until the final residual of every stage has passed validation.
 function _prepare_corrector_stage(device, stage, workspace, commands, residual, status,
         offset, output_failure)
-    requested = _capture_array(device, workspace.requested)
-    filtered = similar(requested)
-    commanded = similar(requested)
     held = _capture_array(device, workspace.held)
+    commanded = similar(held)
     filter_state = _capture_array(device, workspace.filter.committed_state)
     candidate_filter = similar(filter_state)
     current = _capture_array(device, workspace.conditioner.committed_current)
@@ -75,22 +85,18 @@ function _prepare_corrector_stage(device, stage, workspace, commands, residual, 
     slew_limits = limits === nothing ? nothing : _capture_array(device, limits)
     lower = _capture_array(device, stage.conditioner.lower_limits)
     upper = _capture_array(device, stage.conditioner.upper_limits)
-    to_command = _capture_array(device, stage.to_command)
-    to_controller = _capture_array(device, stage.to_controller)
+    to_command = _capture_corrector_map(device, stage.to_command, stage.command_rows)
+    to_controller = _capture_corrector_map(device, stage.to_controller, stage.realization_rows)
     coefficients = _capture_array(device, stage.filter.coefficients)
-    n = length(requested)
+    n = length(commanded)
     stage_kernels = (
-        _control_kernel(_corrector_projection!,
-            (requested, status, to_command, residual, false), n),
-        _control_kernel(_stage_biquad!,
-            (candidate_filter, filtered, filter_state, coefficients, requested, status), n),
-        _control_validate(status, filtered, output_failure),
         _control_kernel(_stage_corrector_command!,
-            (commanded, candidate_current, status, filtered, held, current, counter,
+            (commanded, candidate_current, status, to_command, residual,
+                candidate_filter, filter_state, coefficients, held, current, counter,
                 lower, upper, stage.conditioner.slew, slew_limits), n),
         _control_validate(status, commanded, output_failure),
-        _control_kernel(_corrector_projection!,
-            (residual, status, to_controller, commanded, true), length(residual)),
+        _control_kernel(_corrector_residual!,
+            (residual, status, to_controller, commanded), length(residual)),
         _control_validate(status, residual, output_failure),
     )
     finish_kernels = (

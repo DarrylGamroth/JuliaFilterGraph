@@ -5,6 +5,7 @@
 Prepare one sequential residual corrector. Projection rows are output coordinates:
 `to_command` maps controller residual to device commands, and `to_controller`
 maps conditioned commands back to controller coordinates. Matrices are copied.
+The prepared matrices are read-only. Rebuild the stage to change its calibration.
 An optional base-rate SOS cascade precedes range and per-update slew conditioning.
 Periods greater than one require explicit coefficients; stability checks alone do
 not qualify antialias filtering. Commands start at zero, so limits must contain zero.
@@ -15,6 +16,15 @@ struct CorrectorStagePlan{T<:Union{Float32,Float64}}
     filter::BiquadCascadePlan{T}
     conditioner::PdmCommandPlan{T}
     update_period::Int
+    command_rows::Union{Nothing,_SingleProductRows{T}}
+    realization_rows::Union{Nothing,_SingleProductRows{T}}
+end
+
+function CorrectorStagePlan{T}(P, H, filter, conditioner, period) where {T}
+    P = convert(Matrix{T}, P)
+    H = convert(Matrix{T}, H)
+    return CorrectorStagePlan{T}(P, H, filter, conditioner, period,
+        _single_product_rows(P), _single_product_rows(H))
 end
 
 function CorrectorStagePlan(P::AbstractMatrix{T}, H::AbstractMatrix{T};
@@ -149,9 +159,11 @@ function _corrector_noalias(external, owned)
 end
 _corrector_plan_buffers(s) = (s.to_command, s.to_controller, s.filter.coefficients,
     s.filter.mode_coefficients, s.conditioner.lower_limits, s.conditioner.upper_limits)
-function _corrector_check_slew_aliases(buffer, plan)
+function _corrector_check_parameter_aliases(buffer, plan)
     for s in plan.stages
         isnothing(s.conditioner.slew_limits) || _corrector_noalias(buffer,s.conditioner.slew_limits)
+        isnothing(s.command_rows) || _corrector_noalias(buffer, s.command_rows.terms)
+        isnothing(s.realization_rows) || _corrector_noalias(buffer, s.realization_rows.terms)
     end
     return nothing
 end
@@ -190,8 +202,8 @@ function _validate_corrector_buffers(commands, feedback, workspace, plan, demand
     Base.mightalias(commands, feedback) || Base.mightalias(commands, demand) || Base.mightalias(feedback, demand) ?
         throw(ArgumentError("corrector caller buffers must be disjoint")) : nothing
     _corrector_noalias(workspace.commands, workspace.residual)
-    _corrector_check_slew_aliases(workspace.commands, plan)
-    _corrector_check_slew_aliases(workspace.residual, plan)
+    _corrector_check_parameter_aliases(workspace.commands, plan)
+    _corrector_check_parameter_aliases(workspace.residual, plan)
     for i in eachindex(plan.stages)
         s, w = plan.stages[i], workspace.stages[i]
         n = size(s.to_command, 1)
@@ -201,7 +213,7 @@ function _validate_corrector_buffers(commands, feedback, workspace, plan, demand
             throw(DimensionMismatch("corrector stage workspace dimensions are invalid"))
         buffers = _corrector_buffers(s,w)
         _corrector_disjoint(buffers)
-        foreach(buffer -> _corrector_check_slew_aliases(buffer, plan),_corrector_workspace_buffers(w))
+        foreach(buffer -> _corrector_check_parameter_aliases(buffer, plan),_corrector_workspace_buffers(w))
         foreach(buffer -> _corrector_noalias(workspace.commands, buffer), buffers)
         foreach(buffer -> _corrector_noalias(workspace.residual, buffer), buffers)
         for j in (i+1):length(plan.stages)
@@ -211,12 +223,48 @@ function _validate_corrector_buffers(commands, feedback, workspace, plan, demand
         end
     end
     for external in (commands, feedback, demand)
+        _corrector_check_parameter_aliases(external, plan)
         _corrector_noalias(external, workspace.commands)
         _corrector_noalias(external, workspace.residual)
         for i in eachindex(plan.stages)
             s, w = plan.stages[i], workspace.stages[i]
             foreach(owned -> _corrector_noalias(external, owned), _corrector_buffers(s, w))
-            isnothing(s.conditioner.slew_limits) || _corrector_noalias(external, s.conditioner.slew_limits)
+        end
+    end
+    return nothing
+end
+
+@inline function _corrector_dot(matrix, input, row, value, subtract)
+    for column in axes(matrix, 2)
+        weight = @inbounds matrix[row, column]
+        value = fma(subtract ? -weight : weight, @inbounds(input[column]), value)
+    end
+    return value
+end
+
+@inline function _corrector_term(matrix, input, row, column, weight, seed, subtract)
+    value = fma(subtract ? -weight : weight, input[column], seed)
+    # A skipped zero product can turn -0 into +0, including after underflow.
+    # Empty rows retain the actual first coefficient so +0 is conclusive.
+    return isequal(value, -zero(value)) ?
+        _corrector_dot(matrix, input, row, seed, subtract) : value
+end
+
+function _corrector_project!(output, matrix, rows, input, subtract)
+    if !isnothing(rows)
+        for row in eachindex(output)
+            column, weight = rows.terms[row]
+            seed = subtract ? output[row] : zero(eltype(output))
+            output[row] = _corrector_term(matrix, input, row, column, weight, seed, subtract)
+        end
+        return nothing
+    end
+    # Preserve increasing column order per row on dense calibrations.
+    subtract || fill!(output, zero(eltype(output)))
+    for col in axes(matrix, 2)
+        @inbounds @simd ivdep for row in axes(matrix, 1)
+            weight = matrix[row, col]
+            output[row] = fma(subtract ? -weight : weight, input[col], output[row])
         end
     end
     return nothing
@@ -233,16 +281,7 @@ function _process_corrector_allocation!(commands::AbstractVector{T}, feedback::A
     offset = 0
     for i in eachindex(plan.stages)
         s, w = plan.stages[i], workspace.stages[i]
-        fill!(w.requested, zero(T))
-        # Traverse contiguous matrix columns, retaining increasing-column
-        # accumulation order independently for every output coordinate.
-        # Validation above proves dense extents and disjoint owned buffers.
-        # SIMD spans independent rows; each row retains ordered column FMA.
-        for col in axes(s.to_command, 2)
-            @inbounds @simd ivdep for row in axes(s.to_command, 1)
-                w.requested[row] = fma(s.to_command[row,col], workspace.residual[col], w.requested[row])
-            end
-        end
+        _corrector_project!(w.requested, s.to_command, s.command_rows, workspace.residual, false)
         result = _process_biquad_cascade!(w.filtered, w.filter, s.filter, w.requested)
         result === nothing || return CorrectorAllocationNonFiniteOutput
         if iszero(w.counter)
@@ -251,11 +290,7 @@ function _process_corrector_allocation!(commands::AbstractVector{T}, feedback::A
         else
             copyto!(w.commanded, w.held)
         end
-        for col in axes(s.to_controller, 2)
-            @inbounds @simd ivdep for row in axes(s.to_controller, 1)
-                workspace.residual[row] = fma(-s.to_controller[row,col], w.commanded[col], workspace.residual[row])
-            end
-        end
+        _corrector_project!(workspace.residual, s.to_controller, s.realization_rows, w.commanded, true)
         # Residual scratch is private; reject before advancing to another stage
         # or publishing either output, just as in the row-wise traversal.
         for value in workspace.residual

@@ -253,3 +253,25 @@ function _cpu_project_intermediate!(
     end
     return nothing
 end
+
+# Prepared matrices are logically read-only. Keep the original for parameter
+# readback and rebuild this index on replacement. Zero rows use a zero weight.
+struct _SingleProductRows{T}
+    terms::Vector{Tuple{Int,T}}
+end
+
+_single_product_rows(matrix) = nothing
+function _single_product_rows(matrix::Matrix{T}) where {T<:Union{Float32,Float64}}
+    rows, columns = size(matrix)
+    columns > 1 || return nothing
+    terms = [(1, matrix[row, 1]) for row in 1:rows]
+    U = T === Float32 ? UInt32 : UInt64
+    for column in 2:columns, row in 1:rows
+        weight = matrix[row, column]
+        # Classify stored bits even on hosts with denormal flushing enabled.
+        iszero(reinterpret(U, weight) << 1) && continue
+        iszero(reinterpret(U, last(terms[row])) << 1) || return nothing
+        terms[row] = (column, weight)
+    end
+    return _SingleProductRows(terms)
+end

@@ -305,4 +305,26 @@ end
         @test output == fill(71.0f0,7)
     end
 end
+@testset "Weighted mirror rows, hidden overflow and replacement" begin
+    for T in (Float32, Float64)
+        first = T[2 0; 0 -0.5; 0 0]
+        second = T[0 2 0; 0 0 0]
+        plan = VdmToPdmPlan(first, second)
+        workspace = VdmToPdmWorkspace(plan)
+        output = zeros(T, 2)
+        project! = FilterGraphAlgorithms._process_vdm_to_pdm!
+        @test project!(output, workspace, plan, T[floatmax(T), 1]) === VdmToPdmNonFiniteOutput
+        @test project!(output, workspace, plan, T[2, 3]) === nothing
+        @test output == T[-3, 0]
+        @test workspace.full_vdm == T[4, -1.5, 0]
+        terms = plan.active_to_full_execution.terms
+        overlap = view(reinterpret(T, terms), 1:3)
+        alias = VdmToPdmWorkspace(overlap, view(reinterpret(T, copy(terms)), 1:1))
+        @test_throws ArgumentError project!(output, alias, plan, T[1, 2])
+        first[1, 2] = nextfloat(zero(T))
+        dense = VdmToPdmPlan(first, second)
+        @test dense.active_to_full_execution isa FilterGraphAlgorithms.DenseProjection
+    end
+end
+
 end

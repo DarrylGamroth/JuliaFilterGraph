@@ -601,4 +601,27 @@ end
     @test only(Array(case.status)) == 0
 end
 
+@testset "Fixed weighted mirrors keep rejection and graph parameter binding" begin
+    first = Float32[2 0; 0 -0.5; 0 0]
+    second = Float32[0 2 0; 0 0 0]
+    case = physical_adapter(first, second)
+    @test case.captured.complete_vdm isa CUDAX.SingleProductProjection
+    graph = prepare_capture(CompleteTransition(), CUDA.device(), case.prepared,
+        (case.output, case.roles), (case.input,), case.status, Int32(2), CapturedWorkgroupProfile())
+    @test graph.complete_vdm isa CUDAX.CUBLASProjection
+    @test graph.project_pdm isa CUDAX.CUBLASProjection
+    step!() = (fill!(case.status, 0); enqueue!(case.captured); nothing)
+    executable = record!(step!)
+    for (input, failure) in ((Float32[floatmax(Float32), 1], VdmToPdmNonFiniteOutput),
+                            (Float32[NaN, 2], VdmToPdmNonFiniteInput), (Float32[2, 3], nothing))
+        copyto!(case.input, input)
+        fill!(case.roles, UInt8(71))
+        CUDA.launch(executable)
+        CUDA.synchronize()
+        @test complete!(case.captured, only(Array(case.status))) === failure
+        @test Array(case.roles) == (isnothing(failure) ? case.prepared.plan.correction_roles : fill(UInt8(71), 2))
+    end
+    @test Array(case.output) == Float32[-3, 0]
+end
+
 end # module
