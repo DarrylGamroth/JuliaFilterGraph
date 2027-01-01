@@ -13,7 +13,7 @@ function FilterGraphs._prepare_captured_inputs(
     end
     return CUDACapturedExecutable(
         captured.graph, captured.executable, captured.frame_status, NamedTuple{names}(staging),
-        captured.feedback, captured.host_selection,
+        captured.feedback, captured.host_selection, nothing, captured.timeline,
     )
 end
 
@@ -116,10 +116,11 @@ function _prepare_host_pixel_selection(
     compact_nodes = (uploaded, Base.tail(nodes)...)
     selector = deepcopy(node.prepared)
     staging = _allocate_captured_host_buffer(context, only(node.output_formats))
-    compact = FilterGraphs._capture_warm_and_record(context, status, compact_nodes, feedback)
+    compact = FilterGraphs._capture_warm_and_record(context, status, compact_nodes, feedback;
+        enqueue_frame! = _timed_frame(compact_nodes, nothing))
     selection = _host_selection(name, selector, staging, device_pixels, compact, compact_nodes)
     return CUDACapturedExecutable(captured.graph, captured.executable, captured.frame_status,
-        captured.host_inputs, captured.feedback, selection)
+        captured.host_inputs, captured.feedback, selection, nothing, captured.timeline)
 end
 
 struct HostPupilRegions
@@ -184,7 +185,7 @@ function _prepare_host_pupil_selection(
         feedback, graph.input_routes, inputs, compact_outputs)
     selection = _host_selection(name, selector, staging, packed.compact.input, compact, compact_nodes)
     return CUDACapturedExecutable(captured.graph, captured.executable, captured.frame_status,
-        captured.host_inputs, captured.feedback, selection)
+        captured.host_inputs, captured.feedback, selection, nothing, captured.timeline)
 end
 
 function FilterGraphs._prepare_captured_host_selection(
@@ -248,18 +249,88 @@ end
     return selection.executable
 end
 
+mutable struct ReplayTimer
+    events::Union{Nothing,Tuple{CUDA.CuEvent,CUDA.CuEvent}}
+    elapsed_ns::Union{Nothing,UInt64}
+    recorded::Bool
+    deferred::Bool
+    timeline::Union{Nothing,AlgorithmTimeline}
+end
+
+function FilterGraphs._prepare_replay_timer(context::CUDACapturedContext)
+    return FilterGraphs._with_captured_context(context) do
+        try
+            ReplayTimer((CUDA.CuEvent(), CUDA.CuEvent()), nothing, false, false, nothing)
+        catch err
+            err isa CUDA.CuError || rethrow()
+            @warn "CUDA replay timing unavailable" exception=err
+            ReplayTimer(nothing, nothing, false, false, nothing)
+        end
+    end
+end
+
+@inline function _launch_captured_graph!(
+    context::CUDACapturedContext, captured::CUDACapturedExecutable, timer::ReplayTimer,
+)
+    driver = CUDA.CUDACore
+    timer.elapsed_ns = nothing
+    timer.recorded = false
+    timer.timeline = nothing
+    events = timer.events
+    isnothing(events) && return _launch_captured_graph!(context, captured)
+    started = driver.unchecked_cuEventRecord(first(events), context.stream)
+    timeline = captured.timeline
+    sampled = isnothing(timeline) ? nothing : timeline.sampled
+    if isnothing(sampled)
+        _launch_captured_graph!(context, captured)
+    else
+        CUDA.launch(last(sampled), context.stream)
+    end
+    timer.recorded = started == driver.CUDA_SUCCESS &&
+        driver.unchecked_cuEventRecord(last(events), context.stream) == driver.CUDA_SUCCESS
+    return nothing
+end
+
+@inline function _read_replay!(timer::ReplayTimer)
+    start, stop = timer.events
+    elapsed = _event_ns(start, stop)
+    timer.elapsed_ns = elapsed
+    timeline = timer.timeline
+    if isnothing(elapsed) || (!isnothing(timeline) && !_read_timeline!(timeline, start, elapsed))
+        timer.timeline = nothing
+    end
+    return nothing
+end
+
+function FilterGraphs._collect_replay!(timer::ReplayTimer)
+    timer.recorded || return nothing
+    CUDA.context!(first(timer.events).ctx)
+    return _read_replay!(timer)
+end
+
 @inline function FilterGraphs._execute_captured_frame!(
     graph::FilterGraphs.PreparedCapturedGraph{<:CUDACapturedContext}, inputs, host_outputs,
+    timer::Union{Nothing,ReplayTimer}=nothing,
 )
     GC.@preserve graph inputs begin
         captured = _stage_captured_frame!(graph, inputs, graph.executable.host_selection)
         readback = graph.executable.readback
         status = if readback === nothing || host_outputs === nothing
             FilterGraphs._launch_and_complete_captured_frame!(
-                graph.context, captured, host_outputs, graph.device_outputs,
+                graph.context, captured, host_outputs, graph.device_outputs, timer,
             )
         else
-            _launch_and_complete_batched_frame!(graph.context, captured, readback)
+            _launch_and_complete_batched_frame!(graph.context, captured, readback, timer)
+        end
+        # Both paths have already synchronized the stream for host publication.
+        if !isnothing(timer) && timer.recorded
+            timeline = captured.timeline
+            # A legacy capture with markers on every frame cannot lend its
+            # internal events to a concurrent reader.
+            if !timer.deferred || (!isnothing(timeline) && !isnothing(timeline.sampled))
+                timer.timeline = timeline
+            end
+            timer.deferred || _read_replay!(timer)
         end
         return FilterGraphs._complete_captured_nodes!(graph.nodes, status, graph.rejection)
     end
@@ -339,10 +410,11 @@ function _prepare_mirror_column(context, captured, graph, nodes, status, feedbac
         ext._enqueue_shape_column!(shape, mirror, device)
         return FG._enqueue_captured_nodes!(Base.tail(Base.tail(scheduled)))
     end
-    alternate = FG._capture_warm_and_record(context, status, nodes, feedback; enqueue_frame!)
+    alternate = FG._capture_warm_and_record(context, status, nodes, feedback;
+        enqueue_frame! = _timed_frame(nodes, enqueue_frame!; width=2))
     selection = HostMirrorColumn(alternate, host, device)
     return CUDACapturedExecutable(captured.graph, captured.executable, captured.frame_status,
-        captured.host_inputs, captured.feedback, selection)
+        captured.host_inputs, captured.feedback, selection, nothing, captured.timeline)
 end
 
 FilterGraphs._supports_device_frame(::CUDACapturedContext) = true

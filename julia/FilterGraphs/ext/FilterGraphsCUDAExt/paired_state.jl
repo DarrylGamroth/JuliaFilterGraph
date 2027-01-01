@@ -65,5 +65,5 @@ FG._reset_captured_feedback!(pair::PairedFeedback) =
 
 function FG._retain_paired_state(c::CUDACapturedExecutable, variants, bindings)
     return CUDACapturedExecutable(c.graph, c.executable, c.frame_status,
-        c.host_inputs, PairedFeedback(variants, bindings), c.host_selection, c.readback)
+        c.host_inputs, PairedFeedback(variants, bindings), c.host_selection, c.readback, c.timeline)
 end

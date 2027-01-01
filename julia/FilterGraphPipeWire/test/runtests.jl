@@ -41,6 +41,7 @@ prepared_control_graph() = prepare_graph(
 )
 
 include("data/support/prepare_graph_text.jl")
+include("stage_trace.jl")
 
 @algorithm AdapterConditionalF32 begin
     label = "adapter-conditional-f32"

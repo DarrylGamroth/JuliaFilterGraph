@@ -4,6 +4,7 @@ authors = ["Darryl Gamroth <dgamroth@rubus.ca>"]
 version = "0.6.2"
 
 [deps]
+Clocks = "6b5ade5d-6e95-4584-b343-73eec2e8782b"
 Libdl = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
 FilterGraphAlgorithms = "8914fa96-dfe6-4d3c-aced-40e6da1f6420"
 FilterGraphs = "8053475d-7091-4a8a-adbc-8ed688b6da8d"
@@ -12,6 +13,7 @@ PipeWireAO = "5d815c25-fdf3-4508-8205-db8be38ea5d0"
 UnsafeArrays = "c4a57d5a-5b31-53a6-b365-19f8c011fbd6"
 
 [compat]
+Clocks = "0.4"
 Libdl = "1"
 ForwardDiff = "0.10, 1"
 FilterGraphAlgorithms = "0.14.2"

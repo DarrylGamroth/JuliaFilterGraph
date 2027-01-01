@@ -33,14 +33,18 @@ function _cuda_ordered_pupil_region(nodes, routes, status, mirror_region)
     return nothing
 end
 
-function _capture_ordered_pupil(graph, context, status, nodes, region, last_node, finish!)
+function _capture_ordered_pupil(graph, context, status, nodes, region, last_node, finish!, timeline)
     i, ext = region.index, region.extension
     pupil = nodes[i].adapter
-    reconstruction = nodes[i+1].adapter
     prefix = nodes[1:i-1]
-    enqueue_prefix! = something(_serial_frame_enqueue(status, prefix, ()), FG._enqueue_captured_frame!)
+    enqueue_prefix! = _serial_frame_enqueue(status, prefix, ())
     head = _capture_segment(graph, CUDA.CuGraphNode[], context) do
-        enqueue_prefix!(status, prefix)
+        if isnothing(timeline)
+            something(enqueue_prefix!, FG._enqueue_captured_frame!)(status, prefix)
+        else
+            _enqueue_timed_frame!(timeline, status, prefix, enqueue_prefix!)
+            _mark!(timeline, _next_marker(timeline))
+        end
         ext._enqueue_previous_pupil_pixels!(pupil)
     end
     # Every old-gain read has finished. The pupil mean owns status and gain
@@ -48,15 +52,21 @@ function _capture_ordered_pupil(graph, context, status, nodes, region, last_node
     # and feedback wait for both branches and observe the mean's rejection.
     mean = _capture_segment(graph, head, context) do
         ext._enqueue_ordered_pupil_mean_with_gain!(pupil)
+        if !isnothing(timeline)
+            # This algorithm starts before the fork and ends on the mean branch.
+            start = _next_marker(timeline)
+            stop = _mark!(timeline, start + 1)
+            push!(timeline.spans, (first=i, last=i, start=start, stop=stop))
+        end
     end
     projected = _capture_segment(graph, head, context) do
-        FG.FilterGraphAlgorithms.enqueue!(reconstruction)
+        _enqueue_segment!(timeline, (nodes[i+1],), i)
     end
     frontier = vcat(mean, projected)
     suffix = nodes[i+2:last_node]
     isempty(suffix) && finish! === nothing && return frontier
     return _capture_segment(graph, frontier, context) do
-        FG._enqueue_captured_nodes!(suffix)
+        _enqueue_segment!(timeline, suffix, i + 1)
         finish! === nothing || finish!()
     end
 end
@@ -66,13 +76,16 @@ function _record_captured_ordered_pupil(context, status, nodes, feedback, region
         FG._with_captured_workspace(context) do
             FG._warm_captured!(context, status, nodes, feedback)
         end
-        graph = CUDA.CuGraph()
-        finish! = isempty(feedback) ? nothing : () -> FG._enqueue_captured_feedback!(feedback)
-        _capture_ordered_pupil(graph, context, status, nodes, region, length(nodes), finish!)
-        _require_cuda_graph_fixed_storage(graph)
-        executable = _instantiate_cuda_graph(context, graph)
+        timeline = _algorithm_timeline(nodes)
+        function record(timeline)
+            graph = CUDA.CuGraph()
+            finish! = isempty(feedback) ? nothing : () -> FG._enqueue_captured_feedback!(feedback)
+            _capture_ordered_pupil(graph, context, status, nodes, region, length(nodes), finish!, timeline)
+            return _require_cuda_graph_fixed_storage(graph)
+        end
+        graph, executable = _record_replays(record, context, timeline)
         outcome = CapturedFrameOutcome(status.value, status.host)
-        return CUDACapturedExecutable(graph, executable, outcome, nothing, feedback)
+        return CUDACapturedExecutable(graph, executable, outcome, nothing, feedback; timeline)
     catch
         FG._drain_captured_storage!(context, (context, status, nodes, feedback, region))
         rethrow()

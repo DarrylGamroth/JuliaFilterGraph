@@ -20,6 +20,7 @@ using PipeWireAO
 using UnsafeArrays: UnsafeArray
 using LinearAlgebra: Transpose, transpose
 
+import Clocks
 import FilterGraphAlgorithms: process!, reset!
 import FilterGraphs: replace_parameters!
 import PipeWireAO: command_endpoint, connect!, last_error, node_id, quit!, run!
@@ -534,6 +535,7 @@ include("callback_metrics.jl")
 include("source_channels.jl")
 include("frame_observer.jl")
 include("metadata_records.jl")
+include("stage_trace.jl")
 include("graph_node.jl")
 include("rdma.jl")
 export RDMAExecution

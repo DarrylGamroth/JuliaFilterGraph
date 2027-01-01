@@ -676,8 +676,9 @@ struct RetainedParameters{S}
     triple::Bool
 end
 
-mutable struct PreparedGraphOwner{G,J,MS,IB,PB,OB,WI,WO,DM,PT,RT,ST,FB,CM,IG,RF,FO,PI,PO,LO,SC,D}
+mutable struct PreparedGraphOwner{G,J,MS,IB,PB,OB,WI,WO,DM,PT,RT,ST,FB,CM,IG,RF,FO,PI,PO,LO,SC,D,TR}
     graph::G
+    stage_trace::TR
     join::J
     output_metadata_source_inputs::MS
     input_records::PI
@@ -747,7 +748,10 @@ _append_frame_observer_properties!(owner::PreparedGraphOwner, properties) =
     isnothing(owner.feedback) ? _native_outputs(owner.local_output, owner.output_bindings) :
         owner.feedback.public_output_bindings
 
-mutable struct PreparedCapturedGraphOwner{G,IB,OB,WI,WO,PI,PO,MS,D}
+mutable struct PreparedCapturedGraphOwner{G,IB,OB,WI,WO,PI,PO,MS,D,TR,TM}
+    stage_trace::TR
+    replay_timer::TM
+    trace_index::Int
     graph::G
     join::Nothing
     input_records::PI
@@ -796,7 +800,7 @@ function PreparedGraphOwner(
     graph::PreparedGraph,
     join,
     boundary_layout::Union{Nothing,ArrayLayout}=nothing,
-    ; defer_first_input::Bool=false, trace_callbacks::Int=0,
+    ; defer_first_input::Bool=false, trace_callbacks::Int=0, stage_trace=nothing,
     parameter_layouts::NamedTuple=NamedTuple(),
     feedback::Union{Nothing,Pair{Symbol,Symbol}}=nothing,
     ingress::NamedTuple=NamedTuple(),
@@ -869,6 +873,7 @@ function PreparedGraphOwner(
     input_records = _metadata_snapshots(public_input_bindings)
     return PreparedGraphOwner(
         graph,
+        stage_trace,
         join,
         values(_native_outputs(prepared_local, sources)),
         input_records,
@@ -1294,7 +1299,8 @@ end
 @inline _parameter_adoption_count(::PreparedCapturedGraphSlot) = UInt64(0)
 
 function PreparedCapturedGraphOwner(graph::PreparedCapturedGraph; require_reset_on_rejection::Bool=false,
-        published_outputs=keys(graph.output_formats), diagnostics=())
+        published_outputs=keys(graph.output_formats), diagnostics=(), stage_trace=nothing,
+        replay_timer=_replay_timer(graph, stage_trace))
     keys(graph.host_outputs) == published_outputs || throw(
         FilterGraphs.GraphConfigurationError(
             "captured PipeWire Nodes require host readback in public output Port order",
@@ -1334,6 +1340,9 @@ function PreparedCapturedGraphOwner(graph::PreparedCapturedGraph; require_reset_
         throw(FilterGraphs._fault_captured_graph!(graph, :warmup_input, error))
     end
     return PreparedCapturedGraphOwner(
+        stage_trace,
+        replay_timer,
+        1,
         graph,
         nothing,
         _metadata_snapshots(input_bindings),
@@ -1367,6 +1376,18 @@ end
 
 @inline function _active_captured_owner(slot::PreparedCapturedGraphSlot)
     return slot.active_index[] == UInt8(1) ? slot.first : slot.second
+end
+
+function Base.close(node::PipeWireNode{<:NdArrayFilter,<:PreparedGraphOwner})
+    result = close(node.filter)
+    _close_stage_trace!(node.owner.stage_trace)
+    return result
+end
+
+function Base.close(node::PipeWireNode{<:NdArrayFilter,<:PreparedCapturedGraphSlot})
+    result = close(node.filter)
+    _close_stage_trace!(node.owner.first.stage_trace)
+    return result
 end
 
 PreparedGraphOwner(graph::PreparedGraph) = PreparedGraphOwner(graph, nothing, nothing)
@@ -2035,6 +2056,7 @@ function _prepare_owner(owner::PreparedCapturedGraphOwner)
                     owner.staged_inputs,
                     owner.graph.default_input_metadata,
                     owner.graph.result_types,
+                    owner.replay_timer,
                 )
             finally
                 reset!(owner.graph)
@@ -2109,7 +2131,8 @@ function _process_feedback_buffers!(
             _same_frame_records(only(values(owner.deferred_records)),inputs[1]) ||
             throw(InvalidStateException("row blocks disagree on scientific metadata",:metadata))
         owner.first_input_held = false
-        first_result = FilterGraphs._process_candidate_admitted!(
+        first_result = _stage_candidate!(
+            owner.stage_trace,
             output_arrays,
             owner.graph,
             held_inputs,
@@ -2117,7 +2140,8 @@ function _process_feedback_buffers!(
         )
         _finish_deferred_first!(owner, outputs, first_result) || return nothing
     end
-    result = GC.@preserve owner FilterGraphs._process_candidate_admitted!(
+    result = GC.@preserve owner _stage_candidate!(
+        owner.stage_trace,
         output_arrays, owner.graph, input_arrays, input_metadata,
     )
     return _finish_ordinary_graph_candidate!(owner, inputs, outputs, result)
@@ -2188,7 +2212,8 @@ function _process_feedback_buffers!(
         _retain_input_metadata!(values(owner.input_records),inputs,values(public_metadata),1)
         metadata = _feedback_metadata(owner,bridge,public_metadata)
         _adopt_pending_parameters!(owner)
-        result = GC.@preserve owner FilterGraphs._process_candidate_admitted!(
+        result = GC.@preserve owner _stage_candidate!(
+            owner.stage_trace,
             output_arrays, owner.graph, input_arrays, metadata,
         )
         return _finish_feedback_candidate!(owner, bridge, inputs, outputs, result)
@@ -2306,12 +2331,9 @@ function _submit_captured_frame!(owner, inputs, outputs, staged_inputs, destinat
     _cache_output_metadata!(values(owner.output_records),values(owner.input_records),
         owner.output_metadata_source_inputs,values(NamedTuple{keys(owner.output_bindings)}(output_metadata)))
     _reserve_captured_output_metadata!(values(owner.output_records), outputs, 1)
-    result = FilterGraphs._process_captured_admitted!(
-        destinations,
-        owner.graph,
-        staged_inputs,
-        input_metadata,
-        owner.graph.result_types,
+    result = _captured_candidate!(
+        owner.stage_trace, owner.replay_timer, destinations, owner.graph,
+        staged_inputs, input_metadata, owner.trace_index,
     )
     return _finish_captured_frame!(owner, output_arrays, outputs, result)
 end
@@ -2362,6 +2384,7 @@ function _process_graph_buffers!(
             join,
             primary,
             primary_metadata,
+            _candidate_options(owner.stage_trace)...,
         )
         return _finish_graph_candidate!(owner, outputs, result)
     end
@@ -2416,7 +2439,9 @@ end
     _retain_metadata!(getfield(records, Index), buffer, metadata)
     FilterGraphs._synchronized_window_ready(synchronized, slot) ||
         return FilterGraphs._unavailable_result(synchronized.graph)
-    result = FilterGraphs._finish_synchronized_window_candidate!(output_arrays, synchronized, slot)
+    result = FilterGraphs._finish_synchronized_window_candidate!(
+        output_arrays, synchronized, slot, _candidate_options(owner.stage_trace)...,
+    )
     if result isa NamedTuple && result.terminal
         _cache_output_metadata!(values(owner.output_records), records, owner.output_metadata_source_inputs,
             values(FilterGraphs._output_metadata_admitted(owner.graph)))
@@ -2673,6 +2698,10 @@ end
 struct GraphProcessCallback{Owner}
     owner::Owner
 end
+
+_owner_stage_trace(::Any) = nothing
+_owner_stage_trace(owner::PreparedGraphOwner) = owner.stage_trace
+_owner_stage_trace(slot::PreparedCapturedGraphSlot) = slot.first.stage_trace
 
 @inline _graph_callback_trace(owner::PreparedGraphOwner) = owner.callback_trace
 @inline _graph_callback_trace(::PreparedCapturedGraphOwner) = nothing
@@ -3318,6 +3347,10 @@ Base.@nospecializeinfer function _pipewire_owned_graph_node(
     end
     node = PipeWireNode(filter, owner)
     try
+        trace = _owner_stage_trace(owner)
+        if trace !== nothing
+            PipeWireAO.set_profile_buffer!(filter, trace.words)
+        end
         # Supply cold facts even when connection is deferred, so applications
         # can validate exact property bindings before admission.
         if observer !== nothing || getter !== nothing
@@ -3421,7 +3454,9 @@ function PipeWireNode(
             input_metadata, output_metadata, reference_clock)
     end
     return _pipewire_captured_graph_node(
-        PreparedCapturedGraphSlot(PreparedCapturedGraphOwner(graph; require_reset_on_rejection, published_outputs, diagnostics)),
+        PreparedCapturedGraphSlot(PreparedCapturedGraphOwner(graph;
+            require_reset_on_rejection, published_outputs, diagnostics,
+            stage_trace=_captured_trace(graph, name))),
         graph;
         name,
         remote,
@@ -3505,8 +3540,17 @@ function prepare_replacement(
         node.owner,
         PreparedCapturedGraphOwner(graph;
             require_reset_on_rejection=node.owner.first.require_reset_on_rejection,
-            published_outputs=keys(node.owner.first.output_bindings)),
+            published_outputs=keys(node.owner.first.output_bindings),
+            stage_trace=node.owner.first.stage_trace,
+            replay_timer=isnothing(node.owner.first.replay_timer) ? nothing :
+                FilterGraphs._prepare_replay_timer(graph.context)),
     )
+    # The trace dictionary is immutable. A renamed replacement uses the
+    # anonymous group slot instead of inheriting the previous node names.
+    if !isnothing(owner.stage_trace) && !isempty(owner.stage_trace.captured_names) &&
+       graph.node_names != owner.stage_trace.captured_names
+        owner.trace_index = 0
+    end
     _copy_output_metadata_policy!(owner,_active_captured_owner(node.owner))
     _prepare_owner(owner)
     captured_graph_state(owner.graph) === CapturedGraphReady || throw(
@@ -3781,6 +3825,7 @@ function PipeWireNode(
         graph, nothing, boundary_layout;
         parameter_layouts, defer_first_input, trace_callbacks, feedback, ingress,
         frame_observer, local_output, diagnostics,
+        stage_trace=_open_stage_trace(graph, name),
     )
     input_formats = isnothing(feedback) ? graph.input_formats :
         _without_port(graph.input_formats, feedback.first)
@@ -3851,7 +3896,7 @@ function PipeWireNode(
     reference_clock::PipeWireAO.MetadataClock=PipeWireAO.METADATA_CLOCK_REALTIME,
 )
     return _pipewire_graph_node(
-        PreparedGraphOwner(join),
+        PreparedGraphOwner(join.graph, join; stage_trace=_open_stage_trace(join.graph, name)),
         join.graph;
         ports=_metadata_ports(_latest_hold_ports(join, rate),input_metadata,output_metadata),
         name,
@@ -3908,7 +3953,8 @@ function PipeWireNode(
     ports = _metadata_ports(_graph_ports(synchronized.graph, rate; boundary_layout),
         input_metadata, output_metadata; acquisition_sources)
     return _pipewire_graph_node(
-        PreparedGraphOwner(synchronized, boundary_layout),
+        PreparedGraphOwner(synchronized.graph, synchronized, boundary_layout;
+            stage_trace=_open_stage_trace(synchronized.graph, name)),
         synchronized.graph;
         ports,
         name,

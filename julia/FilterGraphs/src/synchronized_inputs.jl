@@ -566,6 +566,7 @@ end
     outputs::NamedTuple,
     synchronized::PreparedSynchronizedInputs,
     slot::Int,
+    candidate! = _process_candidate_admitted!,
 )
     counters = synchronized.counters
     buffer = _synchronized_acquisition_buffer(synchronized.match)
@@ -579,7 +580,7 @@ end
 
     _mark_synchronized_discontinuity!(counters, state, buffer)
     result = try
-        _process_candidate_admitted!(
+        candidate!(
             outputs,
             synchronized.graph,
             window.input_buffers,

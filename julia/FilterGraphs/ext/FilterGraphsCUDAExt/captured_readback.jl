@@ -50,15 +50,16 @@ function FilterGraphs._prepare_captured_readback(
     )]
     readback = BatchedReadback(destinations, sources, sizes, attributes, Csize_t[0])
     return CUDACapturedExecutable(captured.graph, captured.executable, status,
-        captured.host_inputs, captured.feedback, captured.host_selection, readback)
+        captured.host_inputs, captured.feedback, captured.host_selection, readback, captured.timeline)
 end
 
 @noinline function _launch_and_complete_batched_frame!(
     context::CUDACapturedContext, captured::CUDACapturedExecutable, readback::BatchedReadback,
+    timer=nothing,
 )
     # The enclosing replay preserves the graph, which owns the pinned host
     # arrays, device arrays and descriptors until synchronization or drain.
-    _launch_captured_graph!(context, captured)
+    _launch_captured_graph!(context, captured, timer)
     CUDA.CUDACore.cuMemcpyBatchAsync_v2(
         readback.destinations, readback.sources, readback.sizes, length(readback.sizes),
         readback.attributes, readback.attribute_indices, length(readback.attributes), context.stream,
