@@ -599,6 +599,25 @@ function detector_sample(sequence, kind)
         acquisition_identity=SampleAcquisitionIdentity(ntuple(UInt8, 16), 1, sequence)),)
 end
 
+@testset "chopped detector retains valid pixels across exceptional blocks" begin
+    shape = (3, 173) # Two blocks and seven remaining pixels.
+    cfg = ChoppedDetectorDifferenceF32Configuration(image_size=shape, input_schema="test.detector/1")
+    prepared = prepare_algorithm(ChoppedDetectorDifferenceF32, cfg)
+    difference, status = zeros(Float32, shape), UInt8[99]
+    fringed, unfringed = fill(5f0, shape), fill(2f0, shape)
+    fringed[1], unfringed[1] = -0f0, 0f0
+    fringed[257] = NaN32
+    fringed[512], unfringed[512] = floatmax(Float32), -floatmax(Float32)
+    expected = fringed .- unfringed
+    expected[512] = NaN32
+    for (i, image) in enumerate((fringed, unfringed, fringed))
+        sample = detector_sample(i, isodd(i) ? ChoppedImageFringed : ChoppedImageUnfringed)
+        @test process!(difference, status, prepared, image, sample).complete
+        @test only(status) == (i > 1)
+        @test i == 1 ? all(isnan, difference) : isequal(difference, expected)
+    end
+end
+
 @testset "two chopped detectors share a plan and publish independently" begin
     cfg = ChoppedDetectorDifferenceF32Configuration(image_size=(2, 2), input_schema="test.detector/1")
     a = prepare_algorithm(ChoppedDetectorDifferenceF32, cfg)

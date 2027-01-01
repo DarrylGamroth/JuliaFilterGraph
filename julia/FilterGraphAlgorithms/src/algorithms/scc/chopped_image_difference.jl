@@ -312,7 +312,7 @@ function _check_chopped_image_storage(difference, output_validity, pair_status, 
     return nothing
 end
 
-@inline function _scc_storage_disjoint(a::Vector, b::Vector)
+@inline function _scc_storage_disjoint(a::Vector, b::Union{Vector,Matrix})
     start_a = UInt(pointer(a))
     start_b = UInt(pointer(b))
     return start_a + UInt(sizeof(a)) <= start_b || start_b + UInt(sizeof(b)) <= start_a
@@ -386,23 +386,22 @@ end
 
 function _stage_chopped_pair!(
     workspace::ChoppedImageDifferenceWorkspace{Float32},
-    image::Vector{Float32},
-    input_validity::Vector{Bool},
+    image::Union{Vector{Float32},Matrix{Float32}},
+    input_validity::Union{Nothing,Vector{Bool}},
     current_is_fringed::Bool,
 )
     (; committed_image, committed_validity, candidate_image, candidate_validity,
         staged_difference, staged_validity) = workspace
     writes = (candidate_image, candidate_validity, staged_difference, staged_validity)
-    reads = (image, input_validity, committed_image, committed_validity)
-    # Distinct unsafe_wrap Vectors can overlap even when mightalias is false.
+    reads = isnothing(input_validity) ? (image, committed_image, committed_validity) :
+            (image, input_validity, committed_image, committed_validity)
+    # Distinct unsafe_wrap arrays can overlap even when mightalias is false.
     if !_chopped_writes_disjoint(writes, reads)
         indices = eachindex(image)
         _stage_chopped_pair!(workspace, image, input_validity, current_is_fringed, indices)
         _stage_chopped_candidate!(workspace, image, input_validity, indices)
         return nothing
     end
-    fringed, unfringed = current_is_fringed ?
-                        (image, committed_image) : (committed_image, image)
 
     # Check bounded blocks so an invalid pixel keeps its scalar evaluation
     # rules while the surrounding image can use packed subtraction.
@@ -412,13 +411,15 @@ function _stage_chopped_pair!(
         indices = first:min(first + block_size - 1, length(image))
         eligible = true
         @inbounds @simd for index in indices
-            eligible &= input_validity[index] & committed_validity[index] &
+            eligible &= _chopped_input_valid(input_validity, index) & committed_validity[index] &
                 _scc_finite_difference_operand(image[index]) &
                 _scc_finite_difference_operand(committed_image[index])
         end
         if eligible
             @inbounds for index in indices
-                staged_difference[index] = fringed[index] - unfringed[index]
+                staged_difference[index] = _chopped_delta(
+                    image[index], committed_image[index], current_is_fringed,
+                )
                 staged_validity[index] = true
                 candidate_image[index] = image[index]
                 candidate_validity[index] = true
