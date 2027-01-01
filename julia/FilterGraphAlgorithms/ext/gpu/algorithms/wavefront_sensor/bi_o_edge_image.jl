@@ -16,6 +16,17 @@ import FilterGraphAlgorithms:
     reset!,
     _normalized_pupil_difference
 
+_bi_o_edge_validation(device, backend) =
+    _validate_bi_o_edge_image_input!(backend, BI_O_EDGE_IMAGE_NORMALIZATION_LANES)
+
+@inline function _finite_bi_o_edge_lane(image, rows, columns, lane)
+    valid = true
+    @inbounds for i in Int(lane):BI_O_EDGE_IMAGE_NORMALIZATION_LANES:length(rows)
+        valid &= isfinite(image[rows[i], columns[i]])
+    end
+    return valid
+end
+
 @kernel function _validate_bi_o_edge_image_input!(
     frame_status, frame_signature, signature, mismatch_failure,
     image, rows, columns, input_failure,
@@ -26,13 +37,8 @@ import FilterGraphAlgorithms:
     # One workgroup checks the signature and input. A stale calibration
     # takes precedence over invalid pixels, as in the CPU transition.
     @uniform matches = @inbounds frame_signature[1] == signature
-    failure = Int32(0)
-    coordinate = Int(local_index)
-    while frame_valid && matches && coordinate <= length(rows)
-        @inbounds isfinite(image[rows[coordinate], columns[coordinate]]) ||
-            (failure = Int32(1))
-        coordinate += BI_O_EDGE_IMAGE_NORMALIZATION_LANES
-    end
+    valid = !frame_valid || !matches || _finite_bi_o_edge_lane(image, rows, columns, local_index)
+    failure = Int32(!valid)
     @inbounds local_failures[local_index] = failure
     @synchronize
     _reduce_validation!(local_failures, Int(local_index), 128)
@@ -277,10 +283,7 @@ function _prepare_capture(
     staged_signal = _capture_zeros(device, Float32, size(signal)...)
     staged_divisor = _capture_zeros(device, Float32, 1)
     return BiOEdgeImage(
-        _validate_bi_o_edge_image_input!(
-            backend,
-            BI_O_EDGE_IMAGE_NORMALIZATION_LANES,
-        ),
+        _bi_o_edge_validation(device, backend),
         _normalize_bi_o_edge_image!(
             backend,
             BI_O_EDGE_IMAGE_NORMALIZATION_LANES,

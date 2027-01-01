@@ -176,7 +176,7 @@ function prepare_capture(::CompleteTransition, device::DeviceType, p::PreparedAl
         CapturedKernel(_statistics_stage!(backend, threads), (candidate, committed, history, counter,
             errors, sample, mode, window, p.plan.alpha, status), length(sample)),
         CapturedKernel(_statistics_status!(backend, 1), (status, errors, counter, failures, mode, window), 1),
-        CapturedKernel(_statistics_publish!(backend, 128), (outputs..., candidate, committed, history,
+        CapturedKernel(_statistics_publish!(backend, threads), (outputs..., candidate, committed, history,
             counter, sample, mode, window, p.plan.alpha, status), length(sample)),
         CapturedKernel(_statistics_commit_count!(backend, 1), (counter, outputs[4], status), 1),
     )
