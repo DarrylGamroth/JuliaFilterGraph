@@ -19,6 +19,11 @@ import FilterGraphAlgorithms: process!
     @test isnothing(process!(out, p, raw))
     @test out == Float32[2, 6, 2, 8, 2, 6, 2, 8]
 
+    # Validate edited origins before indexing or publishing any site.
+    p.plan.regions.origins[4] = (3, 2)
+    @test_throws ArgumentError process!(out, p, raw)
+    @test out == Float32[2, 6, 2, 8, 2, 6, 2, 8]
+
     make_map(fixed) = prepare_algorithm(FixedZeroVdmToPdmF32,
         FixedZeroVdmToPdmF32Configuration(physical_count=5, fixed_sites=fixed,
             input_schema="org.example.active/1", output_schema="org.example.physical/1"))

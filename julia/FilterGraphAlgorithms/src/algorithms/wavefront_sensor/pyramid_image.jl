@@ -317,82 +317,19 @@ function _check_pyramid_image_execution(
     return nothing
 end
 
-function _pyramid_image_mean_valid_flux!(
-    partials::AbstractVector{T},
-    plan::PyramidImagePlan{T},
-    image::AbstractMatrix{T},
-) where {T}
-    # This lane-stride accumulation and 128→1 tree are a numerical contract
-    # shared with captured CUDA/HIP execution. Keep the operation order aligned
-    # so finite/overflow dispositions cannot diverge between CPU and GPU.
-    fill!(partials, zero(T))
-    pupil_rows = plan.pupil_size[1]
-    selected_count = length(plan.selected_offsets)
-    q1, q2, q3, q4 = plan.origins
-    @inbounds for first_selected in 1:PYRAMID_IMAGE_NORMALIZATION_LANES:selected_count
-        chunk_count = min(PYRAMID_IMAGE_NORMALIZATION_LANES,
-            selected_count - first_selected + 1)
-        @simd for lane in 1:chunk_count
-            selected = first_selected + lane - 1
-            offset = plan.selected_offsets[selected]
-            row = rem(offset, pupil_rows) + 1
-            column = div(offset, pupil_rows) + 1
-            coordinate_flux =
-                image[q1[1] + row, q1[2] + column] +
-                image[q2[1] + row, q2[2] + column] +
-                image[q3[1] + row, q3[2] + column] +
-                image[q4[1] + row, q4[2] + column]
-            partials[lane] += coordinate_flux
-        end
-    end
-    stride = div(PYRAMID_IMAGE_NORMALIZATION_LANES, 2)
-    @inbounds while stride > 0
-        for lane in 1:stride
-            partials[lane] += partials[lane + stride]
-        end
-        stride = div(stride, 2)
-    end
-    return partials[1] / T(selected_count)
-end
-
 function _stage_pyramid_image!(
     workspace::PyramidImageWorkspace{T},
     plan::PyramidImagePlan{T},
     image::AbstractMatrix{T},
 ) where {T}
-    pupil_rows, pupil_columns = plan.pupil_size
-    q1, q2, q3, q4 = plan.origins
-    @inbounds for (origin_row, origin_column) in plan.origins
-        for column in 1:pupil_columns, row in 1:pupil_rows
-            pixel = image[origin_row + row, origin_column + column]
-            isfinite(pixel) || return PyramidImageNonFiniteInput
-        end
-    end
-    if plan.normalization === PyramidImageMeanValidFlux
-        divisor = _pyramid_image_mean_valid_flux!(
-            workspace.normalization_partials,
-            plan,
-            image,
-        )
-    else
-        divisor = plan.incidence_flux
-    end
+    _finite_pupils(plan, image) || return PyramidImageNonFiniteInput
+    full = _full_pupil_support(plan)
+    divisor = plan.normalization === PyramidImageMeanValidFlux ?
+        _pupil_mean_flux!(workspace.normalization_partials, plan, image, full) :
+        plan.incidence_flux
     isfinite(divisor) && divisor > zero(T) || return PyramidImageInvalidNormalization
-    @inbounds for (index, offset) in enumerate(plan.selected_offsets)
-        row = rem(offset, pupil_rows) + 1
-        column = div(offset, pupil_rows) + 1
-        value1 = image[q1[1] + row, q1[2] + column]
-        value2 = image[q2[1] + row, q2[2] + column]
-        value3 = image[q3[1] + row, q3[2] + column]
-        value4 = image[q4[1] + row, q4[2] + column]
-        normalized_x = _normalized_pupil_difference(value1, value2, value4, value3, divisor)
-        normalized_y = _normalized_pupil_difference(value1, value4, value2, value3, divisor)
-        output_x = plan.optical_gain[index, 1] * (normalized_x - plan.reference_signal[index, 1])
-        output_y = plan.optical_gain[index, 2] * (normalized_y - plan.reference_signal[index, 2])
-        isfinite(output_x) && isfinite(output_y) || return PyramidImageNonFiniteOutput
-        workspace.staged_signal[index, 1] = output_x
-        workspace.staged_signal[index, 2] = output_y
-    end
+    _stage_pupil_signal!(workspace, plan, image, divisor, full) ||
+        return PyramidImageNonFiniteOutput
     workspace.staged_divisor[1] = divisor
     return nothing
 end

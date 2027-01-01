@@ -88,8 +88,8 @@ end
             baseline_partials = zeros(Float32, 256)
             candidate_partials = similar(baseline_partials)
             baseline = reference_mean_valid_flux!(baseline_partials, plan, input)
-            candidate = FilterGraphAlgorithms._pyramid_image_mean_valid_flux!(
-                candidate_partials, plan, input)
+            candidate = FilterGraphAlgorithms._pupil_mean_flux!(
+                candidate_partials, plan, input, FilterGraphAlgorithms._full_pupil_support(plan))
             @test reinterpret(UInt32, baseline) == reinterpret(UInt32, candidate)
             @test reinterpret(UInt32, baseline_partials) ==
                   reinterpret(UInt32, candidate_partials)

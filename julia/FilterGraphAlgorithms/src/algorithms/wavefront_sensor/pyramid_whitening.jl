@@ -15,7 +15,7 @@ function _replace_whitening(plan::_PyramidWhitening{T}, values) where {T}
     return _PyramidWhitening(plan.regions, coefficients)
 end
 
-@inline function _whiten_site!(out, raw, data, origins, rows, cols, r, c)
+Base.@propagate_inbounds function _whiten_site!(out, raw, data, origins, rows, cols, r, c)
     n = rows * cols
     scale = last(data)
     width = size(raw, 2)
@@ -40,7 +40,13 @@ function _whiten_pupils!(out, plan, raw)
     size(raw) == regions.image_size && length(out) == 2n || throw(DimensionMismatch())
     Base.require_one_based_indexing(out, raw)
     data = plan.coefficients
-    for r in 1:rows, c in 1:cols
+    length(data) == length(raw) + 2n + 1 || throw(DimensionMismatch("whitening length"))
+    length(regions.origins) == 4 || throw(DimensionMismatch("four pupil origins required"))
+    for (r, c) in regions.origins
+        0 <= r <= size(raw, 1) - rows && 0 <= c <= size(raw, 2) - cols ||
+            throw(ArgumentError("pupil outside detector"))
+    end
+    @inbounds for c in 1:cols, r in 1:rows
         _whiten_site!(out, raw, data, regions.origins, rows, cols, r, c)
     end
     return nothing
