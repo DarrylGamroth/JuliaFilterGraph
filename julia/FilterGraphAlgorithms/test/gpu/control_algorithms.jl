@@ -149,6 +149,27 @@ function run_control_algorithm_tests(device, to_device, device_zeros, synchroniz
             @test check(compact, Float32[-0.0, 0.25]) === nothing
             @test isequal(Array(compact.outputs[2]), Float32[0, 0.25])
 
+            # The demand is longer than the filter state. Its tail must be
+            # validated and committed even on a held tick.
+            wide = capture(prepare_algorithm(CorrectorAllocationF32,
+                CorrectorAllocationF32Configuration(
+                    controller_command_count=35, stage_command_counts=[1], update_periods=[2],
+                    command_projection=Float32[2; -1; zeros(32); 0.5],
+                    realization_projection=fill(0.5f0, 35), section_count=1,
+                    initial_coefficients=Float32[1, 0, 0, 0, 0], slew_limits=nothing,
+                    command_schema="test.allocated-command/1",
+                    command_limits=(Float32[-2], Float32[2]))))
+            demand = fill(0.25f0, 35)
+            @test check(wide, demand) === nothing
+            demand[1] = floatmax(Float32)
+            demand[end] = NaN32
+            @test check(wide, demand) === CorrectorAllocationNonFiniteInput
+            demand[end] = 0.5f0
+            @test check(wide, demand) === CorrectorAllocationNonFiniteOutput
+            demand[1] = -0.5f0
+            @test check(wide, demand) === nothing
+            @test check(wide, demand) === nothing
+
             slew = capture(prepare_algorithm(CorrectorAllocationF32,
                 CorrectorAllocationF32Configuration(
                     controller_command_count=1, stage_command_counts=[1], update_periods=[1],
