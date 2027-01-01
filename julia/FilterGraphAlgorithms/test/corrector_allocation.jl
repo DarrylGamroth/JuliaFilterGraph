@@ -370,6 +370,11 @@ end
 @testset "Single-product residual retains ordered zero signs" begin
     for T in (Float32, Float64)
         P = T[0 1; 0 1]
+        s = stage(P, P)
+        inferred = CorrectorStagePlan(P, P, s.filter, s.conditioner, s.update_period)
+        typed = CorrectorStagePlan{T}(Float64.(P), P, s.filter, s.conditioner, 1)
+        @test inferred.command_rows.terms == typed.command_rows.terms == s.command_rows.terms
+        @test !applicable(CorrectorStagePlan{T}, P, P, s.filter, s.conditioner, 1, nothing, nothing)
         for H in (T[-0.0 -0.0; 0 0], T[nextfloat(zero(T)) -0.0; 0 0])
             plan = CorrectorAllocationPlan([stage(P, H)])
             out, feedback = zeros(T, 2), zeros(T, 2)

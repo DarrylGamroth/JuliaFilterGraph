@@ -18,13 +18,18 @@ struct CorrectorStagePlan{T<:Union{Float32,Float64}}
     update_period::Int
     command_rows::Union{Nothing,_SingleProductRows{T}}
     realization_rows::Union{Nothing,_SingleProductRows{T}}
+
+    function CorrectorStagePlan{T}(P, H, filter, conditioner, period) where {T}
+        command = convert(Matrix{T}, P)
+        realization = convert(Matrix{T}, H)
+        return new{T}(command, realization, filter, conditioner, period,
+            _single_product_rows(command), _single_product_rows(realization))
+    end
 end
 
-function CorrectorStagePlan{T}(P, H, filter, conditioner, period) where {T}
-    P = convert(Matrix{T}, P)
-    H = convert(Matrix{T}, H)
-    return CorrectorStagePlan{T}(P, H, filter, conditioner, period,
-        _single_product_rows(P), _single_product_rows(H))
+function CorrectorStagePlan(P::Matrix{T}, H::Matrix{T}, filter::BiquadCascadePlan{T},
+    conditioner::PdmCommandPlan{T}, period::Int) where {T<:Union{Float32,Float64}}
+    return CorrectorStagePlan{T}(P, H, filter, conditioner, period)
 end
 
 function CorrectorStagePlan(P::AbstractMatrix{T}, H::AbstractMatrix{T};
