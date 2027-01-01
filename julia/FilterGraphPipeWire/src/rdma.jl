@@ -144,7 +144,9 @@ function _device_graph_node(graph, pool; name, remote, rate, connect, run_contro
     inputs = _port_bindings(graph.input_formats)
     outputs = _port_bindings(formats)
     sources = NamedTuple{keys(graph.output_formats)}(graph.output_metadata_sources)
-    owner = PreparedCapturedGraphOwner(graph, nothing, _metadata_snapshots(inputs),
+    # Direct device loans use the caller's stream without a host replay timer.
+    owner = PreparedCapturedGraphOwner(nothing, nothing, 1,
+        graph, nothing, _metadata_snapshots(inputs),
         _metadata_snapshots(outputs), inputs, outputs, nothing, nothing,
         values(NamedTuple{published_outputs}(sources)), (), require_reset_on_rejection,
         true, false, UInt64(0))
