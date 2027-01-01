@@ -12,60 +12,21 @@ import FilterGraphAlgorithms:
 
 const PYRAMID_RECONSTRUCTION_DEFAULT_LANES = 256
 
-@kernel function _pyramid_reconstruction!(
-    output,
-    frame_status,
-    transposed_reconstructor,
-    input,
-    ::Val{Lanes},
+@inline function _projection_partial(
+    weights::NamedTuple{(:pyramid,)}, input, row, lane, ::Val{Lanes}, value, ::Type,
 ) where {Lanes}
-    local_index = @index(Local, Linear)
-    _, row = @index(Group, NTuple)
-    local_sums = @localmem eltype(output) (Lanes,)
-    @uniform frame_valid = @inbounds iszero(frame_status[1])
-    value = zero(eltype(output))
-    if frame_valid
-        selected_coordinate_count = size(input, 1)
-        for component in 1:2
-            for coordinate in Int(local_index):Lanes:selected_coordinate_count
-                matrix_column = (component - 1) * selected_coordinate_count + coordinate
-                @inbounds value = fma(
-                    transposed_reconstructor[matrix_column, row],
-                    input[coordinate, component],
-                    value,
-                )
-            end
+    selected_coordinate_count = size(input, 1)
+    for component in 1:2
+        for coordinate in lane:Lanes:selected_coordinate_count
+            matrix_column = (component - 1) * selected_coordinate_count + coordinate
+            @inbounds value = fma(
+                weights.pyramid[matrix_column, row],
+                input[coordinate, component],
+                value,
+            )
         end
     end
-    @inbounds local_sums[local_index] = value
-    @synchronize
-
-    if Lanes == 256
-        _reduce_sum!(local_sums, Int(local_index), 128)
-        @synchronize
-    end
-    if Lanes >= 128
-        _reduce_sum!(local_sums, Int(local_index), 64)
-        @synchronize
-    end
-    if Lanes >= 64
-        _reduce_sum!(local_sums, Int(local_index), 32)
-        @synchronize
-    end
-    _reduce_sum!(local_sums, Int(local_index), 16)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 8)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 4)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 2)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 1)
-    @synchronize
-
-    if frame_valid && local_index == 1
-        @inbounds output[row] = local_sums[1]
-    end
+    return value
 end
 
 struct PyramidReconstruction{
@@ -136,7 +97,7 @@ function _prepare_i4q_capture(
             backend,
             VALIDATION_WORKGROUP_SIZE,
         ),
-        _pyramid_reconstruction!(
+        _transposed_projection!(
             backend,
             (lanes, 1),
         ),
@@ -166,9 +127,10 @@ function enqueue!(captured::PyramidReconstruction)
     captured.reconstruct!(
         captured.output,
         captured.frame_status,
-        captured.transposed_reconstructor,
+        (; pyramid=captured.transposed_reconstructor),
         captured.input,
-        captured.lanes;
+        captured.lanes,
+        Val(eltype(captured.output));
         ndrange=(
             _lane_count(captured.lanes),
             length(captured.output),

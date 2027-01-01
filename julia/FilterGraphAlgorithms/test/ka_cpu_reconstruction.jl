@@ -11,9 +11,9 @@ struct ReadoutEntry
 end
 
 @testset "portable KA WFS reconstruction and readout" begin
-    for (name, kernel!, cpu!) in (
-        (:shack_hartmann, _shack_hartmann_reconstruction!, FilterGraphAlgorithms._process_shack_hartmann_reconstruction!),
-        (:pyramid, _pyramid_reconstruction!, FilterGraphAlgorithms._process_pyramid_reconstruction!),
+    for (name, cpu!) in (
+        (:shack_hartmann, FilterGraphAlgorithms._process_shack_hartmann_reconstruction!),
+        (:pyramid, FilterGraphAlgorithms._process_pyramid_reconstruction!),
     )
         @testset "$name projection" begin
             count, lanes = 257, 128
@@ -23,10 +23,11 @@ end
             input = Float32[mod(row + component, 7) / 4 for row in 1:count, component in 1:2]
             expected, actual, status = zeros(Float32, 3), fill(71.0f0, 3), zeros(Int32, 1)
             @test cpu!(expected, workspace, plan, input) === nothing
-            args = name === :shack_hartmann ?
-                (permutedims(matrix[:, 1:2:end]), permutedims(matrix[:, 2:2:end]), input, Val(lanes)) :
-                (permutedims(matrix), input, Val(lanes))
-            launch! = kernel!(BACKEND, (lanes, 1))
+            weights = name === :shack_hartmann ?
+                (; x=permutedims(matrix[:, 1:2:end]), y=permutedims(matrix[:, 2:2:end])) :
+                (; pyramid=permutedims(matrix))
+            args = (weights, input, Val(lanes), Val(eltype(actual)))
+            launch! = _transposed_projection!(BACKEND, (lanes, 1))
             launch!(actual, status, args...; ndrange=(lanes, length(actual)))
             KernelAbstractions.synchronize(BACKEND)
             @test actual ≈ expected rtol=32eps(Float32)

@@ -237,19 +237,10 @@ end
 
 # Keep the same logical lanes on CPU and device, including incomplete tiles.
 function _zernike_parallel_mean!(lanes, image, offsets)
-    fill!(lanes, 0.0)
-    @inbounds for first in 1:256:length(offsets)
-        @simd for lane in 1:min(256, length(offsets) - first + 1)
-            pixel = Float32(image[offsets[first + lane - 1] + 1])
-            lanes[lane] += Float64(pixel)
-        end
+    total = _map_sum!(lanes, offsets) do offset
+        @inbounds Float64(Float32(image[offset + 1]))
     end
-    for stride in (128, 64, 32, 16, 8, 4, 2, 1)
-        @inbounds @simd for lane in 1:stride
-            lanes[lane] += lanes[lane + stride]
-        end
-    end
-    return Float32(lanes[1] / length(offsets))
+    return Float32(total / length(offsets))
 end
 
 function _stage_zernike_pupil_signal!(

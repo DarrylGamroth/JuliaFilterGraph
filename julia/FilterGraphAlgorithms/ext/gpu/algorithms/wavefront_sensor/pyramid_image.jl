@@ -50,62 +50,6 @@ import FilterGraphAlgorithms:
     end
 end
 
-@kernel function _normalize_pyramid_image!(
-    staged_divisor, frame_status, image, selected_rows, selected_columns,
-    origin_rows, origin_columns, mean_valid_flux, incidence_flux,
-    normalization_failure,
-)
-    local_index = @index(Local, Linear)
-    local_sums = @localmem eltype(image) (PYRAMID_IMAGE_NORMALIZATION_LANES,)
-    @uniform frame_valid = @inbounds iszero(frame_status[1])
-    sum_flux = zero(eltype(image))
-    if frame_valid && mean_valid_flux
-        selected = Int(local_index)
-        while selected <= length(selected_rows)
-            row = @inbounds selected_rows[selected]
-            column = @inbounds selected_columns[selected]
-            @inbounds coordinate_flux =
-                image[origin_rows[1] + row, origin_columns[1] + column] +
-                image[origin_rows[2] + row, origin_columns[2] + column] +
-                image[origin_rows[3] + row, origin_columns[3] + column] +
-                image[origin_rows[4] + row, origin_columns[4] + column]
-            sum_flux += coordinate_flux
-            selected += PYRAMID_IMAGE_NORMALIZATION_LANES
-        end
-    end
-    @inbounds local_sums[local_index] = sum_flux
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 128)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 64)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 32)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 16)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 8)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 4)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 2)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 1)
-    @synchronize
-
-    if frame_valid && local_index == 1
-        divisor = incidence_flux
-        if mean_valid_flux
-            sum_flux = @inbounds local_sums[1]
-            divisor = sum_flux / eltype(image)(length(selected_rows))
-        end
-        if isfinite(divisor) && divisor > zero(eltype(image))
-            @inbounds staged_divisor[1] = divisor
-        else
-            @inbounds frame_status[1] = normalization_failure
-        end
-    end
-end
-
 @kernel function _stage_pyramid_image_signal!(
     staged_signal, frame_status, staged_divisor, image, selected_rows,
     selected_columns, origin_rows, origin_columns, reference_signal, optical_gain,
@@ -249,7 +193,7 @@ function _prepare_capture(
             backend,
             PYRAMID_IMAGE_NORMALIZATION_LANES,
         ),
-        _normalize_pyramid_image!(backend, PYRAMID_IMAGE_NORMALIZATION_LANES),
+        _normalize_pupil_flux!(backend, PYRAMID_IMAGE_NORMALIZATION_LANES),
         _stage_pyramid_image_signal!(backend, PROJECTION_WORKGROUP_SIZE),
         _validate_projection_values!(backend, VALIDATION_WORKGROUP_SIZE),
         _adopt_pyramid_image!(backend, PROJECTION_WORKGROUP_SIZE),
@@ -287,7 +231,9 @@ function enqueue!(captured::PyramidImage)
         captured.origin_columns,
         captured.mean_valid_flux,
         captured.incidence_flux,
-        captured.normalization_failure;
+        captured.normalization_failure,
+        Val(zero(eltype(captured.image))),
+        Val(PYRAMID_IMAGE_NORMALIZATION_LANES);
         ndrange=PYRAMID_IMAGE_NORMALIZATION_LANES,
     )
     captured.stage!(

@@ -51,20 +51,24 @@ end
     end
 end
 
-@inline function _reduce_sum!(
-    local_sums,
-    local_index::Int,
-    stride::Int,
-)
-    if local_index <= stride
-        @inbounds local_sums[local_index] += local_sums[local_index + stride]
-    end
-    return nothing
-end
-
 @inline _projection_coefficient(matrix, column, row) = @inbounds matrix[column, row]
 @inline _projection_coefficient(matrix::NamedTuple, column, row) =
     @inbounds Float32(matrix.coefficients[column, row]) * matrix.scales[row]
+
+# Sensor layouts specialize only the per-lane dot. The launch, status
+# handling, workgroup tree and output conversion are identical.
+@inline function _projection_partial(matrix, input, row, lane, ::Val{Lanes}, value::T, ::Type{O}) where {Lanes,T,O}
+    column = lane
+    while column <= length(input)
+        @inbounds coefficient = _projection_coefficient(matrix, column, row)
+        @inbounds x = input[column]
+        # Widen both operands before multiplying FP32 inputs in an FP64 dot.
+        value = T === Float64 && O === Float32 ?
+            fma(Float64(coefficient), Float64(x), value) : fma(coefficient, x, value)
+        column += Lanes
+    end
+    return value
+end
 
 @kernel function _transposed_projection!(
     output,
@@ -79,14 +83,10 @@ end
     local_sums = @localmem T (Lanes,)
     @uniform frame_valid = @inbounds iszero(frame_status[1])
     value = zero(T)
-    column = Int(local_index)
-    while frame_valid && column <= length(input)
-        @inbounds coefficient = _projection_coefficient(transposed_projection, column, row)
-        @inbounds x = input[column]
-        # Widen both operands before multiplying FP32 inputs in an FP64 dot.
-        value = T === Float64 && eltype(output) === Float32 ?
-            fma(Float64(coefficient), Float64(x), value) : fma(coefficient, x, value)
-        column += Lanes
+    if frame_valid
+        value = _projection_partial(
+            transposed_projection, input, row, Int(local_index), Val(Lanes), value, eltype(output),
+        )
     end
     @inbounds local_sums[local_index] = value
     @synchronize

@@ -181,12 +181,6 @@ function _compact_horizontal!(w, p, x, rows)
     return nothing
 end
 
-@inline function _compact_lane_sum!(lanes)
-    @inbounds for stride in (16, 8, 4, 2, 1), j in 1:stride
-        lanes[j] += lanes[j + stride]
-    end
-    return lanes[1]
-end
 
 function _compact_residual!(w, p, x)
     @inbounds for i in eachindex(w.low)
@@ -243,7 +237,7 @@ function _compact_finish!(out, w, p, x, prefix=nothing)
             lane = mod1(j - h, 32)
             lanes[lane] = fma(p.left[j, i], w.low[j], lanes[lane])
         end
-        w.result[i] = w.grid[p.rows[i]] + _compact_lane_sum!(lanes)
+        w.result[i] = w.grid[p.rows[i]] + _sum_lanes!(lanes)
     end
     if h > 0
         @inbounds for j in 1:h

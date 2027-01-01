@@ -6,6 +6,23 @@ using Test
 
 import FilterGraphAlgorithms: process!
 
+@testset "fixed-order sums and wide projections" begin
+    lanes = fill(NaN, 4)
+    big = 2.0^54
+    @test FilterGraphAlgorithms._map_sum!(identity, lanes, [big, 1, -big, 0, 1]) == 1
+    @test FilterGraphAlgorithms._map_sum!(abs2, lanes, [2.0, 3.0]) == 13
+    @test FilterGraphAlgorithms._map_sum!(identity, lanes, Float64[]) == 0
+    @test_throws ArgumentError FilterGraphAlgorithms._sum_lanes!(zeros(3))
+
+    for n in (1, 2, 31, 32, 33, 256, 257)
+        x = [i % 13 - 6 for i in 0:(n - 1)]
+        matrix = [(r * n + i) % 17 - 8 for r in 0:2, i in 0:(n - 1)]
+        result = fill(NaN32, 3)
+        FilterGraphAlgorithms._wide_project!(result, Float32.(matrix), Float32.(x))
+        @test result == matrix * x
+    end
+end
+
 const INPUT_SCHEMA = "org.example.ao.ordered-input/1"
 const OUTPUT_SCHEMA = "org.example.ao.reconstructed-output/1"
 const RECONSTRUCTOR_SCHEMA = "org.example.ao.dense-reconstructor/1"

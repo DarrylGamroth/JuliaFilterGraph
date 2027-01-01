@@ -8,64 +8,24 @@ import FilterGraphAlgorithms:
 
 const SHACK_HARTMANN_RECONSTRUCTION_DEFAULT_LANES = 128
 
-@kernel function _shack_hartmann_reconstruction!(
-    output,
-    frame_status,
-    x_reconstructor,
-    y_reconstructor,
-    slopes,
-    ::Val{Lanes},
+@inline function _projection_partial(
+    weights::NamedTuple{(:x, :y)}, input, row, lane, ::Val{Lanes}, value, ::Type,
 ) where {Lanes}
-    local_index = @index(Local, Linear)
-    _, row = @index(Group, NTuple)
-    local_sums = @localmem eltype(output) (Lanes,)
-    @uniform frame_valid = @inbounds iszero(frame_status[1])
-    value = zero(eltype(output))
-    if frame_valid
-        for subaperture in Int(local_index):Lanes:size(slopes, 1)
-            @inbounds begin
-                value = fma(
-                    _projection_coefficient(x_reconstructor, subaperture, row),
-                    slopes[subaperture, 1],
-                    value,
-                )
-                value = fma(
-                    _projection_coefficient(y_reconstructor, subaperture, row),
-                    slopes[subaperture, 2],
-                    value,
-                )
-            end
+    for subaperture in lane:Lanes:size(input, 1)
+        @inbounds begin
+            value = fma(
+                _projection_coefficient(weights.x, subaperture, row),
+                input[subaperture, 1],
+                value,
+            )
+            value = fma(
+                _projection_coefficient(weights.y, subaperture, row),
+                input[subaperture, 2],
+                value,
+            )
         end
     end
-    @inbounds local_sums[local_index] = value
-    @synchronize
-
-    if Lanes == 256
-        _reduce_sum!(local_sums, Int(local_index), 128)
-        @synchronize
-    end
-    if Lanes >= 128
-        _reduce_sum!(local_sums, Int(local_index), 64)
-        @synchronize
-    end
-    if Lanes >= 64
-        _reduce_sum!(local_sums, Int(local_index), 32)
-        @synchronize
-    end
-    _reduce_sum!(local_sums, Int(local_index), 16)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 8)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 4)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 2)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 1)
-    @synchronize
-
-    if frame_valid && local_index == 1
-        @inbounds output[row] = local_sums[1]
-    end
+    return value
 end
 
 struct ShackHartmannReconstruction{
@@ -139,7 +99,7 @@ function _prepare_shack_hartmann_capture(
             backend,
             VALIDATION_WORKGROUP_SIZE,
         ),
-        _shack_hartmann_reconstruction!(
+        _transposed_projection!(
             backend,
             (lanes, 1),
         ),
@@ -172,10 +132,10 @@ function enqueue!(
     captured.reconstruct!(
         captured.output,
         captured.frame_status,
-        captured.x_reconstructor,
-        captured.y_reconstructor,
+        (; x=captured.x_reconstructor, y=captured.y_reconstructor),
         captured.slopes,
-        captured.lanes;
+        captured.lanes,
+        Val(eltype(captured.output));
         ndrange=(
             _lane_count(captured.lanes),
             length(captured.output),

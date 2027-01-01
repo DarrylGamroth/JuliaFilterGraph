@@ -1,3 +1,4 @@
+include(joinpath(GPU_SOURCE, "algorithms", "wavefront_sensor", "pupil_support.jl"))
 include(joinpath(GPU_SOURCE, "algorithms", "wavefront_sensor", "pyramid_image.jl"))
 include(joinpath(GPU_SOURCE, "algorithms", "wavefront_sensor", "bi_o_edge_image.jl"))
 include(joinpath(GPU_SOURCE, "algorithms", "wavefront_sensor", "zernike_pupil_signal.jl"))

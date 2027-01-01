@@ -310,9 +310,7 @@ function _process_pdm_stroke_optimization!(
     centered_valid || return PdmStrokeOptimizationNonFiniteOutput
     coefficients = workspace.null_mode_coefficients
     if T === Float32
-        for row in eachindex(coefficients)
-            coefficients[row] = _wide_projection(plan.command_to_null_modes, centered, row)
-        end
+        _wide_project!(coefficients, plan.command_to_null_modes, centered)
     else
         mul!(coefficients, plan.command_to_null_modes, centered)
     end

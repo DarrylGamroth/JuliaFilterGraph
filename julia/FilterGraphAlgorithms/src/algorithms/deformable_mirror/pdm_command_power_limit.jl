@@ -201,9 +201,8 @@ function _pdm_power_fits(
 end
 
 function _pdm_projected_power_fits(requested, gain::Float64, power::Float64, guard::Float64, mode::Val)
-    total = 0.0
-    @simd for index in eachindex(requested)
-        @inbounds total += _pdm_projected_square(requested[index], gain, mode)
+    total = _simd_map_sum(requested, 0.0) do value
+        _pdm_projected_square(value, gain, mode)
     end
     return _pdm_power_fits(requested, gain, total, power, guard, mode)
 end
@@ -262,10 +261,8 @@ function _project_pdm_command_power!(
 end
 
 function _pdm_command_power_gain(requested, max_command_power::Float32, mode::Val)
-    total = 0.0
-    @simd for index in eachindex(requested)
-        @inbounds value = requested[index]
-        total += abs2(_dm_widen(value, mode))
+    total = _simd_map_sum(requested, 0.0) do value
+        abs2(_dm_widen(value, mode))
     end
     # Even length(requested) copies of floatmax(Float32)^2 fit in Float64.
     isfinite(total) || return NaN

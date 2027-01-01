@@ -66,69 +66,6 @@ end
     end
 end
 
-@kernel function _normalize_bi_o_edge_image!(
-    staged_divisor,
-    frame_status,
-    image,
-    selected_rows,
-    selected_columns,
-    origin_rows,
-    origin_columns,
-    mean_valid_flux,
-    incidence_flux,
-    normalization_failure,
-)
-    local_index = @index(Local, Linear)
-    local_sums = @localmem eltype(image) (BI_O_EDGE_IMAGE_NORMALIZATION_LANES,)
-    @uniform frame_valid = @inbounds iszero(frame_status[1])
-    sum_flux = zero(eltype(image))
-    if frame_valid && mean_valid_flux
-        selected = Int(local_index)
-        while selected <= length(selected_rows)
-            row = @inbounds selected_rows[selected]
-            column = @inbounds selected_columns[selected]
-            @inbounds coordinate_flux =
-                image[origin_rows[1] + row, origin_columns[1] + column] +
-                image[origin_rows[2] + row, origin_columns[2] + column] +
-                image[origin_rows[3] + row, origin_columns[3] + column] +
-                image[origin_rows[4] + row, origin_columns[4] + column]
-            sum_flux += coordinate_flux
-            selected += BI_O_EDGE_IMAGE_NORMALIZATION_LANES
-        end
-    end
-    @inbounds local_sums[local_index] = sum_flux
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 128)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 64)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 32)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 16)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 8)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 4)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 2)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 1)
-    @synchronize
-
-    if frame_valid && local_index == 1
-        divisor = incidence_flux
-        if mean_valid_flux
-            sum_flux = @inbounds local_sums[1]
-            divisor = sum_flux / eltype(image)(length(selected_rows))
-        end
-        if isfinite(divisor) && divisor > eps(eltype(image))
-            @inbounds staged_divisor[1] = divisor
-        else
-            @inbounds frame_status[1] = normalization_failure
-        end
-    end
-end
-
 @kernel function _stage_bi_o_edge_image_signal!(
     staged_signal,
     frame_status,
@@ -284,7 +221,7 @@ function _prepare_capture(
     staged_divisor = _capture_zeros(device, Float32, 1)
     return BiOEdgeImage(
         _bi_o_edge_validation(device, backend),
-        _normalize_bi_o_edge_image!(
+        _normalize_pupil_flux!(
             backend,
             BI_O_EDGE_IMAGE_NORMALIZATION_LANES,
         ),
@@ -349,7 +286,9 @@ function enqueue!(captured::BiOEdgeImage)
         captured.origin_columns,
         captured.mean_valid_flux,
         captured.incidence_flux,
-        captured.normalization_failure;
+        captured.normalization_failure,
+        Val(eps(eltype(captured.image))),
+        Val(BI_O_EDGE_IMAGE_NORMALIZATION_LANES);
         ndrange=BI_O_EDGE_IMAGE_NORMALIZATION_LANES,
     )
     captured.stage!(

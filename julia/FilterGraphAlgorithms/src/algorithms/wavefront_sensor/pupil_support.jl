@@ -61,48 +61,40 @@ end
 function _pupil_mean_flux!(partials, plan, image::AbstractMatrix{T}, full) where {T}
     # Keep the device reduction order. Each successive group of 256 selected
     # sites adds one value per lane, then the same binary tree combines lanes.
-    fill!(partials, zero(T))
     rows = plan.pupil_size[1]
     q1, q2, q3, q4 = plan.origins
     count = length(plan.selected_offsets)
+    if !full
+        total = _map_sum!(partials, plan.selected_offsets) do index
+            column_offset, row_offset = divrem(index, rows)
+            @inbounds image[q1[1] + row_offset + 1, q1[2] + column_offset + 1] +
+                image[q2[1] + row_offset + 1, q2[2] + column_offset + 1] +
+                image[q3[1] + row_offset + 1, q3[2] + column_offset + 1] +
+                image[q4[1] + row_offset + 1, q4[2] + column_offset + 1]
+        end
+        return total / T(count)
+    end
+    fill!(partials, zero(T))
     lanes = length(partials)
     @inbounds for first in 1:lanes:count
         last = min(first + lanes - 1, count)
-        if full
-            # Split at column boundaries so each of the four loads is contiguous.
-            i = first
-            while i <= last
-                column, offset = divrem(i - 1, rows)
-                stop = min(last, i + rows - offset - 1)
-                @simd for j in i:stop
-                    row = offset + 1 + j - i
-                    partials[j - first + 1] +=
-                        image[q1[1] + row, q1[2] + column + 1] +
-                        image[q2[1] + row, q2[2] + column + 1] +
-                        image[q3[1] + row, q3[2] + column + 1] +
-                        image[q4[1] + row, q4[2] + column + 1]
-                end
-                i = stop + 1
-            end
-        else
-            for j in first:last
-                column, row = divrem(plan.selected_offsets[j], rows)
+        # Split at column boundaries so each of the four loads is contiguous.
+        i = first
+        while i <= last
+            column, offset = divrem(i - 1, rows)
+            stop = min(last, i + rows - offset - 1)
+            @simd for j in i:stop
+                row = offset + 1 + j - i
                 partials[j - first + 1] +=
-                    image[q1[1] + row + 1, q1[2] + column + 1] +
-                    image[q2[1] + row + 1, q2[2] + column + 1] +
-                    image[q3[1] + row + 1, q3[2] + column + 1] +
-                    image[q4[1] + row + 1, q4[2] + column + 1]
+                    image[q1[1] + row, q1[2] + column + 1] +
+                    image[q2[1] + row, q2[2] + column + 1] +
+                    image[q3[1] + row, q3[2] + column + 1] +
+                    image[q4[1] + row, q4[2] + column + 1]
             end
+            i = stop + 1
         end
     end
-    stride = div(lanes, 2)
-    @inbounds while stride > 0
-        for lane in 1:stride
-            partials[lane] += partials[lane + stride]
-        end
-        stride = div(stride, 2)
-    end
-    return partials[1] / T(count)
+    return _sum_lanes!(partials) / T(count)
 end
 
 function _stage_pupil_signal!(workspace, plan, image, divisor, full)

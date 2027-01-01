@@ -230,16 +230,10 @@ end
 # This differs from the ordered FMA dot used by differential replacement.
 function _tracking_sum!(v)
     @inbounds for base in 0:32:224
-        for d in (16, 8, 4, 2, 1), lane in 1:d
-            v[base+lane] += v[base+lane+d]
-        end
-        v[base ÷ 32 + 1] = v[base+1]
+        v[base ÷ 32 + 1] = _sum_lanes!(@view v[(base + 1):(base + 32)])
     end
     fill!(view(v, 9:32), 0f0)
-    @inbounds for d in (16, 8, 4, 2, 1), lane in 1:d
-        v[lane] += v[lane+d]
-    end
-    return v[1]
+    return _sum_lanes!(@view v[1:32])
 end
 
 """

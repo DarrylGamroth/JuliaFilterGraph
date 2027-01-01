@@ -165,7 +165,7 @@ function _compact_partials!(s, rows)
             lane = mod1(k, 32)
             lanes[lane] = fma(p.right[j, m], s.input[j], lanes[lane])
         end
-        s.partials[r, m] = _compact_lane_sum!(lanes)
+        s.partials[r, m] = _sum_lanes!(lanes)
     end
     return nothing
 end
@@ -177,7 +177,7 @@ function _compact_reduce_rows!(s)
         for r in axes(s.partials, 1)
             lanes[mod1(r, 32)] += s.partials[r, m]
         end
-        s.workspace.low[m] = _compact_lane_sum!(lanes)
+        s.workspace.low[m] = _sum_lanes!(lanes)
     end
     return nothing
 end

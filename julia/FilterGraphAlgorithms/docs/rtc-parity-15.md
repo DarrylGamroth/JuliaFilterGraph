@@ -185,3 +185,48 @@ were 0.33 and 0.46 µs. Julia allocated zero bytes per warmed cycle.
 Both languages matched the independent reference on the catalog commands,
 additional shapes through 33 modes and a 96-step synthetic feedback sequence.
 The throughput gain is specific to the measured shape. CUDA was unchanged.
+
+### Shared projection and reduction kernels on rtc
+
+The sum helpers in `src/algorithms/reduction.jl` map samples directly
+into the caller's scratch. An incomplete tile contributes to the same
+lanes as a complete tile. Opposite halves are added in a fixed tree.
+Zernike and masked four-pupil normalization use this path. Full pupil
+images retain contiguous loads. Compact reconstruction and differential
+piston reuse the tree. The power limiter permits SIMD reassociation for
+its estimates and retains the exact comparison near the power boundary.
+
+`src/algorithms/projection.jl` maps one dot product per output into the
+existing buffer with `map!`. The tuple accumulator keeps the 32-lane
+Float64 FMA order. On CUDA, KernelAbstractions uses a common cooperative
+projection for dense, pyramid and Shack–Hartmann inputs. Layout-specific
+partial dots retain axis-major and paired coordinate order respectively.
+The shared four-pupil normalization kernel distinguishes the pyramid
+positive divisor check from Bi-O-edge's strictly greater than epsilon
+check. No new runtime options, thread pools or per-frame arrays are needed.
+
+On 2027-01-01 the same 16 catalog cases ran before (8e6bc40) and after
+this refactor on a Ryzen 9 9950X3D and RTX 3080 using Julia 1.13.5.
+`rtc-run` restricted workers to CPUs 1–7. One core per case, one BLAS
+thread, 384 warmed elapsed samples and 32 separate CUPTI samples per
+case. The median of the per-case median ratios was 1.000 on both CPU
+and CUDA. CUDA elapsed includes dispatch through completion. The PDM
+null-mode case took 0.47 → 0.46 µs on CPU and 25.74 → 25.61 µs on CUDA.
+The CPU reference fixtures were identical and warmed CPU processing
+allocated zero bytes in all 16 cases. These measurements cover synthetic
+algorithm inputs and exclude live I/O.
+
+For a direct comparison on CPU 3, the 4,096-pixel indexed Zernike sum
+took 1.02 µs with the fixed tree and 1.69–1.70 µs with Base `mapreduce`
+and the same Float64 mapping. A synthetic 2,731-site mask took 0.69–0.70
+and 1.12 µs respectively. Neither allocated. A 256-element Float32 vector
+with 2⁵⁴, 1 and −2⁵⁴ at positions 1, 2 and 129 (zeros elsewhere) gave 1
+with the fixed tree and 0 with Base on this installation. This is an order
+sensitivity test, not a general accuracy guarantee for either tree.
+
+The four-pupil normalization path required separate profiling. Its original
+CUDA kernels took 3.36–3.39 µs. The first shared implementation with a
+barrier loop took 4.93 µs. Making the steps explicit reduced this to 4.19 µs
+in the initial retest. This increased the whole pyramid and Bi-O-edge calls
+from 20.76 and 20.40 µs to 21.57 and 21.33 µs. Further checks use the
+same input and ordering for each variant.
