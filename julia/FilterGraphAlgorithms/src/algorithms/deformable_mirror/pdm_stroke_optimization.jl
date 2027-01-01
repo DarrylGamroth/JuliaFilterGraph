@@ -319,12 +319,25 @@ function _process_pdm_stroke_optimization!(
     for value in coefficients
         isfinite(value) || return PdmStrokeOptimizationNonFiniteOutput
     end
-    mul!(centered, plan.null_modes_to_command, coefficients)
     output_valid = true
-    @inbounds @simd for index in eachindex(centered, requested)
-        value = requested[index] - centered[index]
-        centered[index] = value
-        output_valid &= isfinite(value)
+    if T === Float32 && size(plan.null_modes_to_command) == (length(centered), 1) &&
+            length(coefficients) == 1
+        # A one-column return map needs one product per actuator. Keep the
+        # Float32 product rounding and the positive-zero accumulator of GEMV.
+        gain = only(coefficients)
+        @inbounds @simd for index in eachindex(centered, requested)
+            correction = 0f0 + plan.null_modes_to_command[index] * gain
+            value = requested[index] - correction
+            centered[index] = value
+            output_valid &= isfinite(value)
+        end
+    else
+        mul!(centered, plan.null_modes_to_command, coefficients)
+        @inbounds @simd for index in eachindex(centered, requested)
+            value = requested[index] - centered[index]
+            centered[index] = value
+            output_valid &= isfinite(value)
+        end
     end
     output_valid || return PdmStrokeOptimizationNonFiniteOutput
     copyto!(optimized, centered)

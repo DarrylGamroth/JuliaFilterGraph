@@ -157,3 +157,31 @@ beyond Float32 range and 96 synthetic feedback steps. Regression tests
 cover mode overflow, unchanged output on rejection and recovery. The
 checks do not establish a general error bound for arbitrary calibrations
 or qualify a live instrument.
+
+#### CPU follow-up on the one-mode projection
+
+On rtc, Julia `24f5f41` spent 2,834 of 3,763 sampled processing stacks in
+the forward dot product. The Julia compiler emitted gathers for the matrix
+row even though the single-mode weights were contiguous. Linear indexing
+kept the 32-lane Float64 tree and removed those gathers. The one-column
+return map now applies each weight directly while checking the result.
+It rounds the product in Float32 and adds positive zero before subtraction
+to preserve the prior handling of negative zero and underflow.
+
+| Case 69, CPU | Median µs | p99 µs |
+|---|---:|---:|
+| Original Julia | 1.25 | 1.32 |
+| Linear forward access only | 0.47 | 0.61 |
+| Both Julia changes | 0.37 | 0.51 |
+| Rust `6ff8bf5`, unchanged | 0.61 | 0.71 |
+| Julia, reverse run order | 0.38 | 0.50 |
+| Rust, reverse run order | 0.64 | 0.71 |
+
+Each row pools 6,144 warmed calls per core on CPUs 1–7, one core at a time.
+The timed operation includes validation and publication into caller storage.
+The workload used four synthetic 2,304-actuator commands and one piston mode.
+The fastest and slowest per-core Julia medians in the first final sweep
+were 0.33 and 0.46 µs. Julia allocated zero bytes per warmed cycle.
+Both languages matched the independent reference on the catalog commands,
+additional shapes through 33 modes and a 96-step synthetic feedback sequence.
+The throughput gain is specific to the measured shape. CUDA was unchanged.

@@ -254,6 +254,46 @@ end
     @test prepared.plan === active
 end
 
+@testset "Single-mode projection preserves both Float32 rounding points" begin
+    n = 65
+    h = zeros(Float32, n)
+    h[end] = 1f0
+    j = zeros(Float32, n)
+    j[1] = 1f0 + eps(Float32)
+    j[2] = -0f0
+    prepared = prepare_algorithm(PdmStrokeOptimizationF32,
+        PdmStrokeOptimizationF32Configuration(actuator_count=n, null_mode_count=1,
+            preferred_command=zeros(Float32, n), command_to_null_modes=h,
+            null_modes_to_command=j))
+    requested = zeros(Float32, n)
+    requested[1] = 1f0
+    requested[2] = -0f0
+    requested[end] = 1f0 - eps(Float32)
+    output = similar(requested)
+    @test process!(output, prepared, requested) === nothing
+    # (1 + ε)(1 − ε) rounds to one before subtraction. A fused subtraction
+    # would leave ε². The zero accumulator makes the second correction +0.
+    @test output[1] === 0f0
+    @test output[2] === -0f0
+    @test output[end] === requested[end]
+    @test optimization_checked_allocation_bytes(output, prepared, requested) == 0
+
+    # Replacing the one-column calibration must affect the next call.
+    j[1] = 0f0
+    j[2] = -nextfloat(0f0)
+    j[end] = floatmax(Float32)
+    replace_parameter!(prepared, "null-modes-to-command", reshape(j, n, 1))
+    previous = copy(output)
+    requested[end] = 2f0
+    @test process!(output, prepared, requested) === PdmStrokeOptimizationNonFiniteOutput
+    @test isequal(output, previous)
+    requested[end] = 0.5f0
+    @test process!(output, prepared, requested) === nothing
+    @test output[1] === 1f0
+    @test output[2] === -0f0
+    @test output[end] === -0.5f0 * floatmax(Float32)
+end
+
 @testset "PDM null-mode lane order, tail and rejection" begin
     # Pair lanes 0 and 16 before adding the unit residual in lane 1.
     # The second mode reads the last column of a partial block.

@@ -19,7 +19,16 @@ end
 # avoids adding mutable scratch to the matrix or allocating during processing.
 @inline _pair_partials(x, ::Val{N}) where {N} = ntuple(i -> x[i] + x[i + N], Val(N))
 
-function _wide_projection(matrix, input, row)
+@inline function _wide_projection(matrix, input, row)
+    # A single row is contiguous. Linear indexing lets the compiler load
+    # adjacent weights directly instead of gathering at a runtime stride.
+    if size(matrix, 1) == 1
+        return _wide_dot(matrix, input)
+    end
+    return _wide_dot(@view(matrix[row, :]), input)
+end
+
+function _wide_dot(weights, input)
     # Visit adjacent columns together, retaining the CUDA lane order.
     partial = ntuple(_ -> 0.0, Val(32))
     full = length(input) - length(input) % 32
@@ -27,7 +36,7 @@ function _wide_projection(matrix, input, row)
         previous = partial
         partial = ntuple(Val(32)) do lane
             column = base + lane
-            @inbounds fma(Float64(matrix[row, column]), Float64(input[column]), previous[lane])
+            @inbounds fma(Float64(weights[column]), Float64(input[column]), previous[lane])
         end
     end
     if full < length(input)
@@ -35,7 +44,7 @@ function _wide_projection(matrix, input, row)
         partial = ntuple(Val(32)) do lane
             column = full + lane
             column > length(input) && return tail[lane]
-            @inbounds fma(Float64(matrix[row, column]), Float64(input[column]), tail[lane])
+            @inbounds fma(Float64(weights[column]), Float64(input[column]), tail[lane])
         end
     end
     sums16 = _pair_partials(partial, Val(16))
