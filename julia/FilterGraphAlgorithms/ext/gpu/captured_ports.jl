@@ -1,10 +1,10 @@
 import FilterGraphAlgorithms: PreparedAlgorithm, InputPort, OutputPort, FrameData,
     algorithm_ports, algorithm_formats, complete!, enqueue!, preflight, reset!
 
-struct CapturedKernel{K,A}
+struct CapturedKernel{K,A,E}
     kernel::K
     arguments::A
-    extent::Int
+    extent::E
 end
 
 function enqueue!(adapter::CapturedKernel)

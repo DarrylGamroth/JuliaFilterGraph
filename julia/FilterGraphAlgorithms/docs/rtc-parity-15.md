@@ -123,3 +123,37 @@ stability and physical mirror response were not measured.
 CPU fixtures matched the archived reference files byte for byte when regenerated in Julia. Rust checked the shared frames. CUDA outputs were checked against CPU references, including completion and exact integer outputs. Floating tolerances were 1e−6 + 8e−6 × |reference| for Float32 and 1e−12 + 1e−10 × |reference| for Float64. The additional power checks used the production Rust gain and rounding functions and the Julia plan.
 
 Rust algorithm tests passed with default features (773) and without them (761). Julia passed 6,950 focused CPU assertions, 7,217 portable KernelAbstractions assertions and 1,200 CUDA assertions. A separate 60-assertion pixel selection run includes five new checks crossing 1,024-element block boundaries. The portable run preceded the final workgroup-size change, which applies only on CUDA. This study covers software on rtc. It does not qualify a live instrument, a closed loop or an AMD GPU.
+
+### PDM stroke optimization on rtc
+
+Catalog case 69 uses four synthetic commands, 2,304 actuators and one
+calibrated piston mode. Rust `37bb777` and Julia `3e78c22` are the baselines.
+Both implementations now use the same 32-lane Float64 forward projection.
+CPU loops visit adjacent columns together. CUDA assigns one warp per mode.
+Rust keeps the forward map row-major on upload and replacement. Julia
+transposes it once during capture preparation and checks the rounded
+coefficients before running the return projection.
+
+| Path | Rust median µs | Julia median µs | Rust p99 µs | Julia p99 µs |
+|---|---:|---:|---:|---:|
+| CPU | 1.79 → 0.66 | 2.27 → 1.28 | 1.82 → 0.71 | 2.66 → 1.33 |
+| Resident CUDA through synchronization | 161.33 → 22.09 | 71.00 → 25.80 | 162.55 → 26.23 | 74.79 → 29.79 |
+| CUDA kernel activity | 149.44 → 12.00 | 62.43 → 17.34 | — | — |
+
+The Ryzen 9 9950X3D and RTX 3080 ran under `rtc-run` on CPUs 1–7.
+The catalog pins case 69 to CPU 6. Each host measurement covers three
+blocks of 128 warmed calls. Input upload and output download are outside
+the timed interval. CUPTI recorded 32 separate calls. The Rust forward
+kernel alone fell from 147.84 to 10.40 µs. Julia added a validation kernel
+and used nine launches per call. A separate CPU sweep ran 6,144 calls per
+core per language, one core at a time. Pooled median and p99 were 0.64
+and 0.71 µs in Rust and 1.22 and 1.31 µs in Julia.
+
+On the catalog fixture all four paths matched the 9,216 Float32 actuator
+values computed with rational dot products and explicit rounding at the
+declared boundaries. Additional checks exercised partial warps, up to 33
+dense modes with independent coordinate readout, cancellation of products
+beyond Float32 range and 96 synthetic feedback steps. Regression tests
+cover mode overflow, unchanged output on rejection and recovery. The
+checks do not establish a general error bound for arbitrary calibrations
+or qualify a live instrument.

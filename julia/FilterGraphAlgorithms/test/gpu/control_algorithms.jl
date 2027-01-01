@@ -327,6 +327,29 @@ function run_control_algorithm_tests(device, to_device, device_zeros, synchroniz
             @test check(optimization, Float32[3, 2]) === nothing
             @test check(optimization, Float32[3, NaN32]) === PdmStrokeOptimizationNonFiniteInput
 
+            @testset "PDM null-mode lane order, tail and rejection" begin
+                # Pair lanes 0 and 16 before adding the unit residual in lane 1.
+                # The second mode reads the last column of a partial block.
+                h = zeros(Float32, 130)
+                h[1], h[2], h[17], h[end] = 2f0^54, 1f0, -(2f0^54), 3f0
+                j = zeros(Float32, 130)
+                j[1] = j[4] = 1f0
+                prepared = prepare_algorithm(PdmStrokeOptimizationF32,
+                    PdmStrokeOptimizationF32Configuration(actuator_count=65, null_mode_count=2,
+                        preferred_command=ones(Float32, 65), command_to_null_modes=h,
+                        null_modes_to_command=j))
+                expected = fill(2f0, 65)
+                expected[1:2] .= (1f0, -1f0)
+                overflow = fill(2f0, 65)
+                overflow[end] = floatmax(Float32)
+                modes = capture(prepared)
+                for _ in 1:2
+                    @test check(modes, fill(2f0, 65)) === nothing
+                    @test Array(only(modes.outputs)) == expected
+                    @test check(modes, overflow) === PdmStrokeOptimizationNonFiniteOutput
+                end
+            end
+
             offset = prepare_algorithm(PhysicalOffsetReferenceF32, PhysicalOffsetReferenceF32Configuration(
                 residual_count=2, physical_count=3, mode_count=1, reference_sign=-1f0,
                 residual_schema="test.residual/1", physical_schema="test.offset/1",

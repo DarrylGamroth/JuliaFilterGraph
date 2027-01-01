@@ -19,13 +19,24 @@ end
 # avoids adding mutable scratch to the matrix or allocating during processing.
 @inline _pair_partials(x, ::Val{N}) where {N} = ntuple(i -> x[i] + x[i + N], Val(N))
 
-function _controller_feedback_projection(matrix, input, row)
-    partial = ntuple(Val(32)) do lane
-        total = 0.0
-        @inbounds for column in lane:32:length(input)
-            total = fma(Float64(matrix[row, column]), Float64(input[column]), total)
+function _wide_projection(matrix, input, row)
+    # Visit adjacent columns together, retaining the CUDA lane order.
+    partial = ntuple(_ -> 0.0, Val(32))
+    full = length(input) - length(input) % 32
+    for base in 0:32:(full - 1)
+        previous = partial
+        partial = ntuple(Val(32)) do lane
+            column = base + lane
+            @inbounds fma(Float64(matrix[row, column]), Float64(input[column]), previous[lane])
         end
-        return total
+    end
+    if full < length(input)
+        tail = partial
+        partial = ntuple(Val(32)) do lane
+            column = full + lane
+            column > length(input) && return tail[lane]
+            @inbounds fma(Float64(matrix[row, column]), Float64(input[column]), tail[lane])
+        end
     end
     sums16 = _pair_partials(partial, Val(16))
     sums8 = _pair_partials(sums16, Val(8))
@@ -165,7 +176,7 @@ function LinearAlgebra.mul!(output::AbstractVector{Float32}, matrix::_WideVector
     Base.require_one_based_indexing(output, input)
     size(matrix) == (length(output), length(input)) ||
         throw(DimensionMismatch("incompatible projection dimensions"))
-    project = length(input) == 2 ? _two_axis_projection : _controller_feedback_projection
+    project = length(input) == 2 ? _two_axis_projection : _wide_projection
     for row in eachindex(output)
         output[row] = project(matrix.coefficients, input, row)
     end

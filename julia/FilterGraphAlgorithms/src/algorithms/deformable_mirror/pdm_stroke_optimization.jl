@@ -297,39 +297,45 @@ function _process_pdm_stroke_optimization!(
         plan,
         requested,
     )
-    for value in requested
-        isfinite(value) || return PdmStrokeOptimizationNonFiniteInput
-    end
-
     centered = workspace.centered_command
-    @inbounds for index in eachindex(centered, requested, plan.preferred_command)
+    input_valid = true
+    centered_valid = true
+    @inbounds @simd for index in eachindex(centered, requested, plan.preferred_command)
         value = requested[index] - plan.preferred_command[index]
         centered[index] = value
+        input_valid &= isfinite(requested[index])
+        centered_valid &= isfinite(value)
     end
-    for value in centered
-        isfinite(value) || return PdmStrokeOptimizationNonFiniteOutput
-    end
+    input_valid || return PdmStrokeOptimizationNonFiniteInput
+    centered_valid || return PdmStrokeOptimizationNonFiniteOutput
     coefficients = workspace.null_mode_coefficients
-    mul!(coefficients, plan.command_to_null_modes, centered)
+    if T === Float32
+        for row in eachindex(coefficients)
+            coefficients[row] = _wide_projection(plan.command_to_null_modes, centered, row)
+        end
+    else
+        mul!(coefficients, plan.command_to_null_modes, centered)
+    end
     for value in coefficients
         isfinite(value) || return PdmStrokeOptimizationNonFiniteOutput
     end
     mul!(centered, plan.null_modes_to_command, coefficients)
-    @inbounds for index in eachindex(centered, requested)
+    output_valid = true
+    @inbounds @simd for index in eachindex(centered, requested)
         value = requested[index] - centered[index]
         centered[index] = value
+        output_valid &= isfinite(value)
     end
-    for value in centered
-        isfinite(value) || return PdmStrokeOptimizationNonFiniteOutput
-    end
+    output_valid || return PdmStrokeOptimizationNonFiniteOutput
     copyto!(optimized, centered)
     return nothing
 end
 
 """
-Float32 calibrated null-mode removal for requested physical-DM commands. The
-optimized output retains the requested-command schema for subsequent physical
-constraint handling and command conditioning.
+Remove calibrated null modes from physical-DM commands. Center the request in
+Float32. Each forward row uses 32 strided Float64 sums and a fixed binary tree.
+Round once per mode, then subtract the independent Float32 return projection
+from the request. The output retains the requested-command schema.
 """
 @algorithm PdmStrokeOptimizationF32 begin
     label = "pdm-stroke-optimization-f32"

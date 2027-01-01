@@ -254,6 +254,30 @@ end
     @test prepared.plan === active
 end
 
+@testset "PDM null-mode lane order, tail and rejection" begin
+    # Pair lanes 0 and 16 before adding the unit residual in lane 1.
+    # The second mode reads the last column of a partial block.
+    h = zeros(Float32, 130)
+    h[1], h[2], h[17], h[end] = 2f0^54, 1f0, -(2f0^54), 3f0
+    j = zeros(Float32, 130)
+    j[1] = j[4] = 1f0
+    prepared = prepare_algorithm(PdmStrokeOptimizationF32,
+        PdmStrokeOptimizationF32Configuration(actuator_count=65, null_mode_count=2,
+            preferred_command=ones(Float32, 65), command_to_null_modes=h,
+            null_modes_to_command=j))
+    expected = fill(2f0, 65)
+    expected[1:2] .= (1f0, -1f0)
+    overflow = fill(2f0, 65)
+    overflow[end] = floatmax(Float32)
+    actual = zeros(Float32, 65)
+    for _ in 1:2
+        @test process!(actual, prepared, fill(2f0, 65)) === nothing
+        @test actual == expected
+        @test process!(actual, prepared, overflow) === PdmStrokeOptimizationNonFiniteOutput
+        @test actual == expected
+    end
+end
+
 @testset "PDM optimization rejection preserves caller-owned output" begin
     case = FIXTURE["cases"][1]
     prepared = optimization_prepared(case)
