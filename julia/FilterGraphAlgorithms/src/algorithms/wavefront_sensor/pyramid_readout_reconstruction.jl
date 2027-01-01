@@ -312,7 +312,7 @@ function _accumulate_pyramid_readout_group!(
             )
         end
     end
-    return _reconstructor_all_finite(candidate) ? nothing : PyramidReadoutNonFiniteReconstruction
+    return _all_finite(candidate) ? nothing : PyramidReadoutNonFiniteReconstruction
 end
 
 function _finish_pyramid_readout_frame!(

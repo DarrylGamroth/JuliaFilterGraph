@@ -402,18 +402,12 @@ function _process_pseudo_open_loop_reconstruction!(
         residual_measurements,
         corrector_shape,
     )
-    for value in residual_measurements
-        isfinite(value) || return PseudoOpenLoopNonFiniteResidualMeasurements
-    end
-    for value in corrector_shape
-        isfinite(value) || return PseudoOpenLoopNonFiniteCorrectorShape
-    end
+    _all_finite(residual_measurements) || return PseudoOpenLoopNonFiniteResidualMeasurements
+    _all_finite(corrector_shape) || return PseudoOpenLoopNonFiniteCorrectorShape
 
     predicted = workspace.predicted_measurements
     mul!(predicted, plan.interaction_matrix, corrector_shape)
-    for value in predicted
-        isfinite(value) || return PseudoOpenLoopNonFiniteOutput
-    end
+    _all_finite(predicted) || return PseudoOpenLoopNonFiniteOutput
 
     staged_measurements = workspace.staged_pseudo_open_loop_measurements
     @inbounds for index in eachindex(
@@ -424,20 +418,14 @@ function _process_pseudo_open_loop_reconstruction!(
         value = residual_measurements[index] + predicted[index]
         staged_measurements[index] = value
     end
-    for value in staged_measurements
-        isfinite(value) || return PseudoOpenLoopNonFiniteOutput
-    end
+    _all_finite(staged_measurements) || return PseudoOpenLoopNonFiniteOutput
 
     estimate = workspace.open_loop_estimate
     mul!(estimate, plan.reconstructor, staged_measurements)
-    for value in estimate
-        isfinite(value) || return PseudoOpenLoopNonFiniteOutput
-    end
+    _all_finite(estimate) || return PseudoOpenLoopNonFiniteOutput
     corrector_in_error = workspace.corrector_in_error_coordinates
     mul!(corrector_in_error, plan.corrector_to_error, corrector_shape)
-    for value in corrector_in_error
-        isfinite(value) || return PseudoOpenLoopNonFiniteOutput
-    end
+    _all_finite(corrector_in_error) || return PseudoOpenLoopNonFiniteOutput
 
     staged_residual = workspace.staged_residual_error
     @inbounds for index in eachindex(
@@ -448,9 +436,7 @@ function _process_pseudo_open_loop_reconstruction!(
         value = estimate[index] - corrector_in_error[index]
         staged_residual[index] = value
     end
-    for value in staged_residual
-        isfinite(value) || return PseudoOpenLoopNonFiniteOutput
-    end
+    _all_finite(staged_residual) || return PseudoOpenLoopNonFiniteOutput
 
     copyto!(pseudo_open_loop_measurements, staged_measurements)
     copyto!(residual_error, staged_residual)

@@ -281,9 +281,7 @@ function _process_pdm_feedback_to_vdm!(
         ArgumentError("VDM output must not alias the PDM-to-VDM projection"),
     )
 
-    for value in pdm_constraint_feedback
-        isfinite(value) || return PdmFeedbackToVdmNonFiniteInput
-    end
+    _all_finite(pdm_constraint_feedback) || return PdmFeedbackToVdmNonFiniteInput
     _cpu_project!(
         full_vdm_feedback,
         pdm_to_vdm,
@@ -306,9 +304,7 @@ function _process_pdm_feedback_to_vdm!(
         full_vdm_feedback,
         plan.full_to_active_execution,
     )
-    for value in vdm_constraint_feedback
-        isfinite(value) || return PdmFeedbackToVdmNonFiniteOutput
-    end
+    _all_finite(vdm_constraint_feedback) || return PdmFeedbackToVdmNonFiniteOutput
     return nothing
 end
 

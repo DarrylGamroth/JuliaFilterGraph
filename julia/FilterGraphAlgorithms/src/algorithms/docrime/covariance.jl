@@ -392,13 +392,6 @@ function _validate_docrime_covariance_storage(
     return nothing
 end
 
-@inline function _docrime_covariance_all_finite(values::AbstractArray)
-    for value in values
-        isfinite(value) || return false
-    end
-    return true
-end
-
 function _stage_docrime_mean!(delta, candidate, committed, sample, count)
     finite = true
     for i in eachindex(sample, committed, candidate, delta)
@@ -487,9 +480,9 @@ function process!(
     limit = plan.sample_limit
     !isnothing(limit) && committed_count >= limit &&
         return DocrimeCovarianceSampleLimitReached
-    _docrime_covariance_all_finite(measurements) ||
+    _all_finite(measurements) ||
         return DocrimeCovarianceNonFiniteMeasurements
-    _docrime_covariance_all_finite(corrector_sample) ||
+    _all_finite(corrector_sample) ||
         return DocrimeCovarianceNonFiniteCorrectorSample
     committed_count == typemax(UInt64) &&
         return DocrimeCovarianceSampleCountOverflow

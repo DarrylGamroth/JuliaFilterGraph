@@ -297,9 +297,7 @@ function _process_biquad_cascade!(
     input::AbstractVector{T},
 )::Union{Nothing,BiquadCascadeFailure} where {T}
     _validate_biquad_cascade_buffers(output, workspace, plan, input)
-    for value in input
-        isfinite(value) || return BiquadCascadeNonFiniteInput
-    end
+    _all_finite(input) || return BiquadCascadeNonFiniteInput
 
     # Staging also preserves arbitrary input/output overlap. The caller vectors
     # retain their checked generic indexing; only owned dense buffers enter SIMD.

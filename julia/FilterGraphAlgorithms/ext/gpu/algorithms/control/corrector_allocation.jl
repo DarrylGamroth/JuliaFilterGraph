@@ -1,35 +1,17 @@
 import FilterGraphAlgorithms: CorrectorAllocationF32, CorrectorAllocationNonFiniteInput,
-    CorrectorAllocationNonFiniteOutput, _pdm_current
-
-import FilterGraphAlgorithms: _corrector_term
+    CorrectorAllocationNonFiniteOutput, _pdm_current, _corrector_term
 
 function _capture_corrector_map(device, matrix, rows)
     dense = _capture_array(device, matrix)
     return isnothing(rows) ? dense : (; dense, terms=_capture_array(device, rows.terms))
 end
 
+@inline _corrector_device_dot(matrix, input, row, value, subtract) =
+    _projection_row(matrix, input, row, value, subtract)
+
 @inline function _corrector_device_dot(map::NamedTuple, input, row, value, subtract)
     column, weight = @inbounds map.terms[row]
     return _corrector_term(map.dense, input, row, column, weight, value, subtract)
-end
-
-# A lane owns a complete row. Issue independent loads in groups while
-# keeping the same left-to-right FMA chain as the CPU, including the tail.
-@inline function _corrector_device_dot(matrix, input, row, value, subtract)
-    column = 1
-    @inbounds while column + 7 <= size(matrix, 2)
-        for k in 0:7
-            weight = matrix[row, column + k]
-            value = fma(subtract ? -weight : weight, input[column + k], value)
-        end
-        column += 8
-    end
-    @inbounds while column <= size(matrix, 2)
-        weight = matrix[row, column]
-        value = fma(subtract ? -weight : weight, input[column], value)
-        column += 1
-    end
-    return value
 end
 
 @inline function _corrector_residual!(row, output, status, matrix, input, previous, failure)

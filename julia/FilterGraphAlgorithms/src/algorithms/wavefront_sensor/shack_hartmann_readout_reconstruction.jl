@@ -208,7 +208,7 @@ function _accumulate_shack_hartmann_readout_group!(
         )
         workspace.measured_subapertures += 1
     end
-    return _reconstructor_all_finite(candidate) ? nothing : ShackHartmannReadoutNonFiniteReconstruction
+    return _all_finite(candidate) ? nothing : ShackHartmannReadoutNonFiniteReconstruction
 end
 
 function _process_shack_hartmann_readout!(

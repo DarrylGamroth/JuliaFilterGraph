@@ -225,9 +225,7 @@ function _process_inter_actuator_stroke_limit!(
                 "commands are unsupported",
             ),
         )
-    for value in requested
-        isfinite(value) || return InterActuatorStrokeLimitNonFiniteInput
-    end
+    _all_finite(requested) || return InterActuatorStrokeLimitNonFiniteInput
 
     return _project_inter_actuator_stroke!(stroke_limited, plan, requested)
 end

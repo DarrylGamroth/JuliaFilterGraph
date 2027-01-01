@@ -239,20 +239,12 @@ function _validate_corrector_buffers(commands, feedback, workspace, plan, demand
     return nothing
 end
 
-@inline function _corrector_dot(matrix, input, row, value, subtract)
-    for column in axes(matrix, 2)
-        weight = @inbounds matrix[row, column]
-        value = fma(subtract ? -weight : weight, @inbounds(input[column]), value)
-    end
-    return value
-end
-
 @inline function _corrector_term(matrix, input, row, column, weight, seed, subtract)
     value = fma(subtract ? -weight : weight, input[column], seed)
     # A skipped zero product can turn -0 into +0, including after underflow.
     # Empty rows retain the actual first coefficient so +0 is conclusive.
     return isequal(value, -zero(value)) ?
-        _corrector_dot(matrix, input, row, seed, subtract) : value
+        _projection_row(matrix, input, row, seed, subtract) : value
 end
 
 function _corrector_project!(output, matrix, rows, input, subtract)
@@ -279,9 +271,7 @@ function _process_corrector_allocation!(commands::AbstractVector{T}, feedback::A
     workspace::CorrectorAllocationWorkspace{T}, plan::CorrectorAllocationPlan{T},
     demand::AbstractVector{T}) where {T}
     _validate_corrector_buffers(commands, feedback, workspace, plan, demand)
-    for v in demand
-        isfinite(v) || return CorrectorAllocationNonFiniteInput
-    end
+    _all_finite(demand) || return CorrectorAllocationNonFiniteInput
     copyto!(workspace.residual, demand)
     offset = 0
     for i in eachindex(plan.stages)
@@ -298,9 +288,7 @@ function _process_corrector_allocation!(commands::AbstractVector{T}, feedback::A
         _corrector_project!(workspace.residual, s.to_controller, s.realization_rows, w.commanded, true)
         # Residual scratch is private; reject before advancing to another stage
         # or publishing either output, just as in the row-wise traversal.
-        for value in workspace.residual
-            isfinite(value) || return CorrectorAllocationNonFiniteOutput
-        end
+        _all_finite(workspace.residual) || return CorrectorAllocationNonFiniteOutput
         for j in eachindex(w.commanded)
             workspace.commands[offset+j] = w.commanded[j]
         end

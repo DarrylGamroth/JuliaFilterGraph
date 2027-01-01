@@ -124,9 +124,7 @@ function _process_leaky_integrator!(
         )
     end
 
-    for value in input
-        isfinite(value) || return LeakyIntegratorNonFiniteInput
-    end
+    _all_finite(input) || return LeakyIntegratorNonFiniteInput
 
     values = if plan.closed
         # The buffers are disjoint and all axes match. Independent element
@@ -144,9 +142,7 @@ function _process_leaky_integrator!(
     else
         workspace.committed_state
     end
-    for value in values
-        isfinite(value) || return LeakyIntegratorNonFiniteOutput
-    end
+    _all_finite(values) || return LeakyIntegratorNonFiniteOutput
     plan.closed || copyto!(workspace.candidate_state, workspace.committed_state)
     for index in eachindex(output, workspace.candidate_state)
         output[index] = workspace.candidate_state[index]

@@ -4,7 +4,7 @@ _interleaved_slopes(buffer::Matrix{Float32}) = transpose(reshape(buffer, 2, size
 
 function _pack_shack_hartmann_slopes!(::Vector{T}, slopes::Transpose{T,Matrix{T}}) where {T}
     ordered = Base.ReshapedArray(parent(slopes), (length(slopes),), ())
-    return _reconstructor_all_finite(ordered) ? ordered : nothing
+    return _all_finite(ordered) ? ordered : nothing
 end
 
 function _pack_shack_hartmann_slopes!(ordered, slopes)

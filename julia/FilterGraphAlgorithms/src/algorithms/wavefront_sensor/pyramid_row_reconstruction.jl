@@ -315,7 +315,7 @@ function _accumulate_pyramid_row_reconstruction!(
         )
         workspace.accumulated_selected[pupil] = last_pixel
     end
-    return _reconstructor_all_finite(candidate) ? nothing : PyramidRowNonFiniteReconstruction
+    return _all_finite(candidate) ? nothing : PyramidRowNonFiniteReconstruction
 end
 
 function _process_pyramid_row_reconstruction!(

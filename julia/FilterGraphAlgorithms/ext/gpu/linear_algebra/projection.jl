@@ -1,3 +1,5 @@
+import FilterGraphAlgorithms: _projection_row
+
 const PROJECTION_WORKGROUP_SIZE = 256
 const COOPERATIVE_PROJECTION_DEFAULT_LANES = 128
 const PROJECTION_VALID = Int32(0)
@@ -34,13 +36,6 @@ end
 @kernel function _clear_projection_scratch!(scratch)
     index = @index(Global, Linear)
     index <= length(scratch) && @inbounds(scratch[index] = zero(eltype(scratch)))
-end
-
-@inline function _projection_row(projection, input, row, value)
-    @inbounds for column in axes(projection, 2)
-        value = fma(projection[row, column], input[column], value)
-    end
-    return value
 end
 
 @kernel function _projection!(output, frame_status, projection, input)

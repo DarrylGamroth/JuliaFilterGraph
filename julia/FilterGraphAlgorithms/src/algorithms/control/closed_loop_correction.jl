@@ -254,17 +254,13 @@ function process!(
         _closed_loop_correction_output_aliases_owned(controller_state, workspace, plan)) && throw(
         ArgumentError("closed-loop outputs must not alias plan or workspace storage"),
     )
-    for value in residual_error
-        isfinite(value) || return ClosedLoopCorrectionNonFiniteInput
-    end
+    _all_finite(residual_error) || return ClosedLoopCorrectionNonFiniteInput
 
     workspace.candidate_has_output = false
     if workspace.committed_has_output
         isnothing(constraint_feedback) &&
             return ClosedLoopCorrectionMissingFeedback
-        for value in constraint_feedback
-            isfinite(value) || return ClosedLoopCorrectionNonFiniteFeedback
-        end
+        _all_finite(constraint_feedback) || return ClosedLoopCorrectionNonFiniteFeedback
     else
         isnothing(constraint_feedback) ||
             return ClosedLoopCorrectionUnexpectedFeedback

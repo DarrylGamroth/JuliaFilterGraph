@@ -20,7 +20,7 @@ _cpu_complete!(output, matrix, input, rows::_SingleProductRows, scratch) =
 
 function _cpu_project_intermediate!(output, matrix, input, rows::_SingleProductRows)
     # An unselected nonfinite intermediate still invalidates the frame.
-    if _reconstructor_all_finite(input)
+    if _all_finite(input)
         _project_single_rows!(output, input, rows)
     else
         mul!(output, matrix, input)
@@ -207,7 +207,7 @@ function _process_vdm_to_pdm!(
     )
 
     if CheckInput
-        _reconstructor_all_finite(vdm_command) || return VdmToPdmNonFiniteInput
+        _all_finite(vdm_command) || return VdmToPdmNonFiniteInput
     end
     _cpu_complete!(
         full_vdm,
@@ -222,7 +222,7 @@ function _process_vdm_to_pdm!(
         full_vdm,
         plan.vdm_to_pdm_execution,
     )
-    _reconstructor_all_finite(requested_pdm_command) || return VdmToPdmNonFiniteOutput
+    _all_finite(requested_pdm_command) || return VdmToPdmNonFiniteOutput
     return nothing
 end
 

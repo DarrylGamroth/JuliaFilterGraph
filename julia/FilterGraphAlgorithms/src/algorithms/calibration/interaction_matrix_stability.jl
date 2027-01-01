@@ -389,9 +389,9 @@ function _calculate_interaction_matrix_stability(
     second_window::AbstractMatrix{T},
 ) where {T<:AbstractFloat}
     _check_stability_input_shape(plan, first_window, second_window)
-    mapreduce(isfinite, &, first_window; init=true) ||
+    _all_finite(first_window) ||
         return InteractionMatrixStabilityNonFiniteFirstWindow
-    mapreduce(isfinite, &, second_window; init=true) ||
+    _all_finite(second_window) ||
         return InteractionMatrixStabilityNonFiniteSecondWindow
 
     AdaptiveOpticsCalibration.process!(

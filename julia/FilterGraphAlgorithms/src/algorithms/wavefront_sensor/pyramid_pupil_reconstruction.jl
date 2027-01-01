@@ -129,9 +129,7 @@ function _multiply_pyramid_pupil_reconstructor!(
     _multiply_row_major_pupil_reconstructor!(
         reconstructed, execution.coefficients, workspace.ordered_input,
     )
-    for value in reconstructed
-        isfinite(value) || return DenseReconstructionNonFiniteOutput
-    end
+    _all_finite(reconstructed) || return DenseReconstructionNonFiniteOutput
     return nothing
 end
 

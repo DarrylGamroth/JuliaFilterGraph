@@ -166,9 +166,7 @@ function _process_frame_delay!(::Nothing, output, workspace, plan, input)
         ArgumentError("positive-delay input and output must not alias"),
     )
 
-    for value in input
-        isfinite(value) || return FrameDelayNonFiniteInput
-    end
+    _all_finite(input) || return FrameDelayNonFiniteInput
 
     if iszero(plan.delay_frames)
         copyto!(output, input)

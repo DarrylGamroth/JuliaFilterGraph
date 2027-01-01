@@ -319,7 +319,7 @@ function _accumulate_shack_hartmann_reconstruction!(
         subapertures,
         eachindex(candidate),
     )
-    return _reconstructor_all_finite(candidate) ? nothing : ShackHartmannRowNonFiniteReconstruction
+    return _all_finite(candidate) ? nothing : ShackHartmannRowNonFiniteReconstruction
 end
 
 function _process_shack_hartmann_row!(

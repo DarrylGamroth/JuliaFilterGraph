@@ -151,18 +151,10 @@ function process!(
         pull_unfringed,
     )
 
-    for value in push_fringed
-        isfinite(value) || return SccPushPullNonFinitePushFringed
-    end
-    for value in push_unfringed
-        isfinite(value) || return SccPushPullNonFinitePushUnfringed
-    end
-    for value in pull_fringed
-        isfinite(value) || return SccPushPullNonFinitePullFringed
-    end
-    for value in pull_unfringed
-        isfinite(value) || return SccPushPullNonFinitePullUnfringed
-    end
+    _all_finite(push_fringed) || return SccPushPullNonFinitePushFringed
+    _all_finite(push_unfringed) || return SccPushPullNonFinitePushUnfringed
+    _all_finite(pull_fringed) || return SccPushPullNonFinitePullFringed
+    _all_finite(pull_unfringed) || return SccPushPullNonFinitePullUnfringed
 
     @inbounds for index in eachindex(workspace.staged_response)
         push_difference = push_fringed[index] - push_unfringed[index]

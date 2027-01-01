@@ -1,3 +1,8 @@
+# A full scan of strided frame data can use SIMD. Keep short-circuit
+# traversal for other storage, including lazy array wrappers.
+@inline _all_finite(values) = all(isfinite, values)
+@inline _all_finite(values::StridedArray) = mapreduce(isfinite, &, values; init=true)
+
 # Workspaces own the partial sums. A lane visits the same logical samples
 # regardless of SIMD width. Only the independent lanes can be reordered.
 @inline function _sum_lanes!(lanes)

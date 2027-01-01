@@ -1,3 +1,13 @@
+# Preserve column order and round each FMA. Residual updates start at
+# the old output, so subtracting a separately rounded dot is not equivalent.
+@inline function _projection_row(matrix, input, row, value, subtract=false)
+    for column in axes(matrix, 2)
+        weight = @inbounds matrix[row, column]
+        value = fma(subtract ? -weight : weight, @inbounds(input[column]), value)
+    end
+    return value
+end
+
 # Prepared Float32 projections. The caller checks port dimensions and
 # publication. Keep the matrix in its original storage across replacements.
 function _wide_project!(output, matrix, input, project=_wide_projection)

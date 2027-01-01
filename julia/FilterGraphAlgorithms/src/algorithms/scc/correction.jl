@@ -328,9 +328,7 @@ function _process_scc!(command::AbstractVector{Float32},
     exposure = _scc_exposure(metadata, calibration.exposure_duration_nanoseconds, state.committed_identity)
     exposure isa SccCorrectionFailure && return exposure
     (; identity, kind, adjacent) = exposure
-    for value in frame
-        isfinite(value) || return SccNonFiniteInput
-    end
+    _all_finite(frame) || return SccNonFiniteInput
     state.candidate_identity = identity
     state.candidate_clear_history = kind == ChoppedImageMixed
     copyto!(state.candidate_command, state.committed_command)

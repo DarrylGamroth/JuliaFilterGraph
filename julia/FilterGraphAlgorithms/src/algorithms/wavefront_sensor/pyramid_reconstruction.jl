@@ -15,7 +15,7 @@ end
 # Use an immutable vector wrapper. vec(::Matrix) allocates a new array header.
 function _pack_pyramid_signal!(::Vector{T}, signal::Matrix{T}) where {T}
     ordered = Base.ReshapedArray(signal, (length(signal),), ())
-    return _reconstructor_all_finite(ordered) ? ordered : nothing
+    return _all_finite(ordered) ? ordered : nothing
 end
 
 _process_pyramid_reconstruction!(reconstructed, workspace, plan, signal) =

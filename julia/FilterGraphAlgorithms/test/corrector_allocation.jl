@@ -14,6 +14,23 @@ function tick!(out,fb,w,p,q)
     return result
 end
 
+@testset "ordered projections and frame validation" begin
+    for T in (Float32, Float64, BigFloat)
+        large = ldexp(one(T), precision(T))
+        weights = reshape(T[large, 1], 1, 2)
+        x = ones(T, 2)
+        @test FilterGraphAlgorithms._projection_row(weights, x, 1, large, true) == -one(T)
+        @test FilterGraphAlgorithms._projection_row(weights, x, 1, zero(T)) == large
+        samples = zeros(T, 257)
+        odd = @view samples[1:2:end]
+        @test FilterGraphAlgorithms._all_finite(odd)
+        samples[2] = T(Inf)
+        @test FilterGraphAlgorithms._all_finite(odd)
+        samples[end] = T(NaN)
+        @test !FilterGraphAlgorithms._all_finite(odd)
+    end
+end
+
 @testset "Sequential corrector residual oracle" begin
     for T in (Float32,Float64), count in (1,2,5)
         stages=CorrectorStagePlan{T}[]

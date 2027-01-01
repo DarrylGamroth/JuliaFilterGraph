@@ -396,9 +396,7 @@ function _accumulate_incremental_dense_reconstruction!(
             candidate, matrix, measurements, columns, 1:block_count,
         )
     end
-    for value in candidate
-        isfinite(value) || return IncrementalDenseReconstructionNonFiniteOutput
-    end
+    _all_finite(candidate) || return IncrementalDenseReconstructionNonFiniteOutput
     return nothing
 end
 

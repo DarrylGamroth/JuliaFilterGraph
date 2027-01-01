@@ -246,12 +246,8 @@ function process!(
         measurements,
         corrector_sample,
     )
-    for value in measurements
-        isfinite(value) || return MatchedCalibrationNonFiniteMeasurements
-    end
-    for value in corrector_sample
-        isfinite(value) || return MatchedCalibrationNonFiniteCorrectorSample
-    end
+    _all_finite(measurements) || return MatchedCalibrationNonFiniteMeasurements
+    _all_finite(corrector_sample) || return MatchedCalibrationNonFiniteCorrectorSample
 
     primed = workspace.committed_primed
     if primed

@@ -189,9 +189,7 @@ function _process_pdm_command!(
         ArgumentError("demanded command and constraint feedback must not alias"),
     )
     if CheckInput
-        for value in requested
-            isfinite(value) || return PdmCommandNonFiniteInput
-        end
+        _all_finite(requested) || return PdmCommandNonFiniteInput
     end
 
     # The two declarations share the same transactional boundary. No output is
