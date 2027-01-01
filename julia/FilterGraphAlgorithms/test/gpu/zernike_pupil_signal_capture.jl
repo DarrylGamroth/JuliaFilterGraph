@@ -70,11 +70,8 @@ end
 
 function zernike_pupil_signal_direct(image, plan)
     divisor = if plan.normalization === ZernikePupilSignalMeanValidFlux
-        total = 0.0f0
-        for offset in plan.selected_offsets
-            total += image[offset + 1]
-        end
-        max(total / length(plan.selected_offsets), eps(Float32))
+        total = sum(BigFloat(image[offset + 1]) for offset in plan.selected_offsets)
+        max(Float32(total / length(plan.selected_offsets)), eps(Float32))
     else
         plan.incidence_flux
     end
@@ -92,8 +89,8 @@ function zernike_with_incidence_flux(captured, incidence_flux::Float32)
         captured.stage!, captured.adopt!, captured.signal,
         captured.normalization_divisor, captured.staged_signal, captured.staged_divisor,
         captured.frame_status, captured.image, captured.frame_calibration_signature,
-        captured.selected_rows, captured.selected_columns, captured.reference_pupil_image,
-        captured.calibration_signature, captured.mean_valid_flux, incidence_flux,
+        captured.selected_indices, captured.reference_pupil_image,
+        captured.calibration_signature, captured.normalization, incidence_flux,
         captured.mismatch_failure, captured.input_failure, captured.normalization_failure,
         captured.output_failure,
     )
@@ -113,6 +110,39 @@ function run_zernike_pupil_signal_capture_tests(
         enqueue!(captured)
         synchronize()
         return only(Array(frame_status))
+    end
+
+    @testset "Zernike reduction across partial tiles" begin
+        expected = 3.0f0 / 259
+        support = fill(true, 260)
+        support[4] = false
+        prepared = prepare_algorithm(ZernikePupilSignalF32,
+            ZernikePupilSignalF32Configuration(
+                image_size=(1, 260), zernike_pupil_support=support,
+                initial_reference_pupil_image=nothing, normalization_policy="mean-valid-flux",
+                incidence_flux=0.0f0, initial_calibration_signature=UInt64(37),
+            ))
+        host = zeros(Float32, 1, 260)
+        # Lane 0 cancels lane 128 before adding the unit on lane 1.
+        host[1] = 2.0f0^60
+        host[2] = 1
+        host[130] = -host[1]
+        host[end] = 2
+        image = to_device(host)
+        signal = device_zeros(Float32, 259)
+        divisor = device_zeros(Float32, 1)
+        status = device_zeros(Int32, 1)
+        captured = prepare_capture(CompleteTransition(), device, prepared,
+            (signal, divisor), (image, to_device(UInt64[37])), status, Int32(1))
+        for invalid in (false, true, false)
+            host[4] = invalid ? NaN32 : 0.0f0
+            copyto!(image, host)
+            code = enqueue_zernike_pupil_signal_frame!(captured, status)
+            @test complete!(captured, code) ===
+                (invalid ? ZernikePupilSignalNonFiniteInput : nothing)
+            @test only(Array(divisor)) == expected
+            @test Array(signal) == vec(host)[support] ./ expected
+        end
     end
 
     @testset "captured complete-frame Zernike pupil signal matches the synthetic fixture" begin
@@ -141,8 +171,7 @@ function run_zernike_pupil_signal_capture_tests(
         @test array_device(captured.staged_signal) == device
         @test array_device(captured.staged_divisor) == device
         @test array_device(captured.frame_calibration_signature) == device
-        @test array_device(captured.selected_rows) == device
-        @test array_device(captured.selected_columns) == device
+        @test array_device(captured.selected_indices) == device
         @test array_device(captured.reference_pupil_image) == device
 
         device_bytes = used_memory()

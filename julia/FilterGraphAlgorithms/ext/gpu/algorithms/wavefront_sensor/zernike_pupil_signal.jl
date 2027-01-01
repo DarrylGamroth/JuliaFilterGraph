@@ -29,10 +29,9 @@ products in a following node, so no rejected frame can update caller outputs.
     image,
     frame_calibration_signature,
     calibration_signature,
-    selected_rows,
-    selected_columns,
+    selected_indices,
     reference_pupil_image,
-    mean_valid_flux,
+    normalization,
     incidence_flux,
     mismatch_failure,
     input_failure,
@@ -41,7 +40,7 @@ products in a following node, so no rejected frame can update caller outputs.
 )
     local_index = @index(Local, Linear)
     local_failures = @localmem Int32 (ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES,)
-    local_sums = @localmem eltype(image) (ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES,)
+    local_sums = @localmem Float64 (ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES,)
 
     if local_index == 1 && @inbounds(iszero(frame_status[1]))
         @inbounds frame_calibration_signature[1] == calibration_signature ||
@@ -49,73 +48,45 @@ products in a following node, so no rejected frame can update caller outputs.
     end
     @synchronize
 
-    input_failure_found = Int32(0)
-    input_index = Int(local_index)
-    while @inbounds(iszero(frame_status[1])) && input_index <= length(image)
-        @inbounds if !isfinite(image[input_index])
-            input_failure_found = Int32(1)
-            break
-        end
-        input_index += ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES
-    end
-    @inbounds local_failures[local_index] = input_failure_found
-    @synchronize
-    _reduce_validation!(local_failures, Int(local_index), 128)
-    @synchronize
-    _reduce_validation!(local_failures, Int(local_index), 64)
-    @synchronize
-    _reduce_validation!(local_failures, Int(local_index), 32)
-    @synchronize
-    _reduce_validation!(local_failures, Int(local_index), 16)
-    @synchronize
-    _reduce_validation!(local_failures, Int(local_index), 8)
-    @synchronize
-    _reduce_validation!(local_failures, Int(local_index), 4)
-    @synchronize
-    _reduce_validation!(local_failures, Int(local_index), 2)
-    @synchronize
-    _reduce_validation!(local_failures, Int(local_index), 1)
-    @synchronize
-    if local_index == 1 && @inbounds(iszero(frame_status[1])) &&
-       @inbounds(!iszero(local_failures[1]))
-        @inbounds frame_status[1] = input_failure
-    end
-    @synchronize
-
-    sum_flux = zero(eltype(image))
-    if @inbounds(iszero(frame_status[1])) && mean_valid_flux
-        selected = Int(local_index)
-        while selected <= length(selected_rows)
-            @inbounds sum_flux += image[selected_rows[selected], selected_columns[selected]]
-            selected += ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES
+    # A complete support visits each input once in the widened sum. Any
+    # nonfinite input makes that sum nonfinite. Masks need a separate scan.
+    invalid = false
+    if normalization !== Val(ZernikePupilSignalMeanValidFlux) ||
+       length(selected_indices) != length(image)
+        @inbounds for i in Int(local_index):256:length(image)
+            invalid |= !isfinite(image[i])
         end
     end
-    @inbounds local_sums[local_index] = sum_flux
+    @inbounds local_failures[local_index] = Int32(invalid)
+    if normalization === Val(ZernikePupilSignalMeanValidFlux)
+        sum_flux = 0.0
+        @inbounds for i in Int(local_index):256:length(selected_indices)
+            sum_flux += Float64(image[selected_indices[i]])
+        end
+        @inbounds local_sums[local_index] = sum_flux
+    end
     @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 128)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 64)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 32)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 16)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 8)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 4)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 2)
-    @synchronize
-    _reduce_sum!(local_sums, Int(local_index), 1)
+    for stride in (128, 64, 32, 16, 8, 4, 2, 1)
+        _reduce_validation!(local_failures, Int(local_index), stride)
+        if normalization === Val(ZernikePupilSignalMeanValidFlux)
+            _reduce_sum!(local_sums, Int(local_index), stride)
+        end
+        @synchronize
+    end
+    if local_index == 1 && @inbounds(iszero(frame_status[1]))
+        if @inbounds(!iszero(local_failures[1])) ||
+           (normalization === Val(ZernikePupilSignalMeanValidFlux) &&
+            !isfinite(@inbounds local_sums[1]))
+            @inbounds frame_status[1] = input_failure
+        end
+    end
     @synchronize
 
     if local_index == 1 && @inbounds(iszero(frame_status[1]))
         divisor = incidence_flux
-        if mean_valid_flux
-            divisor = max(
-                @inbounds(local_sums[1]) / eltype(image)(length(selected_rows)),
-                eps(eltype(image)),
-            )
+        if normalization === Val(ZernikePupilSignalMeanValidFlux)
+            @inbounds mean = Float32(local_sums[1] / length(selected_indices))
+            divisor = max(mean, eps(Float32))
         end
         if isfinite(divisor)
             @inbounds staged_divisor[1] = divisor
@@ -137,8 +108,8 @@ products in a following node, so no rejected frame can update caller outputs.
         else
             while selected <= length(staged_signal)
                 @inbounds value =
-                    image[selected_rows[selected], selected_columns[selected]] / divisor -
-                    reference_pupil_image[selected_rows[selected], selected_columns[selected]]
+                    image[selected_indices[selected]] / divisor -
+                    reference_pupil_image[selected_indices[selected]]
                 @inbounds staged_signal[selected] = value
                 isfinite(value) || (output_failure_found = Int32(1))
                 selected += ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES
@@ -147,22 +118,10 @@ products in a following node, so no rejected frame can update caller outputs.
     end
     @inbounds local_failures[local_index] = output_failure_found
     @synchronize
-    _reduce_validation!(local_failures, Int(local_index), 128)
-    @synchronize
-    _reduce_validation!(local_failures, Int(local_index), 64)
-    @synchronize
-    _reduce_validation!(local_failures, Int(local_index), 32)
-    @synchronize
-    _reduce_validation!(local_failures, Int(local_index), 16)
-    @synchronize
-    _reduce_validation!(local_failures, Int(local_index), 8)
-    @synchronize
-    _reduce_validation!(local_failures, Int(local_index), 4)
-    @synchronize
-    _reduce_validation!(local_failures, Int(local_index), 2)
-    @synchronize
-    _reduce_validation!(local_failures, Int(local_index), 1)
-    @synchronize
+    for stride in (128, 64, 32, 16, 8, 4, 2, 1)
+        _reduce_validation!(local_failures, Int(local_index), stride)
+        @synchronize
+    end
     if local_index == 1 && @inbounds(iszero(frame_status[1])) &&
        @inbounds(!iszero(local_failures[1]))
         @inbounds frame_status[1] = output_failure
@@ -198,6 +157,7 @@ struct ZernikePupilSignal{
     Image,
     Signature,
     Coordinates,
+    Normalization,
     Reference,
 }
     stage!::Stage
@@ -209,11 +169,10 @@ struct ZernikePupilSignal{
     frame_status::Status
     image::Image
     frame_calibration_signature::Signature
-    selected_rows::Coordinates
-    selected_columns::Coordinates
+    selected_indices::Coordinates
     reference_pupil_image::Reference
     calibration_signature::UInt64
-    mean_valid_flux::Bool
+    normalization::Normalization
     incidence_flux::Float32
     mismatch_failure::Int32
     input_failure::Int32
@@ -271,9 +230,11 @@ function _prepare_capture(
     node_index > 0 || throw(ArgumentError("captured node index must be positive"))
 
     plan = prepared.plan
-    image_rows, _ = plan.image_size
-    selected_rows = Int32[rem(offset, image_rows) + 1 for offset in plan.selected_offsets]
-    selected_columns = Int32[div(offset, image_rows) + 1 for offset in plan.selected_offsets]
+    selected_indices = if length(plan.selected_offsets) == length(image)
+        Base.OneTo(length(image))
+    else
+        _capture_array(device, plan.selected_offsets .+ 1)
+    end
     backend = KernelAbstractions.get_backend(signal)
     staged_signal = _capture_zeros(device, Float32, size(signal)...)
     staged_divisor = _capture_zeros(device, Float32, 1)
@@ -293,11 +254,10 @@ function _prepare_capture(
         frame_status,
         image,
         frame_calibration_signature,
-        _capture_array(device, selected_rows),
-        _capture_array(device, selected_columns),
+        selected_indices,
         _capture_array(device, plan.reference_pupil_image),
         plan.calibration_signature,
-        plan.normalization === ZernikePupilSignalMeanValidFlux,
+        Val(plan.normalization),
         plan.incidence_flux,
         _failure_code(node_index, ZernikePupilSignalCalibrationMismatch),
         _failure_code(node_index, ZernikePupilSignalNonFiniteInput),
@@ -316,10 +276,9 @@ function enqueue!(captured::ZernikePupilSignal)
         captured.image,
         captured.frame_calibration_signature,
         captured.calibration_signature,
-        captured.selected_rows,
-        captured.selected_columns,
+        captured.selected_indices,
         captured.reference_pupil_image,
-        captured.mean_valid_flux,
+        captured.normalization,
         captured.incidence_flux,
         captured.mismatch_failure,
         captured.input_failure,

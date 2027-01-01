@@ -56,7 +56,11 @@ mutable struct ZernikePupilSignalWorkspace{
 }
     staged_signal::Signal
     staged_divisor::Divisor
+    lanes::Vector{Float64}
 end
+
+ZernikePupilSignalWorkspace(signal, divisor) =
+    ZernikePupilSignalWorkspace(signal, divisor, zeros(Float64, 256))
 
 function _zernike_pupil_signal_normalization(policy::AbstractString)
     policy == "mean-valid-flux" && return ZernikePupilSignalMeanValidFlux
@@ -101,7 +105,10 @@ function ZernikePupilSignalPlan(
 end
 
 function ZernikePupilSignalWorkspace(plan::ZernikePupilSignalPlan{T}) where {T}
-    return ZernikePupilSignalWorkspace(zeros(T, length(plan.selected_offsets)), zeros(T, 1))
+    lanes = T === Float32 && plan.normalization === ZernikePupilSignalMeanValidFlux ? 256 : 0
+    return ZernikePupilSignalWorkspace(
+        zeros(T, length(plan.selected_offsets)), zeros(T, 1), zeros(Float64, lanes),
+    )
 end
 
 commit!(workspace::ZernikePupilSignalWorkspace) = workspace
@@ -193,6 +200,18 @@ function _check_zernike_pupil_signal_execution(
         length(workspace.staged_divisor) == 1 || throw(
         DimensionMismatch("Zernike pupil-signal Workspace extent is invalid"),
     )
+    if T === Float32 && plan.normalization === ZernikePupilSignalMeanValidFlux
+        lanes = workspace.lanes
+        length(lanes) == 256 || throw(DimensionMismatch("invalid Zernike reduction workspace"))
+        (Base.mightalias(lanes, image) || Base.mightalias(lanes, signal) ||
+         Base.mightalias(lanes, divisor) || Base.mightalias(lanes, frame_calibration_signature) ||
+         Base.mightalias(lanes, workspace.staged_signal) ||
+         Base.mightalias(lanes, workspace.staged_divisor) ||
+         Base.mightalias(lanes, plan.support) || Base.mightalias(lanes, plan.selected_offsets) ||
+         Base.mightalias(lanes, plan.reference_pupil_image)) && throw(
+            ArgumentError("aliased Zernike reduction workspace"),
+        )
+    end
     (Base.mightalias(signal, divisor) || Base.mightalias(signal, image) ||
      Base.mightalias(divisor, image)) && throw(
         ArgumentError("Zernike pupil-signal caller arrays must not overlap"),
@@ -216,6 +235,23 @@ function _check_zernike_pupil_signal_execution(
     return nothing
 end
 
+# Keep the same logical lanes on CPU and device, including incomplete tiles.
+function _zernike_parallel_mean!(lanes, image, offsets)
+    fill!(lanes, 0.0)
+    @inbounds for first in 1:256:length(offsets)
+        @simd for lane in 1:min(256, length(offsets) - first + 1)
+            pixel = Float32(image[offsets[first + lane - 1] + 1])
+            lanes[lane] += Float64(pixel)
+        end
+    end
+    for stride in (128, 64, 32, 16, 8, 4, 2, 1)
+        @inbounds @simd for lane in 1:stride
+            lanes[lane] += lanes[lane + stride]
+        end
+    end
+    return Float32(lanes[1] / length(offsets))
+end
+
 function _stage_zernike_pupil_signal!(
     workspace::ZernikePupilSignalWorkspace{T},
     plan::ZernikePupilSignalPlan{T},
@@ -227,7 +263,9 @@ function _stage_zernike_pupil_signal!(
     @inbounds for value in image
         isfinite(value) || return ZernikePupilSignalNonFiniteInput
     end
-    divisor = if plan.normalization === ZernikePupilSignalMeanValidFlux
+    divisor = if T === Float32 && plan.normalization === ZernikePupilSignalMeanValidFlux
+        max(_zernike_parallel_mean!(workspace.lanes, image, plan.selected_offsets), eps(T))
+    elseif plan.normalization === ZernikePupilSignalMeanValidFlux
         total = zero(T)
         @inbounds for offset in plan.selected_offsets
             total += T(image[offset + 1])
@@ -284,8 +322,9 @@ consistent with the calibration when selecting that normalization.
     failure = ZernikePupilSignalFailure
 
     """
-    Normalize the supported pupil against the reference pupil image. Use an incidence flux
-    consistent with the calibration when selecting that normalization.
+    Set `normalization_policy` to `"mean-valid-flux"` for a deterministic 256-lane
+    Float64 mean rounded once to Float32, or `"incidence-flux"` for the calibrated
+    divisor. Use a reference calibrated for the chosen policy.
     """
     @configuration ZernikePupilSignalF32Configuration begin
         image_size::NTuple{2,Int} => graph_rebuild

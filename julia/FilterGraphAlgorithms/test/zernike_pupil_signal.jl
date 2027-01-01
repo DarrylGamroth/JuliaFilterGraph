@@ -267,4 +267,27 @@ end
     end
 end
 
+@testset "Zernike mean rounding and selection" begin
+    image = zeros(Float32, 1, 259)
+    image[127:129] .= (2.0f0^24, 1.0f0, -2.0f0^24)
+    image[end] = 2
+    exact = sum(BigFloat, image) / length(image)
+    plan = ZernikePupilSignalPlan(size(image), trues(size(image)),
+        zeros(Float32, size(image)), ZernikePupilSignalMeanValidFlux, UInt64(37))
+    workspace = ZernikePupilSignalWorkspace(plan)
+    signal, divisor = zeros(Float32, 259), zeros(Float32, 1)
+    signature = UInt64[37]
+    @test isnothing(process!(signal, divisor, workspace, plan, image, signature))
+    @test only(divisor) == Float32(exact)
+    @test signal == vec(image) ./ Float32(exact)
+    @test allocation_bytes(signal, divisor, workspace, plan, image, signature) == 0
+
+    for level in (eps(Float32), nextfloat(eps(Float32)), floatmax(Float32))
+        fill!(image, level)
+        @test isnothing(process!(signal, divisor, workspace, plan, image, signature))
+        @test only(divisor) == level
+        @test all(==(level > eps(Float32) ? 1.0f0 : 0.0f0), signal)
+    end
+end
+
 end
