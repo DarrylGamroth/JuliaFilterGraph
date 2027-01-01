@@ -1,14 +1,3 @@
-@inline function _pupil_flux_partial(image, rows, columns, origin_rows, origin_columns, lane, stride)
-    return _lane_sum(lane, stride, length(rows), zero(eltype(image))) do selected
-        row = @inbounds rows[selected]
-        column = @inbounds columns[selected]
-        @inbounds image[origin_rows[1] + row, origin_columns[1] + column] +
-            image[origin_rows[2] + row, origin_columns[2] + column] +
-            image[origin_rows[3] + row, origin_columns[3] + column] +
-            image[origin_rows[4] + row, origin_columns[4] + column]
-    end
-end
-
 @kernel function _normalize_pupil_flux!(
     staged_divisor, frame_status, image, selected_rows, selected_columns,
     origin_rows, origin_columns, mean_valid_flux, incidence_flux,
@@ -19,9 +8,20 @@ end
     @uniform frame_valid = @inbounds iszero(frame_status[1])
     sum_flux = zero(eltype(image))
     if frame_valid && mean_valid_flux
-        sum_flux = _pupil_flux_partial(
-            image, selected_rows, selected_columns, origin_rows, origin_columns, Int(local_index), 256,
-        )
+        # Keep these loads in the kernel. Mapping these arrays through a
+        # per-lane closure costs about 0.8 µs per call on the RTX 3080.
+        selected = Int(local_index)
+        while selected <= length(selected_rows)
+            row = @inbounds selected_rows[selected]
+            column = @inbounds selected_columns[selected]
+            @inbounds coordinate_flux =
+                image[origin_rows[1] + row, origin_columns[1] + column] +
+                image[origin_rows[2] + row, origin_columns[2] + column] +
+                image[origin_rows[3] + row, origin_columns[3] + column] +
+                image[origin_rows[4] + row, origin_columns[4] + column]
+            sum_flux += coordinate_flux
+            selected += 256
+        end
     end
     @inbounds local_sums[local_index] = sum_flux
     @synchronize

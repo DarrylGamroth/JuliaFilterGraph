@@ -224,9 +224,11 @@ with 2⁵⁴, 1 and −2⁵⁴ at positions 1, 2 and 129 (zeros elsewhere) gave 
 with the fixed tree and 0 with Base on this installation. This is an order
 sensitivity test, not a general accuracy guarantee for either tree.
 
-The four-pupil normalization path required separate profiling. Its original
-CUDA kernels took 3.36–3.39 µs. The first shared implementation with a
-barrier loop took 4.93 µs. Making the steps explicit reduced this to 4.19 µs
-in the initial retest. This increased the whole pyramid and Bi-O-edge calls
-from 20.76 and 20.40 µs to 21.57 and 21.33 µs. Further checks use the
-same input and ordering for each variant.
+The first shared CUDA pupil kernel took 4.93 µs. Making barriers static
+reduced it to 4.19 µs. An in-process test on identical data measured
+4.11 µs with the per-lane closure and 3.30 µs with the same loads written
+directly inside the shared kernel. The final CUPTI measurements matched
+the original 3.39 µs for pyramid and 3.36 µs for Bi-O-edge. The corresponding
+elapsed medians were 20.76 → 20.79 µs and 20.40 → 20.37 µs. Individual
+tail measurements varied. Bi-O-edge p99 increased from 23.43 to 28.53 µs
+in the final run. The kernel medians alone cannot explain this difference.
