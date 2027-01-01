@@ -303,6 +303,23 @@ end
 end
 
 
+@testset "power projection rounds the Float64 product before storage" begin
+    # The exact first product lies 2⁻⁷¹ above a Float32 midpoint. The Float64
+    # product lands on that midpoint and ties to the even Float32 below it.
+    input = collect(reinterpret(Float32, UInt32[0x3f800001, 0x39b504f3, 0x34025aca, 0x2b800000]))
+    bound = reinterpret(Float32, 0x3e800002)
+    prepared = power_limit_prepared(length(input), bound)
+    output = similar(input)
+    @test process!(output, prepared, input) === nothing
+    @test first(output) == 0.5f0
+    # An unnecessary gain correction would lower the fourth value.
+    @test reinterpret(UInt32, last(output)) == 0x2affffff
+    @test exact_command_power(output) <= Rational{BigInt}(bound)
+    saved = copy(output)
+    @test process!(output, prepared, input) === nothing
+    @test isequal(output, saved)
+end
+
 @testset "command power with a subnormal projection gain" begin
     power = nextfloat(0f0)
     power_limiter = prepare_algorithm(PdmCommandPowerLimitF32,
