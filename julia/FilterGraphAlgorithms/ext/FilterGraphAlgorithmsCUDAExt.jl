@@ -97,6 +97,11 @@ include("gpu/algorithms/control/complete_transition.jl")
 include("gpu/algorithms/control/modal_lqg.jl")
 include("gpu/algorithms/vector/exposure_mean.jl")
 include("gpu/algorithms/control/pseudo_open_loop_reconstruction.jl")
+# Spread short projections across more SMs when the default launch
+# would schedule only one or two blocks. Each lane still owns a full row.
+_pseudo_open_loop_lanes(::CUDA.CuDevice, rows) =
+    rows <= 2 * PROJECTION_WORKGROUP_SIZE ? 64 : PROJECTION_WORKGROUP_SIZE
+
 include("gpu/algorithms/control/corrector_allocation.jl")
 include("gpu/algorithms/deformable_mirror/pdm_command_power_limit.jl")
 include("FilterGraphAlgorithmsCUDAExt/algorithms/deformable_mirror/pdm_command_power_limit.jl")

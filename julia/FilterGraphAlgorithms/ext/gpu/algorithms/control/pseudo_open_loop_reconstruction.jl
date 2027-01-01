@@ -3,6 +3,8 @@ import FilterGraphAlgorithms: PseudoOpenLoopReconstructionF32, PseudoOpenLoopNon
 
 capture_support(::Type{PseudoOpenLoopReconstructionF32}, ::DeviceType) = SupportsCapture()
 
+_pseudo_open_loop_lanes(device, rows) = PROJECTION_WORKGROUP_SIZE
+
 # Keep the three dot products independent. Combining the residual only
 # after each dot preserves the original rounding and failure precedence.
 @kernel function _pseudo_open_loop_measurements!(output, status, interaction, shape, residual)
@@ -50,11 +52,13 @@ function prepare_capture(::CompleteTransition, device::DeviceType,
         _control_validate(status, corrector, corrector_failure),
         _control_kernel(_pseudo_open_loop_measurements!,
             (staged_measurements, status, _capture_array(device, plan.interaction_matrix),
-             corrector, residual), length(staged_measurements)),
+             corrector, residual), length(staged_measurements);
+            lanes=_pseudo_open_loop_lanes(device, length(staged_measurements))),
         _control_validate(status, staged_measurements, output_failure),
         _control_kernel(_pseudo_open_loop_error!,
             (staged_error, status, _capture_array(device, plan.reconstructor), staged_measurements,
-             _capture_array(device, plan.corrector_to_error), corrector), length(staged_error)),
+             _capture_array(device, plan.corrector_to_error), corrector), length(staged_error);
+            lanes=_pseudo_open_loop_lanes(device, length(staged_error))),
         _control_validate(status, staged_error, output_failure),
         _control_kernel(_publish_pseudo_open_loop!,
             (measurements, status, residual_error, staged_measurements, staged_error),
