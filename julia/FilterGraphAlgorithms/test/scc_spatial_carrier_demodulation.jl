@@ -21,6 +21,7 @@ const ROI = Bool[
 ]
 
 function prepared_spatial_carrier_demodulation(;
+    roi=ROI,
     fir=Float32[0, 1, 0],
     minimum_support=0.8f0,
     minimum_valid_fraction=2.0f0 / 3.0f0,
@@ -31,7 +32,7 @@ function prepared_spatial_carrier_demodulation(;
         SccSpatialCarrierDemodulationF32,
         SccSpatialCarrierDemodulationF32Configuration(
             image_size=(3, 4),
-            roi=ROI,
+            roi=roi,
             fir_tap_count=length(fir),
             initial_reference_difference=ones(Float32, 12),
             initial_static_validity=nothing,
@@ -49,6 +50,29 @@ end
 
 function spatial_allocation_bytes(outputs, prepared, difference, validity, status)
     return @allocated process!(outputs..., prepared, difference, validity, status)
+end
+
+@testset "Full single-tap support is checked on every frame" begin
+    prepared = prepared_spatial_carrier_demodulation(;
+        roi=fill(true, 12), fir=Float32[1], minimum_valid_fraction=1.0f0,
+    )
+    outputs = (zeros(Float32, 24), zeros(Float32, 24), falses(24), zeros(Float32, 1))
+    status = UInt8[UInt8(ChoppedImageComplete)]
+    for (value, valid) in ((2f0, true), (3f0, false), (Inf32, true), (4f0, true))
+        mask = fill(true, 12)
+        mask[end] = valid
+        previous = deepcopy(outputs)
+        result = process!(outputs..., prepared, fill(value, 12), mask, status)
+        if valid && isfinite(value)
+            @test result === nothing
+            @test outputs[1][1] == value - 1
+            @test outputs[1][17] ≈ -(value - 1)
+            @test all(isone, outputs[2]) && all(outputs[3]) && isone(only(outputs[4]))
+        else
+            @test result === SccSpatialCarrierDemodulationInsufficientSupport
+            @test isequal(outputs, previous)
+        end
+    end
 end
 
 @testset "spatial carrier declaration owns one scientific operation" begin
