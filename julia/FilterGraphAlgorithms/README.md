@@ -14,6 +14,9 @@ without becoming several scientific graph nodes.
 Choose an algorithm by family or label in the [configuration and port reference](docs/algorithm-reference.md).
 It lists defaults, update rules, metadata sources and conditional outputs.
 
+See the [CPU and CUDA benchmark results](docs/rtc-benchmarks.md) for instrument-sized inputs,
+validation limits and the cost of individual operations.
+
 ## Choose a processing interface
 
 Use `prepare_algorithm(Declaration, configuration)` for typed Algorithm
