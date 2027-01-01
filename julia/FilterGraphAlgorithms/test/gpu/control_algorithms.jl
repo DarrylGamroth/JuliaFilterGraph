@@ -196,6 +196,32 @@ function run_control_algorithm_tests(device, to_device, device_zeros, synchroniz
                 @test check(power, Float32[largest, -largest, largest]) === nothing
                 @test sum(x -> abs2(Rational{BigInt}(x)), Array(only(power.outputs))) <= 1
                 @test check(power, Float32[NaN32, 0, 0]) === PdmCommandPowerLimitNonFiniteInput
+
+                for n in (256, 257, 2304)
+                    plan = prepare_algorithm(PdmCommandPowerLimitF32,
+                        PdmCommandPowerLimitF32Configuration(actuator_count=n, max_command_power=1f0))
+                    limited = capture(plan)
+                    ramp = Float32[(7i % 29 - 13) / 8 for i in 0:(n - 1)]
+                    boundary = zeros(Float32, n)
+                    boundary[1] = 1
+                    boundary[end] = smallest
+                    # 3 Σ 4^-j = 1 - 2^-48. Two or five quarter units
+                    # straddle the limit and force exact comparison.
+                    near = zeros(Float32, n)
+                    near[1:72] .= repeat(Float32[2.0f0^(-j) for j in 1:24], inner=3)
+                    near[end-1:end] .= 2.0f0^(-25)
+                    over = copy(near)
+                    over[end-4:end] .= 2.0f0^(-25)
+                    for values in (ramp, fill(NaN32, n), boundary, near, over, fill(largest, n),
+                            fill(-0.0f0, n), [prevfloat(1f0); zeros(Float32, n - 1)],
+                            [1f0; zeros(Float32, n - 1)], [nextfloat(1f0); zeros(Float32, n - 1)])
+                        failure = all(isfinite, values) ? nothing : PdmCommandPowerLimitNonFiniteInput
+                        @test check(limited, values) === failure
+                        actual = Array(only(limited.outputs))
+                        @test isequal(actual, only(limited.expected))
+                        @test sum(x -> abs2(Rational{BigInt}(x)), actual) <= 1
+                    end
+                end
             end
 
             optimization = capture(prepare_algorithm(PdmStrokeOptimizationF32,

@@ -12,6 +12,8 @@ import FilterGraphAlgorithms: PdmCommandPowerLimitF32, PdmCommandPowerLimitNonFi
     end
 end
 
+_power_gain_kernel(device, args, count) = _control_kernel(_pdm_power_gain!, args, 1; lanes=1)
+
 @kernel function _apply_pdm_limit!(output, status, requested, gain, project)
     i = @index(Global, Linear)
     if @inbounds iszero(status[1])
@@ -35,8 +37,9 @@ function prepare_capture(::CompleteTransition, device::DeviceType,
     gain = _capture_zeros(device, Float64, 1)
     failures = _control_failures(node_index, (PdmCommandPowerLimitNonFiniteInput,))
     kernels = (
-        _control_kernel(_pdm_power_gain!,
-            (gain, status, requested, prepared.plan.max_command_power, first(only(failures))), 1; lanes=1),
+        _power_gain_kernel(device,
+            (gain, status, requested, prepared.plan.max_command_power, first(only(failures))),
+            length(requested)),
         _control_kernel(_apply_pdm_limit!,
             (output, status, requested, gain, _pdm_power_product), length(output)),
     )
