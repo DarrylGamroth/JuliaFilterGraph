@@ -9,7 +9,7 @@ const SCHEMA = "example/calibration-test/1"
 same_calibration_result(left, right) = eltype(left) === Float32 ? isapprox(left, right) : left == right
 
 function run_calibration_capture_tests(device, upload, synchronize, record)
-    function check(declaration, configuration, samples; compare=isequal)
+    function check(declaration, configuration, samples; compare=isequal, reuse_corrector=false)
         prepared = prepare_algorithm(declaration, configuration)
         if declaration === DocrimeClosedLoopInteractionMatrixF32
             prepared.plan = prepare_properties(prepared.plan, (PropertyAssignment(0, 0.4f0),))
@@ -23,6 +23,9 @@ function run_calibration_capture_tests(device, upload, synchronize, record)
             if port.direction isa OutputPort && port.role isa FrameData)
         outputs = map(upload, expected)
         inputs = map(upload, first(samples))
+        if reuse_corrector
+            outputs = (inputs[2], outputs[2], outputs[3])
+        end
         status = upload(zeros(Int32, 1))
         adapter = prepare_capture(
             CompleteTransition(), device, prepared, outputs, inputs, status, Int32(3),
@@ -100,6 +103,26 @@ function run_calibration_capture_tests(device, upload, synchronize, record)
             check(MatchedCalibrationDifferencingF32, MatchedCalibrationDifferencingF32Configuration(
                 ; extents..., schemas..., filtered_measurements_schema=SCHEMA,
                 filtered_corrector_sample_schema=SCHEMA), samples)
+            cfg = MatchedCalibrationDifferencingF32Configuration(;
+                measurement_count=1, corrector_coordinate_count=1, schemas...,
+                filtered_measurements_schema=SCHEMA, filtered_corrector_sample_schema=SCHEMA)
+            check(MatchedCalibrationDifferencingF32, cfg,
+                [(Float32[5], Float32[7]), (Float32[6], Float32[8])]; reuse_corrector=true)
+
+            # Reject a late overflow without replacing either history. A
+            # simultaneous nonfinite input must win over that overflow.
+            for n in (257, 512, 513)
+                high = [zeros(Float32, n - 1); floatmax(Float32)]
+                cfg = MatchedCalibrationDifferencingF32Configuration(;
+                    measurement_count=n, corrector_coordinate_count=2, schemas...,
+                    filtered_measurements_schema=SCHEMA, filtered_corrector_sample_schema=SCHEMA)
+                check(MatchedCalibrationDifferencingF32, cfg, [
+                    (high, Float32[1, 2]),
+                    (-high, Float32[3, 4]),
+                    (-high, Float32[5, Inf]),
+                    (high, Float32[2, 3]),
+                ])
+            end
             check(DocrimeCovarianceF32, DocrimeCovarianceF32Configuration(
                 ; extents..., schemas..., sample_limit=UInt64(3),
                 cross_covariance_schema=SCHEMA, corrector_covariance_schema=SCHEMA), samples)

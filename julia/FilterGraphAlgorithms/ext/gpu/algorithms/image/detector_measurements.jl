@@ -86,6 +86,47 @@ function _capture_detector_measurement(::Type{WeightedCenterOfGravityF32}, devic
     return CapturedCenterOfGravity((kernel,), settings)
 end
 
+# Stage a small complete frame cooperatively. The ordered Float64 sum
+# sees the same subapertures as the CPU, including invalid rows.
+const SUMMARY_LANES = 256
+
+@kernel function _summarize_tile!(summary, slopes, flux, validity, n, status)
+    lane = @index(Local, Linear)
+    # The six readers use different shared banks and each accumulates
+    # one diagnostic in detector order. Pad inactive rows with zeros.
+    terms = @localmem Float64 (SUMMARY_LANES + 1, 6)
+    @uniform active = @inbounds iszero(status[1])
+    @inbounds if active && lane <= n && validity[lane]
+        x = Float64(slopes[lane, 1])
+        y = Float64(slopes[lane, 2])
+        terms[lane, 1] = 1.0
+        terms[lane, 2] = Float64(flux[lane])
+        terms[lane, 3] = x
+        terms[lane, 4] = y
+        terms[lane, 5] = x * x
+        terms[lane, 6] = y * y
+    else
+        for field in 1:6
+            terms[lane, field] = 0.0
+        end
+    end
+    @synchronize
+    if lane <= 6
+        total = 0.0
+        @inbounds for i in 1:SUMMARY_LANES
+            total += terms[i, lane]
+        end
+        @inbounds terms[SUMMARY_LANES + 1, lane] = total
+    end
+    @synchronize
+    if active && lane == 1
+        @inbounds FilterGraphAlgorithms._publish_shack_hartmann_summary!(summary, n,
+            terms[SUMMARY_LANES + 1, 1], terms[SUMMARY_LANES + 1, 2],
+            terms[SUMMARY_LANES + 1, 3], terms[SUMMARY_LANES + 1, 4],
+            terms[SUMMARY_LANES + 1, 5], terms[SUMMARY_LANES + 1, 6])
+    end
+end
+
 @kernel function _summarize_subapertures!(summary, slopes, flux, validity, n, status)
     i = @index(Global, Linear)
     if i == 1 && iszero(@inbounds status[1])
@@ -96,6 +137,12 @@ end
 function _capture_detector_measurement(::Type{ShackHartmannSummaryF32}, device, backend,
         plan, outputs, inputs, status)
     plan.subaperture_count == length(inputs[2]) || throw(DimensionMismatch("invalid subaperture count"))
+    if plan.subaperture_count <= SUMMARY_LANES
+        _require_capture_workgroup(device, SUMMARY_LANES;
+            shared_memory=(SUMMARY_LANES + 1) * 6 * sizeof(Float64))
+        return CapturedKernel(_summarize_tile!(backend, SUMMARY_LANES),
+            (only(outputs), inputs..., plan.subaperture_count, status), SUMMARY_LANES)
+    end
     return CapturedKernel(_summarize_subapertures!(backend, 1),
         (only(outputs), inputs..., plan.subaperture_count, status), 1)
 end

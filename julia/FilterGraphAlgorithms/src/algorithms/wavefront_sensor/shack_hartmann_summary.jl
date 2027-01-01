@@ -8,26 +8,32 @@ end
 
 function _shack_hartmann_summary!(summary, slopes, flux, validity, subaperture_count)
     valid_count = 0
-    finite = true
     flux_sum = 0.0
     x_sum = 0.0
     y_sum = 0.0
     x_square_sum = 0.0
     y_square_sum = 0.0
     for subaperture in 1:subaperture_count
-        if validity[subaperture]
-            valid_count += 1
-            f = Float64(flux[subaperture])
-            x = Float64(slopes[subaperture, 1])
-            y = Float64(slopes[subaperture, 2])
-            finite &= isfinite(f) && isfinite(x) && isfinite(y)
-            flux_sum += f
-            x_sum += x
-            y_sum += y
-            x_square_sum += x * x
-            y_square_sum += y * y
-        end
+        valid = validity[subaperture]
+        valid_count += valid
+        f = Float64(ifelse(valid, flux[subaperture], 0.0f0))
+        x = Float64(ifelse(valid, slopes[subaperture, 1], 0.0f0))
+        y = Float64(ifelse(valid, slopes[subaperture, 2], 0.0f0))
+        flux_sum += f
+        x_sum += x
+        y_sum += y
+        x_square_sum += x * x
+        y_square_sum += y * y
     end
+    return _publish_shack_hartmann_summary!(summary, subaperture_count, valid_count,
+        flux_sum, x_sum, y_sum, x_square_sum, y_square_sum)
+end
+
+function _publish_shack_hartmann_summary!(summary, subaperture_count, valid_count,
+        flux_sum, x_sum, y_sum, x_square_sum, y_square_sum)
+    # At most 2^24 Float32 terms cannot overflow Float64. Nonfinite
+    # inputs in valid rows propagate through the ordered sums.
+    finite = isfinite(flux_sum) && isfinite(x_sum) && isfinite(y_sum)
     summary[1] = Float32(subaperture_count)
     summary[2] = Float32(valid_count)
     if valid_count == 0 || !finite
