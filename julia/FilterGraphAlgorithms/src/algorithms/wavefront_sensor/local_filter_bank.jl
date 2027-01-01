@@ -93,12 +93,19 @@ function process!(out::AbstractVector{T}, work::LocalFilterBankWorkspace{T},
     (Base.mightalias(out, x) || Base.mightalias(out, y) || Base.mightalias(x, y) ||
         Base.mightalias(out, plan.coefficients) || Base.mightalias(y, plan.coefficients)) &&
         throw(ArgumentError("overlapping filter bank storage"))
-    all(isfinite, x) || return LocalFilterNonFiniteInput
+    mapreduce(isfinite, &, x; init=true) || return LocalFilterNonFiniteInput
     fill!(y, zero(T))
     index = term = block = 0
     for k in eachindex(plan.widths, plan.ranks)
         rank, width = plan.ranks[k], plan.widths[k]
-        if T === Float32 && rank == 8
+        if rank == 1
+            value = zero(T)
+            for i in 1:width
+                source = plan.indices[index + i] + 1
+                value = fma(plan.coefficients[term + i], x[source], value)
+            end
+            y[block + 1] = value
+        elseif T === Float32 && rank == 8
             _local_lanes!(y, plan, x, block, term, index, width, Val(8))
         elseif T === Float32 && rank == 4
             _local_lanes!(y, plan, x, block, term, index, width, Val(4))
@@ -115,7 +122,7 @@ function process!(out::AbstractVector{T}, work::LocalFilterBankWorkspace{T},
         term += rank*width
         block += rank
     end
-    all(isfinite, y) || return LocalFilterNonFiniteOutput
+    mapreduce(isfinite, &, y; init=true) || return LocalFilterNonFiniteOutput
     copyto!(out, y)
     return nothing
 end

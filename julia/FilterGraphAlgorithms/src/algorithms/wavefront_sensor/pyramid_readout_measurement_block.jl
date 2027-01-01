@@ -117,12 +117,9 @@ function _process_pyramid_readout_measurement_block!(
 
     ordinal = Int(sample.offset)
     ready = plan.source.completion_groups[ordinal + 1]
-    selected = length(plan.source.normalization.selected_pixel_offsets)
-    @inbounds for (index, canonical_pixel) in enumerate(ready)
-        pupil = div(canonical_pixel - 1, selected) + 1
-        pixel = rem(canonical_pixel - 1, selected) + 1
-        measurements[index] =
-            workspace.source.candidate_reconstruction_pixels[pupil, pixel]
+    for (index, canonical_pixel) in enumerate(ready)
+        output_index = plan.source.selected_output_indices[canonical_pixel]
+        measurements[index] = workspace.source.candidate_reconstruction_pixels[output_index]
         columns[index] = UInt32(canonical_pixel - 1)
     end
     count[1] = UInt32(length(ready))

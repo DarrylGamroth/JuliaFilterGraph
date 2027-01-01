@@ -265,7 +265,30 @@ end
     return _gather_coordinates!(output, image, plan.selected_rows, plan.selected_columns)
 end
 
-function _gather_coordinates!(output, image, rows, columns)
+# Check mutable coordinates before the gather. Keep the indexed
+# fallback for views, irregular axes and the first invalid coordinate.
+function _gather_coordinates!(output::Vector{Float32}, image::Matrix{Float32},
+        rows::Vector{Int}, columns::Vector{Int})
+    indices = eachindex(rows, columns, output)
+    valid = true
+    @inbounds @simd for i in indices
+        valid &= (unsigned(rows[i] - 1) < unsigned(size(image, 1))) &
+            (unsigned(columns[i] - 1) < unsigned(size(image, 2)))
+    end
+    if valid
+        @inbounds @simd for i in indices
+            output[i] = image[rows[i], columns[i]]
+        end
+    else
+        _gather_checked!(output, image, rows, columns)
+    end
+    return nothing
+end
+
+_gather_coordinates!(output, image, rows, columns) =
+    _gather_checked!(output, image, rows, columns)
+
+function _gather_checked!(output, image, rows, columns)
     for i in eachindex(rows, columns, output)
         row, column = @inbounds rows[i], columns[i]
         value = image[row, column]

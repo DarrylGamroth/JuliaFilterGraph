@@ -335,12 +335,13 @@ function _process_ready_pyramid_rows!(
         while workspace.summed_rows < workspace.processed_rows[pupil]
             pupil_row = workspace.summed_rows + 1
             detector_row = first_detector_row + pupil_row
+            total = workspace.sum
             for pupil_column in 1:plan.pupil_columns
                 detector_column = first_detector_column + pupil_column
-                workspace.sum +=
-                    workspace.detector[detector_row, detector_column]
-                isfinite(workspace.sum) || return PyramidPixelRowNonFiniteMean
+                total += workspace.detector[detector_row, detector_column]
             end
+            workspace.sum = total
+            isfinite(total) || return PyramidPixelRowNonFiniteMean
             workspace.summed_rows += 1
         end
         workspace.summed_rows < plan.pupil_rows && break
@@ -373,9 +374,9 @@ function _stage_pyramid_pixel_row!(
     end
     iszero(first_row) && _clear_pyramid_row_partial!(workspace)
 
-    for column in 1:plan.image_columns, row in 1:plan.block_rows
-        workspace.detector[first_row + row, column] = row_block[row, column]
-    end
+    copyto!(workspace.detector,
+        CartesianIndices(((first_row + 1):completed_rows, 1:plan.image_columns)),
+        row_block, CartesianIndices(row_block))
     status = _process_ready_pyramid_rows!(plan, workspace, completed_rows)
     isnothing(status) || return status
     sample.terminal || return AlgorithmProcessDeferred()

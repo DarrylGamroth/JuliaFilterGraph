@@ -20,6 +20,7 @@ struct PyramidReadoutReconstructionPlan{
     readout::DetectorReadoutPlan
     selected_detector_rows::Vector{Int}
     selected_detector_columns::Vector{Int}
+    selected_output_indices::Vector{Int}
     pixel_completion_ordinals::Vector{Int}
     completion_groups::Vector{Vector{Int}}
 
@@ -55,6 +56,7 @@ struct PyramidReadoutReconstructionPlan{
 
         detector_rows = Vector{Int}(undef, pixel_count)
         detector_columns = Vector{Int}(undef, pixel_count)
+        output_indices = Vector{Int}(undef, pixel_count)
         completion_ordinals = Vector{Int}(undef, pixel_count)
         completion_groups = Vector{Vector{Int}}(undef, readout.block_count)
         for ordinal in eachindex(completion_groups)
@@ -73,6 +75,9 @@ struct PyramidReadoutReconstructionPlan{
                 canonical_pixel = (pupil - 1) * selected_per_pupil + selected_pixel
                 completion_ordinal =
                     readout.arrival_ordinals[detector_row, detector_column]
+                # The published matrix is column-major, with one row per pupil.
+                output_indices[canonical_pixel] =
+                    (selected_pixel - 1) * PYRAMID_PUPIL_COUNT + pupil
                 detector_rows[canonical_pixel] = detector_row
                 detector_columns[canonical_pixel] = detector_column
                 completion_ordinals[canonical_pixel] = completion_ordinal
@@ -89,6 +94,7 @@ struct PyramidReadoutReconstructionPlan{
             readout,
             detector_rows,
             detector_columns,
+            output_indices,
             completion_ordinals,
             completion_groups,
         )
@@ -272,7 +278,6 @@ function _accumulate_pyramid_readout_group!(
     plan::PyramidReadoutReconstructionPlan,
     canonical_pixels::AbstractVector{Int},
 )
-    selected = length(plan.normalization.selected_pixel_offsets)
     gain = workspace.committed_gain
     candidate = workspace.candidate_reconstructed
     for canonical_pixel in canonical_pixels
@@ -283,10 +288,8 @@ function _accumulate_pyramid_readout_group!(
         isfinite(input) || return PyramidReadoutNonFiniteInput
         normalized = gain * input
         isfinite(normalized) || return PyramidReadoutNonFiniteOutput
-        pupil = div(canonical_pixel - 1, selected) + 1
-        selected_pixel = rem(canonical_pixel - 1, selected) + 1
-        workspace.candidate_reconstruction_pixels[pupil, selected_pixel] =
-            normalized
+        output_index = plan.selected_output_indices[canonical_pixel]
+        workspace.candidate_reconstruction_pixels[output_index] = normalized
         if !isnothing(plan.reconstructor)
             _accumulate_incremental_dense_reconstruction_rows!(
                 candidate, plan.reconstructor.matrix, canonical_pixel, normalized,

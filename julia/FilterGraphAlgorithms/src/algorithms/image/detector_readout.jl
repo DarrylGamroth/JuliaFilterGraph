@@ -288,6 +288,23 @@ function _scatter_detector_readout_block!(
     )
     0 <= ordinal < plan.block_count ||
         throw(BoundsError(Base.OneTo(plan.block_count), ordinal + 1))
+    if detector isa Matrix && block isa Array && length(plan.regions) == 1
+        region = only(plan.regions)
+        if region.origin == (0, 0) && region.line_step == (1, 0) &&
+           region.sample_step == (0, 1) && !Base.mightalias(detector, block)
+            if plan.block_count == 1
+                copyto!(detector, block)
+            else
+                lines = plan.block_lines
+                rows = size(detector, 1)
+                for column in 0:(size(detector, 2) - 1)
+                    copyto!(detector, column * rows + ordinal * lines + 1,
+                        block, column * lines + 1, lines)
+                end
+            end
+            return detector
+        end
+    end
     mapping_index = ordinal * plan.block_elements + 1
     @inbounds for region in axes(block, 1), line in axes(block, 2), sample in axes(block, 3)
         detector[
@@ -643,8 +660,13 @@ is published on completion of the detector frame and retains readout units.
         )
         accepted || return AlgorithmProcessDeferred()
         ordinal = Int(readout_sample.offset)
+        # A complete block needs no staging copy. Retain staging for
+        # aliased buffers and frames spanning multiple calls.
+        direct = plan.readout.block_count == 1 && readout_sample.terminal &&
+            detector_frame isa Matrix && readout_block isa Array &&
+            !Base.mightalias(detector_frame, readout_block)
         _scatter_detector_readout_block!(
-            workspace.detector,
+            direct ? detector_frame : workspace.detector,
             plan.readout,
             readout_block,
             ordinal,
@@ -652,7 +674,7 @@ is published on completion of the detector frame and retains readout units.
         readout_sample.terminal || return AlgorithmProcessDeferred()
 
         discontinuity = workspace.frame.current_discontinuity
-        copyto!(detector_frame, workspace.detector)
+        direct || copyto!(detector_frame, workspace.detector)
         _complete_detector_readout!(workspace.frame)
         return AlgorithmProcessComplete(
             SampleMetadata(
