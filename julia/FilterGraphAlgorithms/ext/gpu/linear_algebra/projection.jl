@@ -36,14 +36,17 @@ end
     index <= length(scratch) && @inbounds(scratch[index] = zero(eltype(scratch)))
 end
 
+@inline function _projection_row(projection, input, row, value)
+    @inbounds for column in axes(projection, 2)
+        value = fma(projection[row, column], input[column], value)
+    end
+    return value
+end
+
 @kernel function _projection!(output, frame_status, projection, input)
     row = @index(Global, Linear)
     if row <= length(output) && @inbounds(iszero(frame_status[1]))
-        value = zero(eltype(output))
-        for column in axes(projection, 2)
-            @inbounds input_value = input[column]
-            @inbounds value = fma(projection[row, column], input_value, value)
-        end
+        value = _projection_row(projection, input, row, zero(eltype(output)))
         @inbounds output[row] = value
     end
 end
