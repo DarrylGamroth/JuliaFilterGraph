@@ -272,6 +272,16 @@ when called concurrently.
     last_pixel::Int,
     output_rows,
 )
+    if matrix isa Matrix
+        while first_pixel <= last_pixel - 3
+            first_column = (pupil - 1) * selected + first_pixel
+            columns = ntuple(i -> first_column + i - 1, Val(4))
+            measurements = (pixels[pupil, first_pixel], pixels[pupil, first_pixel + 1],
+                pixels[pupil, first_pixel + 2], pixels[pupil, first_pixel + 3])
+            _accumulate_four_columns!(candidate, matrix, columns, measurements, output_rows)
+            first_pixel += 4
+        end
+    end
     for pixel in first_pixel:last_pixel
         column = (pupil - 1) * selected + pixel
         value = pixels[pupil, pixel]

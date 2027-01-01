@@ -270,6 +270,23 @@ function _accumulate_incremental_dense_reconstruction_columns!(
     return nothing
 end
 
+# Retain each row in a register for four consecutive updates. The FMA
+# dependency chain preserves the calibrated column order.
+@inline function _accumulate_four_columns!(
+    candidate, matrix, columns, measurements, output_rows, row_offset=0,
+)
+    c1, c2, c3, c4 = columns
+    m1, m2, m3, m4 = measurements
+    @inbounds @simd for output in output_rows
+        row = output + row_offset
+        value = fma(matrix[row, c1], m1, candidate[output])
+        value = fma(matrix[row, c2], m2, value)
+        value = fma(matrix[row, c3], m3, value)
+        candidate[output] = fma(matrix[row, c4], m4, value)
+    end
+    return nothing
+end
+
 # Other matrix storage uses the single-column pass for every item.
 _accumulate_incremental_dense_column_groups!(
     candidate, matrix::AbstractMatrix, measurements, columns, items, output_rows, row_offset,
@@ -290,13 +307,9 @@ function _accumulate_incremental_dense_column_groups!(
         m2 = measurements[index + 1]
         m3 = measurements[index + 2]
         m4 = measurements[index + 3]
-        @simd for output in output_rows
-            row = output + row_offset
-            value = fma(matrix[row, c1], m1, candidate[output])
-            value = fma(matrix[row, c2], m2, value)
-            value = fma(matrix[row, c3], m3, value)
-            candidate[output] = fma(matrix[row, c4], m4, value)
-        end
+        _accumulate_four_columns!(
+            candidate, matrix, (c1, c2, c3, c4), (m1, m2, m3, m4), output_rows, row_offset,
+        )
         index += 4
     end
     return index

@@ -290,10 +290,25 @@ function _accumulate_pyramid_readout_group!(
         isfinite(normalized) || return PyramidReadoutNonFiniteOutput
         output_index = plan.selected_output_indices[canonical_pixel]
         workspace.candidate_reconstruction_pixels[output_index] = normalized
-        if !isnothing(plan.reconstructor)
+    end
+    if !isnothing(plan.reconstructor)
+        matrix = plan.reconstructor.matrix
+        pixels = workspace.candidate_reconstruction_pixels
+        indices = plan.selected_output_indices
+        next = firstindex(canonical_pixels)
+        if matrix isa Matrix
+            while next <= lastindex(canonical_pixels) - 3
+                a, b = canonical_pixels[next], canonical_pixels[next + 1]
+                c, d = canonical_pixels[next + 2], canonical_pixels[next + 3]
+                data = (pixels[indices[a]], pixels[indices[b]], pixels[indices[c]], pixels[indices[d]])
+                _accumulate_four_columns!(candidate, matrix, (a, b, c, d), data, eachindex(candidate))
+                next += 4
+            end
+        end
+        for index in next:lastindex(canonical_pixels)
+            pixel = canonical_pixels[index]
             _accumulate_incremental_dense_reconstruction_rows!(
-                candidate, plan.reconstructor.matrix, canonical_pixel, normalized,
-                eachindex(candidate),
+                candidate, matrix, pixel, pixels[indices[pixel]], eachindex(candidate),
             )
         end
     end
