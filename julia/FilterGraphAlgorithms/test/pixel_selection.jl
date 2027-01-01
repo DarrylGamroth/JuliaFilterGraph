@@ -196,6 +196,25 @@ end
     @test selection_admitted_allocation_bytes(output, prepared, image) == 0
 end
 
+@testset "edited pixel coordinates across gather blocks" begin
+    image = reshape(Float32.(1:4098), 6, 683)
+    mask = isodd.(1:length(image))
+    prepared = prepare_algorithm(PixelSelectionF32, PixelSelectionF32Configuration(
+        image_size=size(image), mask=mask, input_schema="test.detector/1",
+        output_schema="test.selected-pixels/1",
+    ))
+    output = zeros(Float32, count(mask))
+    rows, columns = prepared.plan.selected_rows, prepared.plan.selected_columns
+    rows[1025], columns[1025] = 6, 683
+    @test isnothing(process!(output, prepared, image))
+    @test output == [image[i, j] for (i, j) in zip(rows, columns)]
+    rows[2049] = 7
+    fill!(output, -1f0)
+    @test_throws BoundsError process!(output, prepared, image)
+    @test output[1025] == image[end]
+    @test output[end] == -1f0
+end
+
 @testset "packed selection retains rectangular coordinates and replacement" begin
     rows, columns = 19, 43
     bits = UInt32.(1:(rows * columns))
