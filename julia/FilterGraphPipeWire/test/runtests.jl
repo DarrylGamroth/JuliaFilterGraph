@@ -1994,6 +1994,7 @@ include("recovery_feedback.jl")
 include("composition_recovery.jl")
 include("physical_offset_reference.jl")
 include("captured_graph.jl")
+include("replay_timing.jl")
 if get(ENV, "FILTERGRAPH_TEST_RDMA", "0") == "1"
     include("rdma.jl")
     include("rdma_captured.jl")
