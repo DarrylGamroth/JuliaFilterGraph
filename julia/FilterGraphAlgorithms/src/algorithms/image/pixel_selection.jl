@@ -270,17 +270,19 @@ end
 function _gather_coordinates!(output::Vector{Float32}, image::Matrix{Float32},
         rows::Vector{Int}, columns::Vector{Int})
     indices = eachindex(rows, columns, output)
-    valid = true
-    @inbounds @simd for i in indices
-        valid &= (unsigned(rows[i] - 1) < unsigned(size(image, 1))) &
-            (unsigned(columns[i] - 1) < unsigned(size(image, 2)))
-    end
-    if valid
-        @inbounds @simd for i in indices
+    for first in 1:1024:length(indices)
+        block = first:min(first + 1023, length(indices))
+        valid = true
+        @inbounds @simd for i in block
+            valid &= (unsigned(rows[i] - 1) < unsigned(size(image, 1))) &
+                (unsigned(columns[i] - 1) < unsigned(size(image, 2)))
+        end
+        if !valid
+            return _gather_checked!(output, image, rows, columns)
+        end
+        @inbounds @simd for i in block
             output[i] = image[rows[i], columns[i]]
         end
-    else
-        _gather_checked!(output, image, rows, columns)
     end
     return nothing
 end

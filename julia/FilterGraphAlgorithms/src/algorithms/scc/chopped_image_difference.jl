@@ -416,7 +416,7 @@ function _stage_chopped_pair!(
                 _scc_finite_difference_operand(committed_image[index])
         end
         if eligible
-            @inbounds for index in indices
+            @inbounds @simd ivdep for index in indices
                 staged_difference[index] = _chopped_delta(
                     image[index], committed_image[index], current_is_fringed,
                 )
