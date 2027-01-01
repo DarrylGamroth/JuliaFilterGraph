@@ -55,11 +55,6 @@ end
     return nothing
 end
 
-@kernel function _statistics_begin!(errors)
-    i = @index(Global, Linear)
-    @inbounds errors[i] = Int32(0)
-end
-
 @inline function _next_statistics(mode, committed, history, i, x, count, alpha, window)
     iszero(count) && return (x, 0.0, 0.0)
     @inbounds return _statistics_update(mode, committed[1][i], committed[2][i], committed[3][i],
@@ -103,6 +98,9 @@ end
         elseif !iszero(errors[2])
             status[1] = failures[3]
         end
+        # This lane consumes both flags after the staging kernel completes.
+        # Leave them clear for the next replay, including after rejection.
+        errors[1] = errors[2] = Int32(0)
     end
 end
 
@@ -173,7 +171,6 @@ function prepare_capture(::CompleteTransition, device::DeviceType, p::PreparedAl
     failures = map(f -> _failure_code(index, f), (ArrayStatisticsNonFiniteInput,
         ArrayStatisticsSampleCountOverflow, ArrayStatisticsNonFiniteOutput))
     kernels = (
-        CapturedKernel(_statistics_begin!(backend, 2), (errors,), 2),
         CapturedKernel(_statistics_stage!(backend, 128), (candidate, committed, history, counter,
             errors, sample, mode, window, p.plan.alpha, status), length(sample)),
         CapturedKernel(_statistics_status!(backend, 1), (status, errors, counter, failures, mode, window), 1),

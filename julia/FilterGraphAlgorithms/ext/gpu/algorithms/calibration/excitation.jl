@@ -15,6 +15,39 @@ end
     end
 end
 
+# Keep one draw per lane until every candidate has passed validation.
+# All lanes read the same initial state before lane one advances it.
+@kernel function _excitation_block!(output, status, amplitudes, state, failure)
+    lane = @index(Local, Linear)
+    invalid = @localmem Int32 (VALIDATION_WORKGROUP_SIZE,)
+    @uniform active = @inbounds iszero(status[1])
+    @uniform seed = @inbounds state[1]
+    value = zero(eltype(output))
+    if active && lane <= length(output)
+        value = _docrime_continuous_value(
+            eltype(output), @inbounds(amplitudes[lane]), seed, UInt64(lane - 1),
+        )
+    end
+    @inbounds invalid[lane] = Int32(!isfinite(value))
+    @synchronize
+    for stride in (128, 64, 32, 16, 8, 4, 2, 1)
+        _reduce_validation!(invalid, Int(lane), stride)
+        @synchronize
+    end
+    if active
+        @inbounds if iszero(invalid[1])
+            if lane <= length(output)
+                output[lane] = value
+            end
+            if lane == 1
+                state[1] = splitmix64_advance(seed, UInt64(length(output)))
+            end
+        elseif lane == 1
+            status[1] = failure
+        end
+    end
+end
+
 capture_support(::Type{<:DocrimeExcitation}, ::DeviceType) = SupportsCapture()
 
 function _prepare_calibration_excitation(
@@ -53,6 +86,14 @@ function prepare_capture(
     amplitudes = _capture_array(device, plan.amplitudes)
     state = _capture_array(device, UInt64[workspace.committed_random_state])
     initial_state = workspace.initial_random_state
+    if plan isa DocrimeExcitationPlan && length(output) <= VALIDATION_WORKGROUP_SIZE
+        failures = _calibration_failures(node, DocrimeExcitationNonFiniteCalculation)
+        code = first(only(failures))
+        block! = _excitation_block!(backend, VALIDATION_WORKGROUP_SIZE)
+        submit = () -> block!(output, status, amplitudes, state, code;
+            ndrange=VALIDATION_WORKGROUP_SIZE)
+        return CalibrationTransition(submit, () -> fill!(state, initial_state), failures)
+    end
     compute! = _calibration_excitation!(backend, PROJECTION_WORKGROUP_SIZE)
     excitation, failures = _prepare_calibration_excitation(
         plan, backend, compute!, output, status, amplitudes, state, node,
