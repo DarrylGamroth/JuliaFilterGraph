@@ -149,6 +149,17 @@ _captured_input_staging(executable, name) = nothing
 end
 _prepare_captured_host_selection(context, executable, graph, nodes, status, feedback, inputs, outputs, pixels) = executable
 function _launch_captured_graph! end
+_prepare_replay_timer(context) = nothing
+function _collect_replay! end
+
+function _gpu_sample_period()
+    period = tryparse(UInt32, get(ENV, "PIPEWIREAO_TRACE_GPU_EVERY", "1"))
+    !isnothing(period) && !iszero(period) ||
+        throw(ArgumentError("PIPEWIREAO_TRACE_GPU_EVERY must be a positive UInt32"))
+    return period
+end
+@inline _launch_captured_graph!(context, executable, ::Nothing) =
+    _launch_captured_graph!(context, executable)
 function _synchronize_captured_graph! end
 
 # Failed asynchronous work can outlive a throwing API call. Only an explicitly
@@ -820,8 +831,9 @@ end
     executable,
     host_outputs,
     device_outputs,
+    timer=nothing,
 )
-    _launch_captured_graph!(context, executable)
+    _launch_captured_graph!(context, executable, timer)
     _enqueue_captured_frame_status_copy!(context, executable.frame_status)
     _transfer_captured_outputs!(context, host_outputs, device_outputs)
     _synchronize_captured_graph!(context)
@@ -912,6 +924,7 @@ function _process_captured_admitted!(
     inputs::NamedTuple,
     input_metadata::NamedTuple,
     ::GraphResultTypes{Availability,Failure},
+    timer=nothing,
 )::Union{Availability,Failure} where {Availability,Failure}
     _throw_unavailable_captured_graph(graph)
     graph.snapshot_available = false
@@ -929,7 +942,12 @@ function _process_captured_admitted!(
             admission = _admit_captured_camera_metadata!(graph.camera_metadata, input_metadata, graph.rejection)
             if admission === nothing
                 _copy_captured_camera_metadata!(graph.context, graph.camera_metadata)
-                _execute_captured_frame!(graph, inputs, _captured_host_outputs(graph, outputs))
+                destinations = _captured_host_outputs(graph, outputs)
+                if isnothing(timer)
+                    _execute_captured_frame!(graph, inputs, destinations)
+                else
+                    _execute_captured_frame!(graph, inputs, destinations, timer)
+                end
             else
                 admission
             end

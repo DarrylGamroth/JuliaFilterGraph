@@ -1026,6 +1026,7 @@ _remaining_node_processes(processes::Tuple) = Base.tail(processes)
     rejection,
     node_index::Int,
     node_processes::Union{Nothing,Tuple}=nothing,
+    stage_trace=nothing,
 )
     return nothing, deferred
 end
@@ -1046,6 +1047,7 @@ end
     rejection,
     node_index::Int,
     node_processes::Union{Nothing,Tuple}=nothing,
+    stage_trace=nothing,
 )
     node = first(nodes)
     outputs = first(node_outputs)
@@ -1059,13 +1061,22 @@ end
                 all_node_output_metadata,
             )
             _prepare_node_outputs!(outputs, routed_metadata)
+            start_ns = stage_trace === nothing ? UInt64(0) : trace_timestamp_ns(stage_trace)
             process_result = _node_process(node_processes)(
                 outputs...,
                 node.prepared,
                 routed_inputs...,
                 routed_metadata...,
             )
-            _validate_node_result(node, process_result), routed_metadata
+            end_ns = stage_trace === nothing ? UInt64(0) : trace_timestamp_ns(stage_trace)
+            result = _validate_node_result(node, process_result)
+            if stage_trace !== nothing
+                status = result === nothing ? :complete :
+                    result isa FilterGraphAlgorithms.AlgorithmProcessResult ?
+                    (result.complete ? :complete : :deferred) : :rejected
+                record_stage_span!(stage_trace, node_index, start_ns, end_ns, status, node_processes !== nothing)
+            end
+            result, routed_metadata
         catch
             discard!(node.prepared.workspace)
             first(node_inflight)[] = false
@@ -1108,6 +1119,8 @@ end
             _record_rejection!(rejection, node_index, node_result)
             return node_result, deferred
         end
+    elseif stage_trace !== nothing
+        record_stage_span!(stage_trace, node_index, UInt64(0), UInt64(0), :skipped, false)
     end
     return _process_nodes!(
         Base.tail(nodes),
@@ -1125,6 +1138,7 @@ end
         rejection,
         node_index + 1,
         _remaining_node_processes(node_processes),
+        stage_trace,
     )
 end
 
@@ -1466,6 +1480,18 @@ end
 @inline _publish_cpu_outputs!(outputs::NamedTuple, graph, node_outputs) =
     _copy_external_outputs!(graph.output_routes, values(outputs), node_outputs, graph.node_output_available)
 
+# Serial CPU trace providers supply a monotonic timestamp and record a span
+# for each algorithm dispatch. The untraced path specializes on nothing.
+function trace_timestamp_ns end
+function record_stage_span! end
+
+@inline function _process_traced_candidate!(stage_trace, outputs, graph::PreparedGraph, inputs, metadata)
+    return _process_candidate_admitted!(
+        outputs, graph, inputs, metadata, graph.result_types, graph.nodes,
+        graph.node_outputs, stage_trace,
+    )
+end
+
 @inline function _process_candidate_admitted!(
     outputs::NamedTuple,
     graph::PreparedGraph,
@@ -1489,12 +1515,13 @@ end
     result_types::GraphResultTypes,
     nodes=graph.nodes,
     node_outputs=graph.node_outputs,
+    stage_trace=nothing,
 )
     segment = (; nodes, outputs=node_outputs, routes=graph.input_routes,
         available=graph.node_output_available, metadata=graph.node_output_metadata,
         inflight=graph.node_inflight)
     return _process_graph_candidate!(outputs, graph, inputs, input_metadata, result_types,
-        segment, node_outputs, 1, input_metadata)
+        segment, node_outputs, 1, input_metadata, stage_trace)
 end
 
 function _process_graph_candidate!(
@@ -1507,6 +1534,7 @@ function _process_graph_candidate!(
     node_outputs,
     first_node::Int,
     rejection_metadata::NamedTuple,
+    stage_trace=nothing,
 )::Union{
     NamedTuple{(:availability, :terminal),Tuple{Availability,Bool}},
     Failure,
@@ -1531,6 +1559,7 @@ function _process_graph_candidate!(
             graph.rejection,
             first_node,
             _pixel_processes(graph.pixel_prefix, graph, segment, inputs),
+            stage_trace,
         )
     catch
         _clear_available!(graph.node_output_available)

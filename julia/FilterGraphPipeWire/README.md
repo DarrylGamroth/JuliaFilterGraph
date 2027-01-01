@@ -409,3 +409,87 @@ controls still involve the host. Preparation may allocate host buffers.
 A failed transfer can occur after a controller commits. Stop processing and
 discard the affected owner on a device fault. If the borrowed stream cannot
 drain, restart the process before reuse.
+
+## Live host and CUDA stage timing
+
+Set `PIPEWIREAO_PROFILE_STAGES=1` before constructing a CPU graph node
+to collect controller and algorithm HdrHistograms. Build the matching
+PipeWireAO library with `hdr_histogram` available to Meson. The CPU executor
+uses its injected clock and supplies elapsed nanoseconds to the filter at
+callback return. Successful fused stages contribute one duration for the
+whole group. A worker merges intervals and publishes cumulative statistics
+through the PipeWire profiler. Open **Distributions** in either client.
+This works without cycle profiling or frame tracing.
+
+Set `PIPEWIREAO_TRACE_STAGES=1` in the Julia host before creating its
+`PipeWireNode`. Use matching PipeWireAO.jl, native library and profiler module
+builds. Choose **Profile** in the GUI graph or **P** on the TUI Graph page.
+The core supplies node identity through the same subscription as cycle timing.
+
+The trace uses the matching FilterGraphs CPU executor. Calls for one candidate
+share a local invocation number. `trace_timestamp_ns` reads the trace's
+`Clocks.SystemNanoClock()` by default. The trace accepts an injected
+`Clocks.AbstractNanoClock` for deterministic tests. `record_stage_span!`
+records the algorithm name by index, the two timestamps and completion
+status. Dispatch timestamps exclude routing and final
+output publication. Fused prefixes are grouped. A deferred candidate, skip,
+rejection or aborted invocation has a separate status. Progressive worker schedules are outside this trace.
+
+The disabled path is specialized for `nothing`. Enabling the setting creates
+a fixed-size ring for up to 64 stages with names shorter than 128 UTF-8 bytes.
+The main loop pauses detailed records when there is no detailed subscriber.
+With a matching PipeWireAO runtime, the first two words after the ring carry
+the callback's signal and wake-up times. For a single identified input,
+the invocation records its acquisition generation, sequence and Header PTS
+so a viewer can join it to the WFS frame. The GPU reader uses a copy made
+at submission, even when the next callback has already started.
+Unset the variable before constructing nodes to disable stage timing.
+
+For a synchronous captured `PipeWireNode`, the same setting enables one
+host interval called `Captured graph`. Set `PIPEWIREAO_TRACE_GPU=1` before
+construction for a child `GPU replay` interval in pipewireao-gui. The CUDA
+extension prepares two private timing events, records them around the
+captured launch and reads elapsed time after the existing host readback
+synchronization. This includes all work inside the replay and excludes
+separate input staging and readback. No individual kernel times are inferred.
+Failed and rejected calls, missing event pairs, device loans and asynchronous
+worker paths do not provide replay durations. Replacement reuses the node's
+trace and prepares fresh events for the replacement context.
+
+To see individual algorithms, set `PIPEWIREAO_TRACE_GPU=algorithms`
+before `prepare_captured_graph` and node construction.
+Recreate the capture to change modes. Expand the GPU row in the waterfall.
+On supported CUDA versions, external event nodes mark algorithm boundaries
+inside the replay. The reader uses offsets from the replay start after the
+usual synchronization. A fused group shares a measurement. Independent
+branches can overlap. Status work and transfers can leave gaps, and
+host-only selection has no GPU interval. These intervals measure enqueued
+work including scheduling delays. They do not isolate individual kernels.
+By default the extra event nodes execute even without a viewer. Prefer `1` for routine
+replay measurements and enable individual timings for short investigations.
+
+For either CUDA timing mode, set `PIPEWIREAO_TRACE_GPU_EVERY=N` before
+capture to sample the first invocation and every Nth thereafter (positive
+integer, default 1). The host span for the captured dispatch is sampled
+with its device intervals. PipeWire cycle profiling remains independent.
+For algorithm timing with sampling, preparation records two executables
+over the same storage. Only the sampled one has external event nodes.
+Recreate the graph and node when changing these options.
+
+Set `PIPEWIREAO_TRACE_GPU_ASYNC=1` to read elapsed times and publish the
+trace from the second default Julia thread. Use `--threads=2,0` or more
+default threads and reserve a monitor CPU. The synchronous output barrier
+remains in the callback. There is one outstanding measurement at most.
+When the reader still owns the events, the callback increments
+`stage_trace.dropped` and runs the ordinary executable. Invocation numbers
+include unsampled and dropped frames. Periodic sampling can miss periodic
+features and a saturated reader can underrepresent slow frames. Profiling
+adds no PipeWire data port.
+
+The trace dictionary stores configured node names and algorithm labels
+during setup. A captured dispatch lists up to 63 logical nodes in execution
+order under one replay. If the name list exceeds the dictionary,
+the dispatch still reports timing. The observer displays a name without
+its label if both do not fit in a 128-byte slot. A hot replacement with
+different node names reports an anonymous group until the PipeWire Node
+is recreated, preserving the original trace dictionary for older samples.
