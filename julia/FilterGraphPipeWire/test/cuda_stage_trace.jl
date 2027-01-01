@@ -3,6 +3,14 @@ using Test, CUDA, KernelAbstractions, FilterGraphAlgorithms, FilterGraphs, Filte
 
 const PW = FilterGraphPipeWire
 
+function subscribed_owner(node)
+    owner = node.owner.first
+    # These disconnected fixtures have no profiler to enable the trace.
+    # Simulate a detailed subscription after the native attachment pauses it.
+    owner.stage_trace.words[2] = 0
+    return owner
+end
+
 function replay!(owner)
     return PW._captured_candidate!(
         owner.stage_trace, owner.replay_timer, owner.staged_outputs, owner.graph,
@@ -19,7 +27,7 @@ end
         PipeWireNode(captured(); name="profile-test", connect=false)
     end
     try
-        owner = node.owner.first
+        owner = subscribed_owner(node)
         timer = owner.replay_timer
         trace = owner.stage_trace
         let io = IOBuffer(reinterpret(UInt8, trace.words))
@@ -79,7 +87,7 @@ end
             )
             node = PipeWireNode(graph; name="profile-steps", connect=false)
             try
-                owner = node.owner.first
+                owner = subscribed_owner(node)
                 trace = owner.stage_trace
                 timer = owner.replay_timer
                 owner.staged_inputs.left[1] = 2
@@ -142,7 +150,7 @@ end
         )
         node = PipeWireNode(graph; name="profile-fork", connect=false)
         try
-            owner = node.owner.first
+            owner = subscribed_owner(node)
             for x in owner.staged_inputs
                 fill!(x, 1)
             end
@@ -180,7 +188,7 @@ end
         )
         node = PipeWireNode(graph; name="profile-selection", connect=false)
         try
-            owner = node.owner.first
+            owner = subscribed_owner(node)
             fill!(owner.staged_inputs.image, 2)
             @test replay!(owner).output
             @test owner.staged_outputs.output == fill(4.0f0, 3)
@@ -224,7 +232,7 @@ end
         @test count_record_nodes(graph.executable.graph) == 0
         @test count_record_nodes(first(graph.executable.timeline.sampled)) == 4
         node = PipeWireNode(graph; name="profile-sampled", connect=false)
-        owner = node.owner.first
+        owner = subscribed_owner(node)
         trace = owner.stage_trace
         try
             owner.staged_inputs.right[1] = 1
@@ -275,7 +283,7 @@ end
             prepare_graph(path; algorithms=(LeakyIntegratorF32,)), CUDA.device(),
         )
         node = PipeWireNode(graph; name="profile-integrator", connect=false)
-        owner = node.owner.first
+        owner = subscribed_owner(node)
         trace = owner.stage_trace
         try
             expected = 0.0f0
@@ -283,7 +291,7 @@ end
                 # Model an outstanding read on the third invocation without
                 # relying on OS scheduling or introducing a second writer.
                 trace.collector = i == 3 ?
-                    PW.ReplayCollector(true, false, nothing, nothing, nothing, 1, 1, 0, 0, 0) :
+                    PW.ReplayCollector(true, false, nothing, nothing, nothing, 1, 1, 0, 0, 0, nothing) :
                     nothing
                 fill!(owner.staged_inputs.input, i)
                 @test replay!(owner).output
@@ -313,7 +321,7 @@ end
             "PIPEWIREAO_TRACE_GPU_ASYNC" => string(Int(async))) do
         graph = prepare_captured_graph(prepare_graph(path; algorithms=algorithms()), CUDA.device())
         node = PipeWireNode(graph; name="profile-aggregate", connect=false)
-        owner = node.owner.first
+        owner = subscribed_owner(node)
         trace = owner.stage_trace
         try
             @test isnothing(graph.executable.timeline)
