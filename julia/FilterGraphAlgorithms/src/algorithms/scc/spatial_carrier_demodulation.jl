@@ -412,6 +412,32 @@ function process!(
         return SccSpatialCarrierDemodulationIncompletePair
     status == UInt8(ChoppedImageComplete) ||
         return SccSpatialCarrierDemodulationInvalidPairStatus
+    # A full ROI with unit support can publish constant weights and validity.
+    # Check the index order too since plans may hold mutable arrays.
+    n = length(difference)
+    if length(plan.selected_indices) == n && length(plan.fir) == 1 &&
+       isone(only(plan.fir)) && plan.minimum_support <= one(T)
+        complete = true
+        staged = workspace.candidate_measurements
+        @inbounds @simd for i in 1:n
+            residual = difference[i] - plan.reference_difference[i]
+            carrier = plan.carrier_conjugate[i]
+            x = zero(T) + residual * real(carrier)
+            y = zero(T) + residual * imag(carrier)
+            complete &= (plan.selected_indices[i] == i) & plan.static_validity[i] &
+                        difference_validity[i] & isfinite(residual) & isfinite(x) & isfinite(y)
+            staged[i] = x
+            staged[n + i] = y
+        end
+        if complete
+            n >= plan.minimum_valid_count || return SccSpatialCarrierDemodulationInsufficientSupport
+            copyto!(measurements, staged)
+            fill!(weights, one(T))
+            fill!(measurement_validity, true)
+            valid_fraction[1] = one(T)
+            return nothing
+        end
+    end
     _prepare_scc_spatial_carrier_input!(workspace, plan, difference, difference_validity)
     _scc_spatial_carrier_horizontal!(workspace, plan)
     _scc_spatial_carrier_selected!(workspace, plan, eachindex(plan.selected_indices))

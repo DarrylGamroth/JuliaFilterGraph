@@ -194,11 +194,13 @@ function _cpu_complete!(output, projection, input, execution::CompletionProjecti
      Base.mightalias(scratch, projection) || _cpu_completion_mightalias(scratch, execution) ||
      Base.mightalias(output, projection) || _cpu_completion_mightalias(output, execution)) &&
         throw(ArgumentError("completion scratch and output must not alias input or preparation metadata"))
-    for value in input
-        if abs(value) > execution.safe_input_limit
-            mul!(output, projection, input)
-            return nothing
-        end
+    bounded = true
+    @inbounds @simd for i in eachindex(input)
+        bounded &= abs(input[i]) <= execution.safe_input_limit
+    end
+    if !bounded
+        mul!(output, projection, input)
+        return nothing
     end
     mul!(scratch, execution.coefficients, input)
     # The caller validates full/input extents and one-based indexing; cold
