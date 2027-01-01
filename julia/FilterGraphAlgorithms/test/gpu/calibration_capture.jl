@@ -88,6 +88,12 @@ function run_calibration_capture_tests(device, upload, synchronize, record)
             )
                 check(declaration, cfg, fill((), 11))
             end
+            # Replay and reset just below, at and above the block vote limit.
+            for count in (255, 256, 257)
+                cfg = DocrimeExcitationF32Configuration(
+                    amplitudes=fill(0.25f0, count), seed=UInt64(9))
+                check(DocrimeExcitationF32, cfg, fill((), 5))
+            end
         end
         @testset "Matched differencing and DO-CRIME covariance history" begin
             extents = (measurement_count=3, corrector_coordinate_count=2)

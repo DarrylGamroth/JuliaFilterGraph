@@ -83,6 +83,8 @@ include("FilterGraphAlgorithmsCUDAExt/algorithms/scc/composition.jl")
 include("gpu/algorithms/calibration/preparation.jl")
 include("FilterGraphAlgorithmsCUDAExt/algorithms/docrime/interaction_matrix.jl")
 include("gpu/algorithms/image/detector_measurements.jl")
+include("FilterGraphAlgorithmsCUDAExt/algorithms/wavefront_sensor/pyramid_pupil_flux.jl")
+include("FilterGraphAlgorithmsCUDAExt/algorithms/docrime/excitation_block.jl")
 include("FilterGraphAlgorithmsCUDAExt/algorithms/image/aperture_photometry.jl")
 include("gpu/algorithms/image/pixel_calibration_f32.jl")
 

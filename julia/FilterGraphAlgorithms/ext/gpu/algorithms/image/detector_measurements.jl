@@ -45,22 +45,31 @@ function _device_region_origins(device, plan, image)
 end
 
 const PYRAMID_PUPIL_FLUX_LANES = 128
+_pupil_flux_kernel(device, backend) = (_pupil_flux!(backend, PYRAMID_PUPIL_FLUX_LANES),
+    PYRAMID_PUPIL_FLUX_LANES)
 
-@kernel function _pupil_flux!(out, raw, origins, region_size, status, ::Val{N}) where {N}
-    lane = @index(Local, Linear)
-    pupil = @index(Group, Linear)
-    sums = @localmem UInt64 (PYRAMID_PUPIL_FLUX_LANES,)
+@inline function _pupil_partial(raw, origins, region_size, status, pupil, lane, lanes,
+        ::Val{N}) where {N}
     total = zero(UInt64)
     if iszero(@inbounds status[1])
         @inbounds begin
             r, c = origins[pupil]
             rows, columns = region_size
-            for pixel in (lane - 1):PYRAMID_PUPIL_FLUX_LANES:(rows * columns - 1)
+            for pixel in (lane - 1):lanes:(rows * columns - 1)
                 column, row = divrem(pixel, iszero(N) ? rows : N)
                 total += UInt64(raw[r + row + 1, c + column + 1])
             end
         end
     end
+    return total
+end
+
+@kernel function _pupil_flux!(out, raw, origins, region_size, status, ::Val{N}) where {N}
+    lane = @index(Local, Linear)
+    pupil = @index(Group, Linear)
+    sums = @localmem UInt64 (PYRAMID_PUPIL_FLUX_LANES,)
+    total = _pupil_partial(raw, origins, region_size, status, pupil, lane,
+        PYRAMID_PUPIL_FLUX_LANES, Val(N))
     @inbounds sums[lane] = total
     @synchronize
     for stride in (64, 32, 16, 8, 4, 2, 1)
@@ -78,14 +87,15 @@ function _capture_detector_measurement(::Type{PyramidPupilFluxU16F64}, device, b
     regions = plan.regions
     length(regions.origins) == length(only(outputs)) || throw(DimensionMismatch("invalid pupil count"))
     origins = _device_region_origins(device, regions, only(inputs))
-    _require_capture_workgroup(device, PYRAMID_PUPIL_FLUX_LANES;
+    kernel, lanes = _pupil_flux_kernel(device, backend)
+    _require_capture_workgroup(device, lanes;
         shared_memory=PYRAMID_PUPIL_FLUX_LANES * sizeof(UInt64))
     # Choose a fixed divisor only for small, frequently reused pupil heights.
     height = first(regions.region_size)
     divisor = Val(height <= 64 ? height : 0)
-    return CapturedKernel(_pupil_flux!(backend, PYRAMID_PUPIL_FLUX_LANES),
+    return CapturedKernel(kernel,
         (only(outputs), only(inputs), origins,
-            regions.region_size, status, divisor), length(regions.origins) * PYRAMID_PUPIL_FLUX_LANES)
+            regions.region_size, status, divisor), length(regions.origins) * lanes)
 end
 
 @kernel function _weighted_centroid!(centroid, flux, valid, pixels, x, y, weights, settings, status)

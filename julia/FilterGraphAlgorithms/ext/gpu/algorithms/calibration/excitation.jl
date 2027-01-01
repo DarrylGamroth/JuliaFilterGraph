@@ -17,17 +17,35 @@ end
 
 # Keep one draw per lane until every candidate has passed validation.
 # All lanes read the same initial state before lane one advances it.
-@kernel function _excitation_block!(output, status, amplitudes, state, failure)
-    lane = @index(Local, Linear)
-    invalid = @localmem Int32 (VALIDATION_WORKGROUP_SIZE,)
-    @uniform active = @inbounds iszero(status[1])
-    @uniform seed = @inbounds state[1]
+@inline function _excitation_lane(output, amplitudes, seed, active, lane)
     value = zero(eltype(output))
     if active && lane <= length(output)
         value = _docrime_continuous_value(
             eltype(output), @inbounds(amplitudes[lane]), seed, UInt64(lane - 1),
         )
     end
+    return value
+end
+
+@inline function _commit_excitation!(output, status, state, seed, failure, lane, value, valid)
+    if valid
+        if lane <= length(output)
+            @inbounds output[lane] = value
+        end
+        if lane == 1
+            @inbounds state[1] = splitmix64_advance(seed, UInt64(length(output)))
+        end
+    elseif lane == 1
+        @inbounds status[1] = failure
+    end
+end
+
+@kernel function _excitation_block!(output, status, amplitudes, state, failure)
+    lane = @index(Local, Linear)
+    invalid = @localmem Int32 (VALIDATION_WORKGROUP_SIZE,)
+    @uniform active = @inbounds iszero(status[1])
+    @uniform seed = @inbounds state[1]
+    value = _excitation_lane(output, amplitudes, seed, active, lane)
     @inbounds invalid[lane] = Int32(!isfinite(value))
     @synchronize
     for stride in (128, 64, 32, 16, 8, 4, 2, 1)
@@ -35,16 +53,8 @@ end
         @synchronize
     end
     if active
-        @inbounds if iszero(invalid[1])
-            if lane <= length(output)
-                output[lane] = value
-            end
-            if lane == 1
-                state[1] = splitmix64_advance(seed, UInt64(length(output)))
-            end
-        elseif lane == 1
-            status[1] = failure
-        end
+        valid = @inbounds iszero(invalid[1])
+        _commit_excitation!(output, status, state, seed, failure, lane, value, valid)
     end
 end
 
@@ -74,6 +84,8 @@ function _prepare_calibration_excitation(
     return excitation, failures
 end
 
+_excitation_kernel(device, backend) = _excitation_block!(backend, VALIDATION_WORKGROUP_SIZE)
+
 function prepare_capture(
     ::CompleteTransition, device::DeviceType,
     prepared::PreparedAlgorithm{<:DocrimeExcitation},
@@ -89,7 +101,7 @@ function prepare_capture(
     if plan isa DocrimeExcitationPlan && length(output) <= VALIDATION_WORKGROUP_SIZE
         failures = _calibration_failures(node, DocrimeExcitationNonFiniteCalculation)
         code = first(only(failures))
-        block! = _excitation_block!(backend, VALIDATION_WORKGROUP_SIZE)
+        block! = _excitation_kernel(device, backend)
         submit = () -> block!(output, status, amplitudes, state, code;
             ndrange=VALIDATION_WORKGROUP_SIZE)
         return CalibrationTransition(submit, () -> fill!(state, initial_state), failures)

@@ -22,6 +22,17 @@ end
     end
 end
 
+# Validate both staging buffers before publishing either port.
+@kernel function _publish_pseudo_open_loop!(measurements, status, error, staged, staged_error)
+    i = @index(Global, Linear)
+    if @inbounds iszero(status[1])
+        @inbounds begin
+            i <= length(measurements) && (measurements[i] = staged[i])
+            i <= length(error) && (error[i] = staged_error[i])
+        end
+    end
+end
+
 function prepare_capture(::CompleteTransition, device::DeviceType,
         prepared::PreparedAlgorithm{PseudoOpenLoopReconstructionF32},
         outputs::Tuple, inputs::Tuple, status, node_index::Int32)
@@ -45,8 +56,9 @@ function prepare_capture(::CompleteTransition, device::DeviceType,
             (staged_error, status, _capture_array(device, plan.reconstructor), staged_measurements,
              _capture_array(device, plan.corrector_to_error), corrector), length(staged_error)),
         _control_validate(status, staged_error, output_failure),
-        _control_copy(measurements, status, staged_measurements),
-        _control_copy(residual_error, status, staged_error),
+        _control_kernel(_publish_pseudo_open_loop!,
+            (measurements, status, residual_error, staged_measurements, staged_error),
+            max(length(measurements), length(residual_error))),
     )
     return ControlCapture(kernels, failures)
 end

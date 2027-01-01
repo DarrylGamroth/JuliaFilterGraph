@@ -19,11 +19,15 @@ function test_resident_detector_measurements(device, upload, synchronize, record
         initial_coordinates=[Float32[0,0], Float32[1,0], Float32[2,1]], initial_weights=Float32[0,1,2])
     signed = PixelCalibrationF32Configuration(image_size=(4,5), input_schema="raw-f32/1",
         initial_flat=fill(2f0,20), initial_background=ones(Float32,20))
+    flux_detector = reshape(UInt16[mod(65521 * i, 65536) for i in 1:(39 * 42)], 39, 42)
     cases = (
         (RegionExtractionF32, RegionExtractionF32Configuration(image_size=(4,5), region_size=(2,2),
             origins=origins), (detector,), (zeros(Float32,2,2,2),)),
         (PyramidPupilFluxU16F64, PyramidPupilFluxU16F64Configuration(image_size=(4,5), pupil_size=(2,2),
             pupil_origins=[[0,0],[2,0],[0,3],[2,3]]), (UInt16.(detector),), (zeros(Float64,4),)),
+        (PyramidPupilFluxU16F64, PyramidPupilFluxU16F64Configuration(image_size=(39,42),
+            pupil_size=(17,19), pupil_origins=[[1,1],[20,2],[3,22],[22,23]]),
+            (flux_detector,), (zeros(Float64,4),)),
         (WeightedCenterOfGravityF32, weighted, (Float32[1,2,4],),
             (zeros(Float32,2), Float32[0], Bool[false])),
         (ShackHartmannSummaryF32, ShackHartmannSummaryF32Configuration(subaperture_count=256),
