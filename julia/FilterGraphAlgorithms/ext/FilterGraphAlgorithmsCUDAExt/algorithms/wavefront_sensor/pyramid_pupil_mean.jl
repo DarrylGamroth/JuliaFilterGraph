@@ -32,6 +32,24 @@ function _prepare_pupil_mean(device::CUDA.CuDevice, backend, indices, ordered::B
     return _ParallelPupilMean(_parallel_pupil_mean!(backend, PYRAMID_PUPIL_LANES))
 end
 
+# All 256 lanes have stored their partials and synchronized. Only lane
+# one consumes the result. Preserve the same pairings as the CPU tree.
+@inline function _pupil_tree_sum!(sums, lane, total)
+    for stride in (128, 64)
+        if lane <= stride
+            @inbounds sums[lane] += sums[lane + stride]
+        end
+        CUDA.sync_threads()
+    end
+    if lane <= 32
+        @inbounds total = sums[lane] + sums[lane + 32]
+        for delta in (16, 8, 4, 2, 1)
+            total += CUDA.shfl_down_sync(CUDA.FULL_MASK, total, delta)
+        end
+    end
+    return total
+end
+
 @kernel function _parallel_pupil_mean!(
         mean_output, candidate_gain, frame_status, image, indices, mean_scale,
         input_failure, mean_failure, gain_failure, gain_buffers=nothing,
@@ -55,18 +73,7 @@ end
     # pairs at each level as the CPU tree, including the last six levels.
     @inbounds sums[lane] = total
     rescan = CUDA.sync_threads_or(rescan)
-    for stride in (128, 64)
-        if lane <= stride
-            @inbounds sums[lane] += sums[lane + stride]
-        end
-        CUDA.sync_threads()
-    end
-    if lane <= 32
-        @inbounds total = sums[lane] + sums[lane + 32]
-        for delta in (16, 8, 4, 2, 1)
-            total += CUDA.shfl_down_sync(CUDA.FULL_MASK, total, delta)
-        end
-    end
+    total = _pupil_tree_sum!(sums, lane, total)
     if frame_valid && lane == 1
         failure = Int32(0)
         if rescan

@@ -86,8 +86,8 @@ end
 
 function zernike_with_incidence_flux(captured, incidence_flux::Float32)
     return typeof(captured)(
-        captured.stage!, captured.adopt!, captured.signal,
-        captured.normalization_divisor, captured.staged_signal, captured.staged_divisor,
+        captured.divisor!, captured.publish!, captured.signal,
+        captured.normalization_divisor, captured.staged_divisor,
         captured.frame_status, captured.image, captured.frame_calibration_signature,
         captured.selected_indices, captured.reference_pupil_image,
         captured.calibration_signature, captured.normalization, incidence_flux,
@@ -145,6 +145,51 @@ function run_zernike_pupil_signal_capture_tests(
         end
     end
 
+    @testset "masked Zernike overflow check and recovery" begin
+        support = fill(true, 259)
+        support[end] = false
+        reference = zeros(Float32, 259)
+        reference[258] = -floatmax(Float32)
+        flux = 2eps(Float32)
+        prepared = prepare_algorithm(ZernikePupilSignalF32,
+            ZernikePupilSignalF32Configuration(
+                image_size=(1, 259), zernike_pupil_support=support,
+                initial_reference_pupil_image=reference, normalization_policy="incidence-flux",
+                incidence_flux=flux, initial_calibration_signature=UInt64(37),
+            ))
+        host = ones(Float32, 1, 259)
+        image = to_device(host)
+        signal = device_zeros(Float32, 258)
+        divisor = device_zeros(Float32, 1)
+        status = device_zeros(Int32, 1)
+        captured = prepare_capture(CompleteTransition(), device, prepared,
+            (signal, divisor), (image, to_device(UInt64[37])), status, Int32(1))
+
+        bound = Float32(0x1p79)
+        for pixel in (bound, nextfloat(bound))
+            host[258] = pixel
+            copyto!(image, host)
+            @test iszero(enqueue_zernike_pupil_signal_frame!(captured, status))
+            @test last(Array(signal)) == floatmax(Float32)
+        end
+        published = Array(signal)
+        host[1] = 3
+        host[258] = Float32(0x1p82)
+        for (outside, failure) in ((1.0f0, ZernikePupilSignalNonFiniteOutput),
+                                   (NaN32, ZernikePupilSignalNonFiniteInput))
+            host[end] = outside
+            copyto!(image, host)
+            code = enqueue_zernike_pupil_signal_frame!(captured, status)
+            @test complete!(captured, code) === failure
+            @test Array(signal) == published
+            @test only(Array(divisor)) == flux
+        end
+        host[258:end] .= 1
+        copyto!(image, host)
+        @test iszero(enqueue_zernike_pupil_signal_frame!(captured, status))
+        @test first(Array(signal)) == 3 / flux
+    end
+
     @testset "captured complete-frame Zernike pupil signal matches the synthetic fixture" begin
         host_image = zernike_fixture_image()
         prepared = zernike_pupil_signal_prepared()
@@ -168,7 +213,6 @@ function run_zernike_pupil_signal_capture_tests(
         @test iszero(enqueue_zernike_pupil_signal_frame!(captured, frame_status))
         @test Array(signal) ≈ expected_signal rtol=2eps(Float32)
         @test Array(divisor) ≈ expected_divisor rtol=2eps(Float32)
-        @test array_device(captured.staged_signal) == device
         @test array_device(captured.staged_divisor) == device
         @test array_device(captured.frame_calibration_signature) == device
         @test array_device(captured.selected_indices) == device

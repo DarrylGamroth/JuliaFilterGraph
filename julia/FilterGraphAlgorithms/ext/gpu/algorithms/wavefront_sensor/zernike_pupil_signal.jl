@@ -17,141 +17,147 @@ import FilterGraphAlgorithms:
 
 const ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES = 256
 
-"""
-Fuse validation, normalization, staging, and staged-output validation into one
-workgroup.  The graph still clears status before this node and adopts staged
-products in a following node, so no rejected frame can update caller outputs.
-"""
-@kernel function _stage_zernike_pupil_signal!(
-    staged_divisor,
-    staged_signal,
-    frame_status,
-    image,
-    frame_calibration_signature,
-    calibration_signature,
-    selected_indices,
-    reference_pupil_image,
-    normalization,
-    incidence_flux,
-    mismatch_failure,
-    input_failure,
-    normalization_failure,
-    output_failure,
-)
-    local_index = @index(Local, Linear)
-    local_failures = @localmem Int32 (ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES,)
-    local_sums = @localmem Float64 (ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES,)
+# Above epsilon the normalized magnitude is at most 2^102 for these
+# pixels. Even subtracting floatmax(Float32) stays below the overflow
+# midpoint (floatmax + 2^103). Check larger values explicitly.
+const _ZERNIKE_SAFE_PIXEL = Float32(0x1p79)
 
-    if local_index == 1 && @inbounds(iszero(frame_status[1]))
-        @inbounds frame_calibration_signature[1] == calibration_signature ||
-            (frame_status[1] = mismatch_failure)
-    end
-    @synchronize
+_prepare_zernike_divisor(device, backend) =
+    _zernike_divisor!(backend, ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES)
 
-    # A complete support visits each input once in the widened sum. Any
-    # nonfinite input makes that sum nonfinite. Masks need a separate scan.
-    invalid = false
+@inline function _zernike_value(image, reference, pixel, divisor)
+    divisor <= eps(Float32) && return 0.0f0
+    @inbounds return image[pixel] / divisor - reference[pixel]
+end
+
+# With full support the sum already visits every pixel. Otherwise check
+# the entire detector, including samples excluded from the signal.
+@inline function _zernike_partial(image, indices, normalization, lane)
+    total = 0.0
+    rescan = false
     if normalization !== Val(ZernikePupilSignalMeanValidFlux) ||
-       length(selected_indices) != length(image)
-        @inbounds for i in Int(local_index):256:length(image)
-            invalid |= !isfinite(image[i])
+       length(indices) != length(image)
+        i = lane
+        while i <= length(image)
+            rescan |= !(abs(@inbounds image[i]) <= _ZERNIKE_SAFE_PIXEL)
+            i += ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES
         end
     end
-    @inbounds local_failures[local_index] = Int32(invalid)
     if normalization === Val(ZernikePupilSignalMeanValidFlux)
-        sum_flux = 0.0
-        @inbounds for i in Int(local_index):256:length(selected_indices)
-            sum_flux += Float64(image[selected_indices[i]])
+        i = lane
+        while i <= length(indices)
+            value = @inbounds image[indices[i]]
+            total += Float64(value)
+            if length(indices) == length(image)
+                rescan |= !(abs(value) <= _ZERNIKE_SAFE_PIXEL)
+            end
+            i += ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES
         end
-        @inbounds local_sums[local_index] = sum_flux
     end
+    return total, rescan
+end
+
+@inline function _zernike_normalize!(staged_divisor, frame_status, signature,
+        calibration_signature, normalization, incidence_flux, total, count,
+        mismatch_failure, normalization_failure)
+    @inbounds begin
+        divisor = normalization === Val(ZernikePupilSignalMeanValidFlux) ?
+            max(Float32(total / count), eps(Float32)) : incidence_flux
+        staged_divisor[1] = divisor
+        if signature[1] != calibration_signature
+            frame_status[1] = mismatch_failure
+        elseif !isfinite(divisor)
+            frame_status[1] = normalization_failure
+        end
+    end
+    return nothing
+end
+
+# Rank input failure above normalization and output failure, including
+# when a nonfinite selected pixel also made the sum nonfinite.
+@inline function _zernike_rescan(image, indices, reference, divisor, lane)
+    @inbounds for i in lane:ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES:length(image)
+        isfinite(image[i]) || return Int32(2)
+    end
+    @inbounds for i in lane:ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES:length(indices)
+        isfinite(_zernike_value(image, reference, indices[i], divisor)) || return Int32(1)
+    end
+    return Int32(0)
+end
+
+@inline function _zernike_reject!(frame_status, invalid, overflow, input_failure,
+        output_failure)
+    @inbounds if invalid
+        frame_status[1] = input_failure
+    elseif overflow && iszero(frame_status[1])
+        frame_status[1] = output_failure
+    end
+    return nothing
+end
+
+@kernel function _zernike_divisor!(
+    staged_divisor, frame_status, image, signature, calibration_signature,
+    indices, reference, normalization, incidence_flux, mismatch_failure,
+    input_failure, normalization_failure, output_failure,
+)
+    lane = @index(Local, Linear)
+    flags = @localmem Int32 (ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES,)
+    sums = @localmem Float64 (ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES,)
+    @uniform active = @inbounds iszero(frame_status[1])
+    total, rescan = _zernike_partial(image, indices, normalization, Int(lane))
+    @inbounds sums[lane] = total
+    @inbounds flags[lane] = Int32(rescan)
     @synchronize
     for stride in (128, 64, 32, 16, 8, 4, 2, 1)
-        _reduce_validation!(local_failures, Int(local_index), stride)
-        if normalization === Val(ZernikePupilSignalMeanValidFlux)
-            _reduce_sum!(local_sums, Int(local_index), stride)
-        end
+        _reduce_validation!(flags, Int(lane), stride)
+        _reduce_sum!(sums, Int(lane), stride)
         @synchronize
     end
-    if local_index == 1 && @inbounds(iszero(frame_status[1]))
-        if @inbounds(!iszero(local_failures[1])) ||
-           (normalization === Val(ZernikePupilSignalMeanValidFlux) &&
-            !isfinite(@inbounds local_sums[1]))
-            @inbounds frame_status[1] = input_failure
-        end
+    if active && lane == 1
+        @inbounds _zernike_normalize!(staged_divisor, frame_status, signature,
+            calibration_signature, normalization, incidence_flux, sums[1], length(indices),
+            mismatch_failure, normalization_failure)
     end
     @synchronize
-
-    if local_index == 1 && @inbounds(iszero(frame_status[1]))
-        divisor = incidence_flux
-        if normalization === Val(ZernikePupilSignalMeanValidFlux)
-            @inbounds mean = Float32(local_sums[1] / length(selected_indices))
-            divisor = max(mean, eps(Float32))
-        end
-        if isfinite(divisor)
-            @inbounds staged_divisor[1] = divisor
-        else
-            @inbounds frame_status[1] = normalization_failure
-        end
-    end
+    @uniform check = active && @inbounds(
+        flags[1] != 0 && signature[1] == calibration_signature)
     @synchronize
-
-    output_failure_found = Int32(0)
-    selected = Int(local_index)
-    if @inbounds(iszero(frame_status[1]))
-        divisor = @inbounds staged_divisor[1]
-        if divisor <= eps(eltype(staged_signal))
-            while selected <= length(staged_signal)
-                @inbounds staged_signal[selected] = zero(eltype(staged_signal))
-                selected += ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES
-            end
-        else
-            while selected <= length(staged_signal)
-                @inbounds value =
-                    image[selected_indices[selected]] / divisor -
-                    reference_pupil_image[selected_indices[selected]]
-                @inbounds staged_signal[selected] = value
-                isfinite(value) || (output_failure_found = Int32(1))
-                selected += ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES
-            end
-        end
-    end
-    @inbounds local_failures[local_index] = output_failure_found
-    @synchronize
-    for stride in (128, 64, 32, 16, 8, 4, 2, 1)
-        _reduce_validation!(local_failures, Int(local_index), stride)
+    if check
+        @inbounds flags[lane] = _zernike_rescan(
+            image, indices, reference, staged_divisor[1], Int(lane))
         @synchronize
-    end
-    if local_index == 1 && @inbounds(iszero(frame_status[1])) &&
-       @inbounds(!iszero(local_failures[1]))
-        @inbounds frame_status[1] = output_failure
+        for stride in (128, 64, 32, 16, 8, 4, 2, 1)
+            _reduce_validation!(flags, Int(lane), stride)
+            @synchronize
+        end
+        if lane == 1
+            @inbounds _zernike_reject!(frame_status, flags[1] == 2, flags[1] == 1,
+                input_failure, output_failure)
+        end
     end
 end
 
-@kernel function _adopt_zernike_pupil_signal!(
-    signal,
-    normalization_divisor,
-    staged_signal,
-    staged_divisor,
-    frame_status,
+@kernel function _publish_zernike_pupil_signal!(
+    signal, normalization_divisor, staged_divisor, frame_status,
+    image, selected_indices, reference,
 )
-    index = @index(Global, Linear)
+    i = @index(Global, Linear)
     if @inbounds(iszero(frame_status[1]))
-        if index <= length(signal)
-            @inbounds signal[index] = staged_signal[index]
-        end
-        if index == 1
-            @inbounds normalization_divisor[1] = staged_divisor[1]
+        @inbounds begin
+            divisor = staged_divisor[1]
+            signal[i] = _zernike_value(image, reference, selected_indices[i], divisor)
+            if i == 1
+                normalization_divisor[1] = divisor
+            end
         end
     end
 end
 
 struct ZernikePupilSignal{
-    Stage,
-    Adopt,
+    DivisorKernel,
+    Publish,
     Signal,
     Divisor,
-    StagedSignal,
     StagedDivisor,
     Status,
     Image,
@@ -160,11 +166,10 @@ struct ZernikePupilSignal{
     Normalization,
     Reference,
 }
-    stage!::Stage
-    adopt!::Adopt
+    divisor!::DivisorKernel
+    publish!::Publish
     signal::Signal
     normalization_divisor::Divisor
-    staged_signal::StagedSignal
     staged_divisor::StagedDivisor
     frame_status::Status
     image::Image
@@ -232,24 +237,21 @@ function _prepare_capture(
     plan = prepared.plan
     selected_indices = if length(plan.selected_offsets) == length(image)
         Base.OneTo(length(image))
+    elseif length(image) <= typemax(Int32)
+        _capture_array(device, Int32.(plan.selected_offsets .+ 1))
     else
         _capture_array(device, plan.selected_offsets .+ 1)
     end
     backend = KernelAbstractions.get_backend(signal)
-    staged_signal = _capture_zeros(device, Float32, size(signal)...)
     staged_divisor = _capture_zeros(device, Float32, 1)
     return ZernikePupilSignal(
-        _stage_zernike_pupil_signal!(
-            backend,
-            ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES,
-        ),
-        _adopt_zernike_pupil_signal!(
+        _prepare_zernike_divisor(device, backend),
+        _publish_zernike_pupil_signal!(
             backend,
             PROJECTION_WORKGROUP_SIZE,
         ),
         signal,
         normalization_divisor,
-        staged_signal,
         staged_divisor,
         frame_status,
         image,
@@ -269,9 +271,8 @@ end
 preflight(::ZernikePupilSignal) = nothing
 
 function enqueue!(captured::ZernikePupilSignal)
-    captured.stage!(
+    captured.divisor!(
         captured.staged_divisor,
-        captured.staged_signal,
         captured.frame_status,
         captured.image,
         captured.frame_calibration_signature,
@@ -286,12 +287,14 @@ function enqueue!(captured::ZernikePupilSignal)
         captured.output_failure;
         ndrange=ZERNIKE_PUPIL_SIGNAL_NORMALIZATION_LANES,
     )
-    captured.adopt!(
+    captured.publish!(
         captured.signal,
         captured.normalization_divisor,
-        captured.staged_signal,
         captured.staged_divisor,
-        captured.frame_status;
+        captured.frame_status,
+        captured.image,
+        captured.selected_indices,
+        captured.reference_pupil_image;
         ndrange=length(captured.signal),
     )
     return nothing
