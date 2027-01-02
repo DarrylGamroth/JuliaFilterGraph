@@ -95,15 +95,6 @@ struct CUDACapturedExecutable{G,E,F,I,B,H,R}
     timeline::Union{Nothing,AlgorithmTimeline}
 end
 
-function CUDACapturedExecutable(
-    graph, executable, status::CapturedFrameOutcome, inputs, feedback; timeline=nothing,
-)
-    outcome = _cuda_frame_outcome(status)
-    return CUDACapturedExecutable(
-        graph, executable, outcome, inputs, feedback, nothing, nothing, timeline,
-    )
-end
-
 function _prepare_captured_context(device::CUDA.CuDevice)
     CUDA.functional() || throw(
         ArgumentError("CUDA is not functional on this host"),
@@ -318,7 +309,7 @@ function _record_captured_graph(context::CUDACapturedContext, frame_status,
         end
     end
     outcome = CapturedFrameOutcome(frame_status.value, frame_status.host)
-    return CUDACapturedExecutable(graph, executable, outcome, nothing, feedback; timeline)
+    return _prepare_cuda_executable(context, graph, executable, outcome, feedback, timeline)
 end
 
 @inline function _launch_captured_graph!(

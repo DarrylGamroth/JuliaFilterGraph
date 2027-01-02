@@ -272,20 +272,24 @@ end
 @inline function _launch_captured_graph!(
     context::CUDACapturedContext, captured::CUDACapturedExecutable, timer::ReplayTimer,
 )
+    timeline = captured.timeline
+    sampled = isnothing(timeline) ? nothing : timeline.sampled
+    marked = isnothing(sampled) ? nothing : last(sampled)
+    return _launch_replay!(context, captured.executable, marked, timer)
+end
+
+@inline _launch_replay!(context, executable, marked, ::Nothing) =
+    CUDA.launch(executable, context.stream)
+
+@inline function _launch_replay!(context, executable, marked, timer::ReplayTimer)
     driver = CUDA.CUDACore
     timer.elapsed_ns = nothing
     timer.recorded = false
     timer.timeline = nothing
     events = timer.events
-    isnothing(events) && return _launch_captured_graph!(context, captured)
+    isnothing(events) && return CUDA.launch(executable, context.stream)
     started = driver.unchecked_cuEventRecord(first(events), context.stream)
-    timeline = captured.timeline
-    sampled = isnothing(timeline) ? nothing : timeline.sampled
-    if isnothing(sampled)
-        _launch_captured_graph!(context, captured)
-    else
-        CUDA.launch(last(sampled), context.stream)
-    end
+    CUDA.launch(something(marked, executable), context.stream)
     timer.recorded = started == driver.CUDA_SUCCESS &&
         driver.unchecked_cuEventRecord(last(events), context.stream) == driver.CUDA_SUCCESS
     return nothing

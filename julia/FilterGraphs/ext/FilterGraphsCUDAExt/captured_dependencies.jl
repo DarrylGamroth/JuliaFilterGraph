@@ -199,7 +199,7 @@ function _record_captured_fork(context, status, nodes, feedback, region, pupil_r
         inherit_status && return record(nothing)
         graph, executable = _record_replays(record, context, timeline)
         outcome = CapturedFrameOutcome(status.value, status.host)
-        return CUDACapturedExecutable(graph, executable, outcome, nothing, feedback; timeline)
+        return _prepare_cuda_executable(context, graph, executable, outcome, feedback, timeline)
     catch
         FG._drain_captured_storage!(context, roots)
         rethrow()

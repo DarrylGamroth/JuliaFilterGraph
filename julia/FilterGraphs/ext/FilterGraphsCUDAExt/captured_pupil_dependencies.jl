@@ -85,7 +85,7 @@ function _record_captured_ordered_pupil(context, status, nodes, feedback, region
         end
         graph, executable = _record_replays(record, context, timeline)
         outcome = CapturedFrameOutcome(status.value, status.host)
-        return CUDACapturedExecutable(graph, executable, outcome, nothing, feedback; timeline)
+        return _prepare_cuda_executable(context, graph, executable, outcome, feedback, timeline)
     catch
         FG._drain_captured_storage!(context, (context, status, nodes, feedback, region))
         rethrow()
