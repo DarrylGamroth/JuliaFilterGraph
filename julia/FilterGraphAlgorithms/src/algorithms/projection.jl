@@ -1,7 +1,11 @@
 # Preserve column order and round each FMA. Residual updates start at
 # the old output, so subtracting a separately rounded dot is not equivalent.
 @inline function _projection_row(matrix, input, row, value, subtract=false)
-    for column in axes(matrix, 2)
+    return _projection_columns(matrix, input, row, value, subtract, axes(matrix, 2))
+end
+
+@inline function _projection_columns(matrix, input, row, value, subtract, columns)
+    for column in columns
         weight = @inbounds matrix[row, column]
         value = fma(subtract ? -weight : weight, @inbounds(input[column]), value)
     end

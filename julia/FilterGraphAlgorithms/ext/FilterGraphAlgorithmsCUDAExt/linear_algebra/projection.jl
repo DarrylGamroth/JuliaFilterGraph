@@ -1,3 +1,33 @@
+# Each lane owns an output row. Load independent pairs before consuming
+# them in column order. Splitting the sum would change residual rounding.
+@inline function _projection_tile(matrix, input, row, value, subtract, base, ::Val{N}) where {N}
+    pairs = ntuple(Val(N)) do j
+        @inbounds (matrix[row, base + j], input[base + j])
+    end
+    @inbounds for j in 1:N
+        weight, x = pairs[j]
+        value = fma(subtract ? -weight : weight, x, value)
+    end
+    return value
+end
+
+@inline function _projection_row(matrix::CUDA.CuDeviceMatrix{Float32}, input, row,
+        value, subtract=false)
+    columns = size(matrix, 2)
+    base = 0
+    while columns - base >= 32
+        value = _projection_tile(matrix, input, row, value, subtract, base, Val(32))
+        base += 32
+    end
+    while columns - base >= 8
+        value = _projection_tile(matrix, input, row, value, subtract, base, Val(8))
+        base += 8
+    end
+    return FilterGraphAlgorithms._projection_columns(
+        matrix, input, row, value, subtract, (base + 1):columns,
+    )
+end
+
 _projection_borrowing(::CUDA.CuDevice) = Val(true)
 
 # A workgroup-wide collective, including all warps and padded output lanes.
