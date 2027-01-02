@@ -461,7 +461,9 @@ end
     @test_throws ArgumentError replace_properties!(captured, "first:closed" => false)
 
     device_input = captured.device_inputs.input
+    @test_throws ArgumentError FilterGraphs.prepare_captured_replay(captured)
     device_output = captured.device_outputs.output
+    @test FilterGraphs.device_output_bindings(captured).output === device_output
     host_output = captured.host_outputs.output
     output = fill(71.0f0, 3)
     inputs = (input=Float32[1, 2, 3],)

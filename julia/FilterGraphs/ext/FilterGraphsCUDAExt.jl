@@ -500,6 +500,7 @@ end
 
 include("FilterGraphsCUDAExt/captured_inputs.jl")
 include("FilterGraphsCUDAExt/captured_readback.jl")
+include("FilterGraphsCUDAExt/captured_replay.jl")
 include("FilterGraphsCUDAExt/output_snapshot.jl")
 include("FilterGraphsCUDAExt/captured_feedback.jl")
 include("captured_pupils.jl")
