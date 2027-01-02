@@ -80,6 +80,10 @@ end
         "system-flat",
         Float32[floatmax(Float32), 0],
     )
+    # An earlier overflow takes priority over a later bad input.
+    @test process!(output, prepared, Float32[floatmax(Float32), NaN]) ===
+          PdmSystemFlatNonFiniteOutput
+    @test output == fill(71.0f0, 2)
     @test process!(output, prepared, Float32[floatmax(Float32), 0]) ===
           PdmSystemFlatNonFiniteOutput
     @test output == fill(71.0f0, 2)

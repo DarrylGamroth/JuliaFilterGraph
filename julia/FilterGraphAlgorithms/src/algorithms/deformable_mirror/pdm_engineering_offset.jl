@@ -76,16 +76,12 @@ function _process_pdm_engineering_offset!(
         ArgumentError("engineering-offset PDM output must not alias the prepared engineering offset"),
     )
 
-    @inbounds for index in eachindex(requested, engineering_offset)
-        requested_value = requested[index]
-        isfinite(requested_value) || return PdmEngineeringOffsetNonFiniteInput
-        isfinite(_pdm_offset_sum(requested_value, engineering_offset[index])) ||
-            return PdmEngineeringOffsetNonFiniteOutput
-    end
-    @inbounds for index in eachindex(requested_with_offset, current_offset, requested, engineering_offset)
-        requested_with_offset[index] = _pdm_offset_sum(requested[index], engineering_offset[index])
-        current_offset[index] = engineering_offset[index]
-    end
+    failure = _apply_pdm_offset!(
+        _pdm_offset_sum, requested_with_offset, requested, engineering_offset,
+        PdmEngineeringOffsetNonFiniteInput, PdmEngineeringOffsetNonFiniteOutput,
+    )
+    isnothing(failure) || return failure
+    copyto!(current_offset, engineering_offset)
     return nothing
 end
 

@@ -42,6 +42,25 @@ PdmSystemFlatNonFiniteInput
 @doc "PDM system-flat addition produced a non-finite actuator value."
 PdmSystemFlatNonFiniteOutput
 
+# Validate before writing, including when the destination is the input.
+# Only the Boolean reduction can reorder. Report errors in actuator order.
+function _apply_pdm_offset!(add, output, requested, offsets, invalid_input, invalid_output)
+    valid = true
+    @inbounds @simd for i in eachindex(requested, offsets)
+        x = requested[i]
+        valid &= isfinite(x) & isfinite(add(x, offsets[i]))
+    end
+    if !valid
+        @inbounds for i in eachindex(requested, offsets)
+            x = requested[i]
+            isfinite(x) || return invalid_input
+            isfinite(add(x, offsets[i])) || return invalid_output
+        end
+    end
+    map!(add, output, requested, offsets)
+    return nothing
+end
+
 function _process_pdm_system_flat!(
     requested_with_system_flat::AbstractVector{T},
     plan::PdmSystemFlatPlan{T},
@@ -64,16 +83,10 @@ function _process_pdm_system_flat!(
         ArgumentError("system-flat PDM output must not alias the prepared system flat"),
     )
 
-    @inbounds for index in eachindex(requested, system_flat)
-        requested_value = requested[index]
-        isfinite(requested_value) || return PdmSystemFlatNonFiniteInput
-        isfinite(requested_value + system_flat[index]) ||
-            return PdmSystemFlatNonFiniteOutput
-    end
-    @inbounds for index in eachindex(requested_with_system_flat, requested, system_flat)
-        requested_with_system_flat[index] = requested[index] + system_flat[index]
-    end
-    return nothing
+    return _apply_pdm_offset!(
+        +, requested_with_system_flat, requested, system_flat,
+        PdmSystemFlatNonFiniteInput, PdmSystemFlatNonFiniteOutput,
+    )
 end
 
 """
