@@ -82,6 +82,8 @@ function _prepare_captured_frame_status(context::CUDACapturedContext)
     )
 end
 
+include("FilterGraphsCUDAExt/algorithm_timing.jl")
+
 struct CUDACapturedExecutable{G,E,F,I,B,H,R}
     graph::G
     executable::E
@@ -90,15 +92,17 @@ struct CUDACapturedExecutable{G,E,F,I,B,H,R}
     feedback::B
     host_selection::H
     readback::R
+    timeline::Union{Nothing,AlgorithmTimeline}
 end
 
-function CUDACapturedExecutable(graph, executable, status::CapturedFrameOutcome, inputs, feedback)
+function CUDACapturedExecutable(
+    graph, executable, status::CapturedFrameOutcome, inputs, feedback; timeline=nothing,
+)
     outcome = _cuda_frame_outcome(status)
-    return CUDACapturedExecutable(graph, executable, outcome, inputs, feedback, nothing, nothing)
+    return CUDACapturedExecutable(
+        graph, executable, outcome, inputs, feedback, nothing, nothing, timeline,
+    )
 end
-
-CUDACapturedExecutable(graph, executable, status, inputs, feedback, selection) =
-    CUDACapturedExecutable(graph, executable, status, inputs, feedback, selection, nothing)
 
 function _prepare_captured_context(device::CUDA.CuDevice)
     CUDA.functional() || throw(
@@ -302,12 +306,19 @@ end
 
 function _record_captured_graph(context::CUDACapturedContext, frame_status,
         nodes::Tuple, feedback::Tuple, enqueue_frame! = _enqueue_captured_frame!)
-    graph = _capture_cuda_graph() do
-        enqueue_frame!(frame_status, nodes)
-        FilterGraphs._enqueue_captured_feedback!(feedback)
+    timeline = enqueue_frame! isa TimedFrame ? enqueue_frame!.timeline : nothing
+    graph, executable = _record_replays(context, timeline) do markers
+        _capture_cuda_graph() do
+            if isnothing(markers)
+                enqueue_frame!(frame_status, nodes)
+            else
+                _record_frame!(enqueue_frame!, frame_status, nodes)
+            end
+            FilterGraphs._enqueue_captured_feedback!(feedback)
+        end
     end
     outcome = CapturedFrameOutcome(frame_status.value, frame_status.host)
-    return CUDACapturedExecutable(graph, _instantiate_cuda_graph(context, graph), outcome, nothing, feedback)
+    return CUDACapturedExecutable(graph, executable, outcome, nothing, feedback; timeline)
 end
 
 @inline function _launch_captured_graph!(

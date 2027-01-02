@@ -289,6 +289,7 @@ end
     join::PreparedLatestHold,
     primary,
     primary_metadata::FilterGraphAlgorithms.AdmittedSampleMetadata,
+    candidate! = _process_candidate_admitted!,
 )
     counters = join.counters
     state = join.state
@@ -322,7 +323,7 @@ end
     end
     inputs = _latest_hold_inputs(join, primary)
     metadata = _latest_hold_input_metadata(join, primary_metadata)
-    return _process_candidate_admitted!(outputs, join.graph, inputs, metadata)
+    return candidate!(outputs, join.graph, inputs, metadata)
 end
 
 """

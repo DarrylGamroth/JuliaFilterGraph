@@ -86,10 +86,11 @@ end
         no_inputs = PW.NdArrayFilterBuffers{false}(C_NULL, 0)
         no_outputs = PW.NdArrayFilterBuffers{true}(C_NULL, 0)
         native = PW.PipeWireAO
+        profile = hasfield(PW.NdArrayFilter, :profile_buffer) ? (nothing,) : ()
         filter = PW.NdArrayFilter(C_NULL, "smoke", nothing, Ref{Any}(nothing),
             ReentrantLock(), Threads.threadid(), false, false, native.Pod[],
             nothing, UInt32[], UInt32[], false,
-            IdDict{native.AbstractCommandReceiver,Nothing}())
+            IdDict{native.AbstractCommandReceiver,Nothing}(), profile...)
         PW._deactivate_owner(owner)
         @test !(@atomic :acquire owner.active)
         @test_throws FilterGraphs.CapturedGraphBusy PW._reset_owner!(owner)

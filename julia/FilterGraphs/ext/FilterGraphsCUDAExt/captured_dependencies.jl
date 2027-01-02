@@ -168,35 +168,38 @@ function _record_captured_fork(context, status, nodes, feedback, region, pupil_r
             end
         end
 
-        graph = CUDA.CuGraph()
-        head = if pupil_region === nothing
-            _capture_segment(graph, CUDA.CuGraphNode[], context) do
-                # A progressive suffix must propagate earlier WFS and reconstruction failures.
-                inherit_status || status.clear!(status.value; ndrange=1)
-                FG._enqueue_captured_nodes!(prefix)
-                copy!(branch_status, status.value; ndrange=1)
+        timeline = inherit_status ? nothing : _algorithm_timeline(nodes)
+        function record(timeline)
+            graph = CUDA.CuGraph()
+            head = if pupil_region === nothing
+                _capture_segment(graph, CUDA.CuGraphNode[], context) do
+                    # A progressive suffix must propagate earlier WFS and reconstruction failures.
+                    inherit_status || status.clear!(status.value; ndrange=1)
+                    _enqueue_segment!(timeline, prefix)
+                    copy!(branch_status, status.value; ndrange=1)
+                end
+            else
+                _capture_ordered_pupil(graph, context, status, nodes, pupil_region,
+                    length(prefix), () -> copy!(branch_status, status.value; ndrange=1), timeline)
             end
-        else
-            _capture_ordered_pupil(graph, context, status, nodes, pupil_region,
-                length(prefix), () -> copy!(branch_status, status.value; ndrange=1))
+            first_branch = _capture_segment(graph, head, context) do
+                _enqueue_segment!(timeline, earlier, first(region.early) - 1)
+            end
+            second_branch = _capture_segment(graph, head, context, workspace) do
+                _enqueue_segment!(timeline, later, first(region.late) - 1)
+            end
+            _capture_segment(graph, vcat(first_branch, second_branch), context) do
+                join!(status.value, branch_status, adoption, pdm_failure; ndrange=1)
+                _enqueue_branch_adoption!(command, adoption)
+                _enqueue_segment!(timeline, suffix, last(region.late))
+                FG._enqueue_captured_feedback!(feedback)
+            end
+            return _require_cuda_graph_fixed_storage(graph)
         end
-        first_branch = _capture_segment(graph, head, context) do
-            FG._enqueue_captured_nodes!(earlier)
-        end
-        second_branch = _capture_segment(graph, head, context, workspace) do
-            FG._enqueue_captured_nodes!(later)
-        end
-        _capture_segment(graph, vcat(first_branch, second_branch), context) do
-            join!(status.value, branch_status, adoption, pdm_failure; ndrange=1)
-            _enqueue_branch_adoption!(command, adoption)
-            FG._enqueue_captured_nodes!(suffix)
-            FG._enqueue_captured_feedback!(feedback)
-        end
-        _require_cuda_graph_fixed_storage(graph)
-        inherit_status && return graph
-        executable = _instantiate_cuda_graph(context, graph)
+        inherit_status && return record(nothing)
+        graph, executable = _record_replays(record, context, timeline)
         outcome = CapturedFrameOutcome(status.value, status.host)
-        return CUDACapturedExecutable(graph, executable, outcome, nothing, feedback)
+        return CUDACapturedExecutable(graph, executable, outcome, nothing, feedback; timeline)
     catch
         FG._drain_captured_storage!(context, roots)
         rethrow()
@@ -222,6 +225,6 @@ function FG._prepare_captured_executable(context::CUDACapturedContext, status,
         pupil_region === nothing ||
             return _record_captured_ordered_pupil(context, status, nodes, feedback, pupil_region)
     end
-    enqueue_frame! = _serial_frame_enqueue(status, nodes, feedback)
+    enqueue_frame! = _timed_frame(nodes, _serial_frame_enqueue(status, nodes, feedback))
     return FG._capture_warm_and_record(context, status, nodes, feedback; enqueue_frame!)
 end

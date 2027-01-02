@@ -1,4 +1,5 @@
 [deps]
+Clocks = "6b5ade5d-6e95-4584-b343-73eec2e8782b"
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
 FITSIO = "525bcba6-941b-5504-bd06-fd0dc1a4d2eb"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
@@ -14,6 +15,7 @@ TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 FilterGraphPipeWire = {path = ".."}
 
 [compat]
+Clocks = "0.4"
 Aqua = "0.8"
 PipeWireAO = "0.10"
 FITSIO = "0.17"
