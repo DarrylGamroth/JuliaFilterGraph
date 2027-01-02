@@ -378,6 +378,7 @@ end
         include(joinpath(@__DIR__, "cuda", "progressive_dense_exposure.jl"))
         include(joinpath(@__DIR__, "cuda", "readout_status.jl"))
         include(joinpath(@__DIR__, "cuda", "terminal_branches.jl"))
+        include(joinpath(@__DIR__, "cuda", "captured_replay.jl"))
         include(joinpath(@__DIR__, "cuda", "pipewire_readout.jl"))
         include(joinpath(@__DIR__, "cuda", "modern_wfs_validation.jl"))
         include(joinpath(@__DIR__, "cuda", "controller_projection_validation.jl"))

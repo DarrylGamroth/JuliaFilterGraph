@@ -21,6 +21,7 @@ include("reconstruction.jl")
 include("cpu_loans.jl")
 include("cpu_progressive_graph.jl")
 include("captured_graph.jl")
+include("captured_replay.jl")
 include("output_snapshot.jl")
 include("captured_feedback.jl")
 include("captured_aliases.jl")
@@ -69,6 +70,8 @@ export captured_workgroup_profile
 export prepare_captured_graph
 export prepare_captured_worker, try_submit_captured!, try_take_captured!, expire_captured!
 export process_device!
+public device_output_bindings, with_device_outputs
+public prepare_captured_replay, replay_bindings, with_captured_replay!
 public OutputSnapshot, prepare_output_snapshot, try_snapshot!, snapshot_ready
 export prepare_captured_pipeline
 export submit_captured_frame!

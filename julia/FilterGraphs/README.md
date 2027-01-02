@@ -45,7 +45,28 @@ For a native captured graph with a device-resident consumer, call
 completion, a successful frame gives the consumer read-only access to the
 selected device arrays for the duration of the callback. The consumer
 finishes all work on those arrays before returning. The captured owner
-stays busy during that borrow. Expected rejections suppress the callback.
+stays busy during that borrow. Expected rejections suppress the callback. Use
+`FilterGraphs.with_device_outputs(consume, captured)` for a read-only borrow
+after the latest frame has completed, without running another frame.
+
+For a parent CUDA graph with exclusive access to a qualified child, call
+`FilterGraphs.prepare_captured_replay(captured)` once and record the parent with
+`FilterGraphs.replay_bindings(replay)`. The bindings describe the retained CUDA
+child, its fixed device input and output arrays, its status word, and its normal
+replay stream. The parent supplies the inputs, checks the child's status before
+using results, and guards every remaining stage and later frame after failure.
+Keep the parent and its arrays rooted and order any cross-stream accesses to
+child buffers.
+
+Call `FilterGraphs.with_captured_replay!(replay, stream, roots) do ... end` to
+run the parent and complete its child from a single status boundary. The callback
+waits for completion and returns the child's signed `Int32` status, with zero
+for success. Only the final completed frame is published to the host. A rejection
+or exception faults the child until a joint reset. The caller must finish any
+outstanding snapshots and previous work before switching to a different stream.
+Advance model time and publish application results according to the parent's
+completion receipt. This interface is available in-process without a PipeWire
+connection.
 
 For the closed-loop physical-mirror controller chain, use
 `prepare_controller_graph(graph, publisher)` on a prepared CPU Graph or CUDA
