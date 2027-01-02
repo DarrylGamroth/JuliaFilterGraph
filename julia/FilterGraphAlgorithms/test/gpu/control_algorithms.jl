@@ -170,29 +170,30 @@ function run_control_algorithm_tests(device, to_device, device_zeros, synchroniz
             @test check(wide, demand) === nothing
             @test check(wide, demand) === nothing
 
-            # Both projections span 32 + 8 + 1 columns. The unit term
-            # immediately after 2^24 rounds away in the ordered FP32 sum.
-            n = 41
-            dense = capture(prepare_algorithm(CorrectorAllocationF32,
-                CorrectorAllocationF32Configuration(
-                    controller_command_count=n, stage_command_counts=[n], update_periods=[1],
-                    command_projection=ones(Float32, n * n),
-                    realization_projection=fill(0.5f0, n * n), section_count=1,
-                    initial_coefficients=nothing, slew_limits=nothing,
-                    command_schema="test.allocated-command/1",
-                    command_limits=(fill(-4f0, n), fill(4f0, n)))))
-            frame = zeros(Float32, n)
-            frame[31:33] .= (2f0^24, 1f0, -2f0^24)
-            frame[40:41] .= (1f0, 2f0)
-            @test check(dense, frame) === nothing
-            @test Array(dense.outputs[1]) == fill(3f0, n)
-            @test Array(dense.outputs[2])[1] == -61.5f0
-            frame[end] = NaN32
-            @test check(dense, frame) === CorrectorAllocationNonFiniteInput
-            frame[end] = -1f0
-            @test check(dense, frame) === nothing
-            @test all(iszero, Array(dense.outputs[1]))
-            @test Array(dense.outputs[2]) == frame
+            # Exercise both single-block and distributed dense projections.
+            # The unit term after 2^24 rounds away in the ordered FP32 sum.
+            for n in (41, 201)
+                dense = capture(prepare_algorithm(CorrectorAllocationF32,
+                    CorrectorAllocationF32Configuration(
+                        controller_command_count=n, stage_command_counts=[n], update_periods=[1],
+                        command_projection=ones(Float32, n * n),
+                        realization_projection=fill(0.5f0, n * n), section_count=1,
+                        initial_coefficients=nothing, slew_limits=nothing,
+                        command_schema="test.allocated-command/1",
+                        command_limits=(fill(-4f0, n), fill(4f0, n)))))
+                frame = zeros(Float32, n)
+                frame[31:33] .= (2f0^24, 1f0, -2f0^24)
+                frame[(end - 1):end] .= (1f0, 2f0)
+                @test check(dense, frame) === nothing
+                @test Array(dense.outputs[1]) == fill(3f0, n)
+                @test Array(dense.outputs[2])[1] == -1.5f0 * n
+                frame[end] = NaN32
+                @test check(dense, frame) === CorrectorAllocationNonFiniteInput
+                frame[end] = -1f0
+                @test check(dense, frame) === nothing
+                @test all(iszero, Array(dense.outputs[1]))
+                @test Array(dense.outputs[2]) == frame
+            end
 
             slew = capture(prepare_algorithm(CorrectorAllocationF32,
                 CorrectorAllocationF32Configuration(

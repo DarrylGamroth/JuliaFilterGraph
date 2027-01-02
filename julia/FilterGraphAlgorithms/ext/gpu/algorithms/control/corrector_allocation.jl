@@ -107,6 +107,8 @@ end
     end
 end
 
+_corrector_projection_lanes(device, stage) = PROJECTION_WORKGROUP_SIZE
+
 # Reuse the committed slew value on held ticks. Keep the command in candidate
 # storage until the final residual of every stage has passed validation.
 function _prepare_corrector_stage(device, stage, workspace, commands, residual, status,
@@ -136,15 +138,16 @@ function _prepare_corrector_stage(device, stage, workspace, commands, residual, 
         candidate_current, counter, stage.update_period, feedback, residual)
     extent = isnothing(feedback) ? length(filter_state) : max(length(filter_state), length(feedback))
     state = ((held, nothing), (filter_state, nothing), (current, initial_current), (counter, nothing))
-    if !isnothing(failure) && n == length(commands) &&
+    lanes = _corrector_projection_lanes(device, stage)
+    if lanes == PROJECTION_WORKGROUP_SIZE && !isnothing(failure) && n == length(commands) &&
             max(n, length(residual)) <= PROJECTION_WORKGROUP_SIZE
         block = _control_kernel(_corrector_block!, (commanded, residual, commands,
             request_args, realize_args, commit_args, extent, previous, status, input_failure),
             PROJECTION_WORKGROUP_SIZE)
         return (block,), (), state
     end
-    request = _control_kernel(_request_corrector!, (commanded, request_args), n)
-    realize = _control_kernel(_realize_corrector!, (residual, realize_args), length(residual))
+    request = _control_kernel(_request_corrector!, (commanded, request_args), n; lanes)
+    realize = _control_kernel(_realize_corrector!, (residual, realize_args), length(residual); lanes)
     stage_kernels = if isnothing(failure)
         (request, _control_validate(status, commanded, output_failure),
             realize, _control_validate(status, residual, output_failure))

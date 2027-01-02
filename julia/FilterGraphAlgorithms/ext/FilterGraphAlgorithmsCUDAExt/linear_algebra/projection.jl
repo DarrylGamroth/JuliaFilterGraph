@@ -28,6 +28,16 @@ end
     )
 end
 
+# For two dense products beyond six warps, parallel rows across SMs
+# outweigh the extra validation and commit launches on the RTX 3080.
+function _corrector_projection_lanes(::CUDA.CuDevice, stage)
+    if isnothing(stage.command_rows) && isnothing(stage.realization_rows) &&
+            min(size(stage.to_command)...) > 192
+        return 32
+    end
+    return PROJECTION_WORKGROUP_SIZE
+end
+
 _projection_borrowing(::CUDA.CuDevice) = Val(true)
 
 # A workgroup-wide collective, including all warps and padded output lanes.
