@@ -1,3 +1,26 @@
+# Device consumers only need a status word. Keep the atomic updates in
+# device memory, then publish the final value with one ordered store.
+function _publish_frame_status!(mapped, status)
+    @inbounds mapped[1] = status[1]
+    return nothing
+end
+
+function _cuda_frame_outcome(status)
+    mapped = CUDA.CuArray{Int32,1,CUDA.HostMemory}(undef, 1)
+    publish! = CUDA.@cuda launch=false _publish_frame_status!(mapped, status.value)
+    return (; status.value, status.host, mapped, publish!)
+end
+
+function FilterGraphs._launch_and_complete_captured_frame!(
+    context::CUDACapturedContext, captured::CUDACapturedExecutable, ::Nothing, device_outputs,
+)
+    status = captured.frame_status
+    _launch_captured_graph!(context, captured)
+    status.publish!(status.mapped, status.value; threads=1, stream=context.stream)
+    _synchronize_captured_graph!(context)
+    return status.mapped[1]
+end
+
 struct BatchedReadback{A}
     destinations::Vector{CUDA.CuPtr{Cvoid}}
     sources::Vector{CUDA.CuPtr{Cvoid}}

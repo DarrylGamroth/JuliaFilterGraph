@@ -92,8 +92,10 @@ struct CUDACapturedExecutable{G,E,F,I,B,H,R}
     readback::R
 end
 
-CUDACapturedExecutable(graph, executable, status, inputs, feedback) =
-    CUDACapturedExecutable(graph, executable, status, inputs, feedback, nothing, nothing)
+function CUDACapturedExecutable(graph, executable, status::CapturedFrameOutcome, inputs, feedback)
+    outcome = _cuda_frame_outcome(status)
+    return CUDACapturedExecutable(graph, executable, outcome, inputs, feedback, nothing, nothing)
+end
 
 CUDACapturedExecutable(graph, executable, status, inputs, feedback, selection) =
     CUDACapturedExecutable(graph, executable, status, inputs, feedback, selection, nothing)
